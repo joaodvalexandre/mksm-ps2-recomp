@@ -896,3 +896,28 @@ next step are at the end.
   suites passing (`ps2x_tests` 500 of 500) and an offline render of 2.5 s through the game's own IOP modules. **It has
   not been run in the game and is not merged**: that is the next step for sound (`scripts\build.cmd -Regenerate
   -Tests`, then a run), and merging it will meet this section in `docs/MKSM.md` and the edits of `AGENTS.md`.
+
+## 2026-12-04 — the 3D artifacts are fixed: a VU1 program runs beside the VIF (patch 0033)
+
+The hypothesis of 2026-11-12 is confirmed and fixed.
+
+- **The stream.** `MKSM_VIF1_DUMP` (a temporary runtime patch, not kept) recorded the VIF1 data of two vertical
+  blanks in the opening shot, and `tools/vif1_dump.py --launches` (new) lists the UNPACKs between launches. Every
+  continuation chunk of the environment routine is unpacked to TOPS (positions V4-32 + V4-16), started by MSCNT, and
+  only after that MSCNT come its colours: an UNPACK V4-8, CL 3 / WL 1, absolute address TOP + 201, straight into the
+  RGBAQ rows of the packet the program sends at its XGKICK. On the console the program runs beside the VIF and the
+  colours land long before the XGKICK; upstream's runtime ran the program to its end inside the MSCNT command, so the
+  packet left with the colours of an older chunk. The game puts a FLUSH before almost every DIRECT and MPG.
+- **The fix** (`patches/0033-vif1-vu1-runs-beside-vif.patch`, upstream's VIF1 interpreter): MSCAL, MSCALF and MSCNT
+  record the launch (pc, TOP, ITOP); it runs at the next command that waits for VU1 (MSCAL, MSCALF, MSCNT, FLUSHE,
+  FLUSH, FLUSHA, MPG) or at the end of the transfer. The callbacks are the same, so `src/vu1_runtime.cpp` and its
+  modes did not change. Test: "a VU1 program started by MSCNT sees the data the VIF unpacks after it, up to a FLUSH"
+  (`ps2x_tests` 490 of 490 in `ps2recomp-pgs`). A DIRECT that follows an MSCNT without a FLUSH now reaches the GS
+  before that program's XGKICK, as on the console.
+- **Verified:** screenshots of the opening shot and of the scene with the characters at the same points as before:
+  the walls, the floor and the light shafts are shaded smoothly; the flat hard-edged patches and the opaque wedge are
+  gone. A few small jagged edges remain along the floor's border in the character scene (not examined). Frame rate
+  unchanged (37 in the opening shot, 21 with the characters). The VU1 translation's verify modes were not re-run
+  (they compare two runs of the same launch and do not depend on when it starts).
+- **Also:** `scripts\build.cmd` asks vswhere for an installation with the CMake component (a Visual Studio 2026
+  Community without it had become the latest and the build stopped at "cmake is not recognized").

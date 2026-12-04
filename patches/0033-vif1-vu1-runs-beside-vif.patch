@@ -1,0 +1,174 @@
+diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
+index 7e54bc7..ad16ab2 100644
+--- a/ps2xRuntime/include/runtime/ps2_memory.h
++++ b/ps2xRuntime/include/runtime/ps2_memory.h
+@@ -346,6 +346,9 @@ public:
+     void processVIF0Data(const uint8_t *data, uint32_t sizeBytes);
+     void processVIF1Data(uint32_t srcPhysAddr, uint32_t sizeBytes);
+     void processVIF1Data(const uint8_t *data, uint32_t sizeBytes);
++    // MKSM: runs the VU1 program a VIF1 MSCAL / MSCALF / MSCNT started, if it has not run yet (see
++    // m_vif1PendingLaunch). processVIF1Data calls it at the end of every transfer.
++    void runPendingVu1Launch();
+     void submitVif1DirectData(const uint8_t *data, uint32_t qwCount, bool directHl); // MKSM
+     void processPendingTransfers();
+     std::vector<uint32_t> consumeCompletedDmacCauses();
+@@ -413,6 +416,21 @@ public:
+     bool m_path3Masked = false;
+     uint32_t m_vif1PendingPath2ImageQwc = 0u;
+     uint32_t m_vif1PendingDirectQwc = 0u; // MKSM: the rest of a DIRECT cut by the end of a transfer
++    // MKSM: on the console a program started by MSCAL / MSCALF / MSCNT runs beside the VIF, which goes on with the
++    // next commands; only MSCAL, MSCALF, MSCNT, FLUSHE, FLUSH, FLUSHA and MPG wait for it to end. Games count on it:
++    // they unpack data (vertex colours, for one) straight into the packet the program sends at its XGKICK, after the
++    // MSCNT that started it. The launch is kept here and run at the next of those commands or at the end of the
++    // transfer, so everything the VIF wrote in between is in place.
++    struct Vif1PendingLaunch
++    {
++        bool pending = false;
++        bool mscnt = false;
++        uint32_t startPC = 0u;
++        uint32_t top = 0u;
++        uint32_t itop = 0u;
++    };
++    Vif1PendingLaunch m_vif1PendingLaunch;
++    void processVIF1Commands(const uint8_t *data, uint32_t sizeBytes);
+     bool m_gifPathsStateful = false; // MKSM: see setGifPathsStateful
+     bool m_vif1PendingPath2DirectHl = false;
+     std::vector<std::vector<uint8_t>> m_path3MaskedFifo;
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index cfe28b8..caf38ff 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -330,7 +330,30 @@ void PS2Memory::processVIF1Data(uint32_t srcPhys, uint32_t sizeBytes)
+     processVIF1Data(m_rdram + srcPhys, sizeBytes);
+ }
+ 
++void PS2Memory::runPendingVu1Launch()
++{
++    if (!m_vif1PendingLaunch.pending)
++        return;
++    const Vif1PendingLaunch launch = m_vif1PendingLaunch;
++    m_vif1PendingLaunch.pending = false;
++    if (launch.mscnt)
++    {
++        if (m_vu1MscntCallback)
++            m_vu1MscntCallback(launch.top, launch.itop);
++    }
++    else if (m_vu1MscalCallback)
++    {
++        m_vu1MscalCallback(launch.startPC, launch.top, launch.itop);
++    }
++}
++
+ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
++{
++    processVIF1Commands(data, sizeBytes); // MKSM: the program started last runs at the end of the transfer
++    runPendingVu1Launch();
++}
++
++void PS2Memory::processVIF1Commands(const uint8_t *data, uint32_t sizeBytes)
+ {
+     if (sizeBytes == 0u)
+         return;
+@@ -423,10 +446,12 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         }
+         else if (opcode == VIF_FLUSHE || opcode == VIF_FLUSH || opcode == VIF_FLUSHA)
+         {
++            runPendingVu1Launch(); // MKSM: these wait for the end of the program
+             continue;
+         }
+         else if (opcode == VIF_MSCAL || opcode == VIF_MSCALF)
+         {
++            runPendingVu1Launch(); // MKSM: waits for the end of the program before
+             uint32_t startPC = (uint32_t)imm * 8u;
+ 
+             const uint32_t runTop = vif1_regs.tops & 0x3FFu;
+@@ -441,12 +466,12 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+                 vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
+             vif1_regs.stat ^= (1u << 7); // toggle DBF
+ 
+-            if (m_vu1MscalCallback)
+-                m_vu1MscalCallback(startPC, runTop, runItop);
++            m_vif1PendingLaunch = {true, false, startPC, runTop, runItop}; // MKSM: runs beside the VIF
+             continue;
+         }
+         else if (opcode == VIF_MSCNT)
+         {
++            runPendingVu1Launch(); // MKSM: waits for the end of the program before
+             const uint32_t runTop = vif1_regs.tops & 0x3FFu;
+             const uint32_t runItop = vif1_regs.itops & 0x3FFu;
+             vif1_regs.top = runTop;
+@@ -459,8 +484,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+                 vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
+             vif1_regs.stat ^= (1u << 7); // toggle DBF
+ 
+-            if (m_vu1MscntCallback)
+-                m_vu1MscntCallback(runTop, runItop);
++            m_vif1PendingLaunch = {true, true, 0u, runTop, runItop}; // MKSM: runs beside the VIF
+             continue;
+         }
+         else if (opcode == VIF_STMASK)
+@@ -491,6 +515,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         }
+         else if (opcode == VIF_MPG)
+         {
++            runPendingVu1Launch(); // MKSM: MPG waits for the end of the program
+             uint32_t destAddr = (uint32_t)imm * 8u;
+             const uint32_t instructionCount = (num == 0u) ? 256u : static_cast<uint32_t>(num);
+             const uint32_t mpgBytes = instructionCount * 8u;
+diff --git a/ps2xTest/src/ps2_memory_tests.cpp b/ps2xTest/src/ps2_memory_tests.cpp
+index ee81e4a..43c7896 100644
+--- a/ps2xTest/src/ps2_memory_tests.cpp
++++ b/ps2xTest/src/ps2_memory_tests.cpp
+@@ -831,6 +831,52 @@ void register_ps2_memory_tests()
+             t.Equals(mem.vif1_regs.stat, 0u, "RST should clear STAT");
+         });
+ 
++        tc.Run("a VU1 program started by MSCNT sees the data the VIF unpacks after it, up to a FLUSH", [](TestCase &t)
++        {
++            // MKSM: the program runs beside the VIF (patch 0033): it sees what the VIF writes after MSCAL / MSCNT
++            // until the next command that waits for it, here the end of the transfer, a FLUSH and an MSCNT.
++            PS2Memory mem;
++            t.IsTrue(mem.initialize(), "PS2Memory initialize should succeed");
++            std::vector<uint32_t> seen; // the word at row 5 when each program runs, then 0xFFFF0000 | kind
++            mem.setVu1MscalCallback([&](uint32_t, uint32_t, uint32_t)
++            {
++                uint32_t word = 0;
++                std::memcpy(&word, mem.getVU1Data() + 5u * 16u, sizeof(word));
++                seen.push_back(word);
++                seen.push_back(0xFFFF0001u);
++            });
++            mem.setVu1MscntCallback([&](uint32_t, uint32_t)
++            {
++                uint32_t word = 0;
++                std::memcpy(&word, mem.getVU1Data() + 5u * 16u, sizeof(word));
++                seen.push_back(word);
++                seen.push_back(0xFFFF0002u);
++            });
++            auto unpackRow5 = [](std::vector<uint32_t> &out, uint32_t value)
++            {
++                out.push_back(makeVifCmd(0x6Cu, 1u, 5u)); // UNPACK V4-32, one vector to row 5
++                out.insert(out.end(), {value, 0u, 0u, 0u});
++            };
++
++            std::vector<uint32_t> stream;
++            stream.push_back(makeVifCmd(0x01u, 0u, 0x0404u)); // STCYCL 4/4
++            stream.push_back(makeVifCmd(0x14u, 0u, 0x0010u)); // MSCAL
++            unpackRow5(stream, 0x11u);                        // after the MSCAL: the program sees it
++            stream.push_back(makeVifCmd(0x11u, 0u, 0u));      // FLUSH: the program runs here
++            unpackRow5(stream, 0x22u);
++            stream.push_back(makeVifCmd(0x17u, 0u, 0u));      // MSCNT
++            unpackRow5(stream, 0x33u);                        // after the MSCNT: the program sees it
++            stream.push_back(makeVifCmd(0x17u, 0u, 0u));      // MSCNT: the first one runs before this one starts
++            unpackRow5(stream, 0x44u);                        // the end of the transfer runs the second
++            mem.processVIF1Data(reinterpret_cast<const uint8_t *>(stream.data()),
++                                static_cast<uint32_t>(stream.size() * sizeof(uint32_t)));
++
++            const std::vector<uint32_t> expected = {0x11u, 0xFFFF0001u, 0x33u, 0xFFFF0002u, 0x44u, 0xFFFF0002u};
++            t.Equals(seen.size(), expected.size(), "three programs ran, all within the transfer");
++            for (size_t i = 0; i < expected.size() && i < seen.size(); ++i)
++                t.Equals(seen[i], expected[i], "each program sees the data unpacked up to the command that waits for it");
++        });
++
+         tc.Run("VIF double-buffer OFFSET BASE and MSCAL update TOPS and ITOPS", [](TestCase &t)
+         {
+             PS2Memory mem;
