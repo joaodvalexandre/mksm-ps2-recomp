@@ -3,8 +3,8 @@
 An attempt to run *Mortal Kombat: Shaolin Monks* (PlayStation 2, PAL release `SLES-53524`) natively on Windows by
 static recompilation of its MIPS executable to C++ with [PS2Recomp](https://github.com/ran-j/PS2Recomp).
 
-**Status: the front end runs at 60 fps and the first level is reached; 3D runs at 20 to 36 fps with a picture that is
-not right yet, and there is no sound.** The project restarted on 2026-11-03 on upstream PS2Recomp. The PAL build boots,
+**Status: the front end runs at 60 fps and the first level is reached; 3D runs at 20 to 36 fps with the right
+picture, and there is no sound yet.** The project restarted on 2026-11-03 on upstream PS2Recomp. The PAL build boots,
 runs its menus at 60 frames a second in the game's own NTSC mode with the GS drawn on the GPU (2026-11-06), loads the
 first level and plays its opening cutscene and the gameplay after it (2026-11-11). The game's VU1 microcode runs
 translated to C++ ahead of time and checked against upstream's exact interpreter (`tools/vu1gen`), which took 3D from
