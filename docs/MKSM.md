@@ -1106,3 +1106,43 @@ captures five seconds apart (the scene with the characters is from about 60 s on
   pass; `ps2x_tests` 503/504 (run from `PS2Recomp/`; elsewhere a second, relative-path test fails).
 - The one Linux-only failure is the FTOI test: GCC folds `cvttps2dq` of constants differently from the CPU (test
   artifact, verified with a `volatile` input). Nothing in the game changed; no patch added.
+
+## 2026-12-05 (later) - sound scratching: interrupts disabled on the EE and the IOP (patches 0048, 0049)
+
+- **How it was measured.** The menu music is a CRI ADX stream in `GAMEDATA.WAG` (at 0x11900800; 48 kHz stereo,
+  ADX version 4). Decoded to a reference WAV and compared with `MKSM_AUDIO_WAV` recordings of the port window by
+  window (alignment by correlation, least-squares gain, residual): the left channel is bit-exact with the decode;
+  the scratches are the right channel slipping by whole ADX frames or ring laps against the left (song position
+  jumps of +-8192 samples and smaller), with a click at each slip.
+- **The path.** The EE decodes the ADX into two 16 KB PCM rings in EE RAM (L 0xA5DBC0, R 0xA61C80) and DMAs them to
+  two IOP rings (L 0x12E880, R 0x132980) through CRI's SJ ring objects (per channel transfer objects at 0x557B20,
+  stride 0x40, transfer step 0x431A78). A server (0x431DE8 -> 0x41F238) exchanges a 0x880-byte mailbox with
+  `CRI_ADXI.IRX` each frame (EE 0x41EE58, IOP 0x125440); the IOP's refill thread (0x5530, priority 39) hands back the
+  played part of each ring 0x200 bytes at a time, left and right alternately. ADXPS2's lock (0x4270A0/0x427100)
+  raises the caller to priority 1 and resumes a busy thread at priority 8 instead of disabling interrupts.
+- **Patch 0048: the EE honours DI.** Interrupt-like invocations (interrupt handlers, alarms, GS, RPC and SIF command
+  callbacks) were run at checkpoints even while the running thread had interrupts disabled, and the time slice could
+  switch threads there too. Now they wait until `cop0_status` has EIE set again (EI), and no time-slice switch happens
+  while it is clear. Tests: an interrupt raised after DI waits for EI; no time-slice switch while interrupts are
+  disabled (a peer of the same priority does not run during DI and runs after EI).
+- **Patch 0049: IOP critical sections.** Code between `CpuSuspendIntr` and `CpuResumeIntr` was cut by the IOP
+  scheduler's slice end, interrupt handlers, callbacks and RPC servers. `runCpu` no longer stops on an event while
+  interrupts are suspended, and `runCycles` lets a thread that is inside such a section run on (64 cycles at a time,
+  at most 16384 cycles) before anything else. CRI_ADXI updates both rings' counters inside one. Test
+  (`ps2xIOP/tests`): a thread writes two markers inside a critical section with a spin between them; a higher
+  priority thread that wakes in the middle must see the second one (without the fix it saw "2 1").
+- **Tried, no effect, dropped:** running the RPC server only after the IOP's ready threads of higher priority (a
+  draft 0050); a round-robin among EE threads of equal priority.
+- **Verified:** in a paced recording of the menu, the click events in the comparison window went from 3 to 0
+  (`snd-notes/click_check.py`, same window, same pad script); no frame rate change (A/B in the 3D scene, within the
+  noise: 38/30/28/29 with, 38/30/29/20 without); the game reaches the first level's cutscene with the right picture;
+  `ps2x_tests` 506/506 and the IOP suites pass.
+- **Not solved:** the IOP still reports the right ring's free space 0x340 or 0xC0 bytes short of the left's for long
+  stretches (seen in the SIF DMA destinations: the right transfer ends where the left does not), and from time to
+  time the right channel lags by a ring lap (once at 25 s in a 40 s recording). The EE side runs on one thread and is
+  ruled out; the cause is in CRI_ADXI's IOP-side accounting (the refill at IOP 0x5298, the area around 0x1D18, the
+  mailbox format at 0x125440), which needs decoding next.
+- `_NLG_Return2` in the host profile is probably the C++ exceptions of `EeDispatcherTransfer` (the dispatcher's
+  unwinding), to be confirmed.
+- **Next.** The right-channel drift (decode CRI_ADXI's SJ and mailbox handling); then, toward 60 fps, the items of
+  the earlier "Next" (VU0 translation, VU1 thread, a faster IOP, `_NLG_Return2`).
