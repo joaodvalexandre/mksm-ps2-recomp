@@ -44,6 +44,9 @@ namespace ps2_stubs
 void mksmInstallVu1(PS2Runtime &runtime);
 // trace_gs_dump.cpp: records the GIF packets of a range of vertical blanks (MKSM_GS_DUMP).
 void mksmInstallGsDump(PS2Runtime &runtime);
+// raylib (linked into the runner): the audio device and its master volume, used by MKSM_VOLUME.
+extern "C" bool IsAudioDeviceReady(void);
+extern "C" void SetMasterVolume(float volume);
 
 namespace
 {
@@ -879,7 +882,7 @@ namespace
 
     // MKSM_MONITOR=<n> opens the window on monitor n: 1 is the primary, 2 and up the others from left to right (unset
     // or 0 leaves it where Windows puts it). A host thread waits for the runtime's window (GLFW's window class, in this
-    // process) and centres it in that monitor's work area, keeping its size.
+    // process) and places it in that monitor's work area, keeping its size, with the console window beside it.
     BOOL CALLBACK collectMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data)
     {
         MONITORINFO info{};
@@ -909,6 +912,8 @@ namespace
         }
         return TRUE;
     }
+
+    HWND consoleWindowToMove();
 
     void placeWindowLoop(unsigned monitor)
     {
@@ -945,10 +950,66 @@ namespace
         GetWindowRect(search.found, &window);
         const LONG width = window.right - window.left;
         const LONG height = window.bottom - window.top;
-        const LONG x = area.left + (std::max)(0L, (area.right - area.left - width) / 2);
+        const HWND console = consoleWindowToMove();
+        // With a console window beside it, the game goes to the right edge and the console fills the space on the
+        // left; alone, it is centred.
+        const LONG x = console ? (std::max)(area.left, area.right - width)
+                               : area.left + (std::max)(0L, (area.right - area.left - width) / 2);
         const LONG y = area.top + (std::max)(0L, (area.bottom - area.top - height) / 2);
         SetWindowPos(search.found, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        std::fprintf(stderr, "[mksm] the window is on monitor %u of %u\n", monitor, static_cast<unsigned>(monitors.size()));
+        if (console)
+        {
+            const LONG consoleWidth = (std::max)(480L, x - area.left);
+            SetWindowPos(console, nullptr, area.left, area.top, consoleWidth, area.bottom - area.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        std::fprintf(stderr, "[mksm] the window is on monitor %u of %u%s\n", monitor,
+                     static_cast<unsigned>(monitors.size()), console ? ", the console beside it" : "");
+    }
+
+    // The window of the console the game writes to, when it is one the user sees: a classic console window, or the
+    // Windows Terminal window that owns the console's pseudo window. Any other host (an editor's terminal, a
+    // redirected run) is left alone.
+    HWND consoleWindowToMove()
+    {
+        const HWND console = GetConsoleWindow();
+        if (!console)
+            return nullptr;
+        if (IsWindowVisible(console))
+            return console;
+        const HWND owner = GetWindow(console, GW_OWNER);
+        if (!owner || !IsWindowVisible(owner))
+            return nullptr;
+        DWORD process = 0;
+        GetWindowThreadProcessId(owner, &process);
+        HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process);
+        if (!handle)
+            return nullptr;
+        wchar_t path[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        const bool named = QueryFullProcessImageNameW(handle, 0, path, &size) != 0;
+        CloseHandle(handle);
+        const wchar_t *name = std::wcsrchr(path, L'\\');
+        return named && name && _wcsicmp(name + 1, L"WindowsTerminal.exe") == 0 ? owner : nullptr;
+    }
+
+    // MKSM_VOLUME=<percent> sets the volume of the game's sound output (raylib's master volume, applied to the SPU2's
+    // stream), once the audio device is open.
+
+    void startVolume()
+    {
+        const char *setting = std::getenv("MKSM_VOLUME");
+        if (!setting || !*setting)
+            return;
+        const float volume = (std::min)(100.0f, (std::max)(0.0f, static_cast<float>(std::atof(setting)))) / 100.0f;
+        std::thread([volume]() {
+            for (int attempt = 0; attempt < 600 && !IsAudioDeviceReady(); ++attempt)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if (!IsAudioDeviceReady())
+                return;
+            SetMasterVolume(volume);
+            std::fprintf(stderr, "[mksm] sound volume %.0f %%\n", volume * 100.0f);
+        }).detach();
     }
 
     void startWindowPlacement()
@@ -1159,6 +1220,7 @@ namespace
         configureDiscImage();
         configureDisplay(runtime);
         startWindowPlacement();
+        startVolume();
         configureVideoMode(runtime);
         replaceSbrk(runtime);
         installMovieSkip(runtime);

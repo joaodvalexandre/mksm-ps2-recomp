@@ -19,9 +19,11 @@ if (Test-Path -LiteralPath $build) {
 if (-not $exe) { throw "ps2EntryRunner.exe does not exist in $build. Run scripts\build.cmd first." }
 $elf = Get-GameElf
 if ($Iso) { $env:MKSM_ISO = (Resolve-Path -LiteralPath $Iso).Path }
-# For now the window opens on the second monitor (the owner's choice); MKSM_MONITOR=0 leaves it where Windows puts
-# it, and with a single monitor it stays on the primary.
+# For now the window and the console open on the second monitor and the sound plays at 5 % (the owner's choice);
+# MKSM_MONITOR=0 leaves the windows where Windows puts them (with a single monitor they stay on the primary), and
+# MKSM_VOLUME=100 plays the sound at full volume.
 if ($null -eq $env:MKSM_MONITOR) { $env:MKSM_MONITOR = '2' }
+if ($null -eq $env:MKSM_VOLUME) { $env:MKSM_VOLUME = '5' }
 
 $out = Join-Path $LogsDir 'run.log'
 $err = Join-Path $LogsDir 'run_err.log'
