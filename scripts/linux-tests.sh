@@ -14,7 +14,7 @@ pinned=$(sed -n "s/^\$PS2RecompCommit *= *'\([0-9a-f]*\)'.*/\1/p" "$repo/scripts
 git -C "$repo" submodule update --init PS2Recomp
 git -C "$rec" checkout -qf "$pinned"
 git -C "$rec" clean -fdq -e out
-for p in "$repo"/patches/*.patch; do git -C "$rec" apply --ignore-whitespace "$p" 2>/dev/null; done
+for p in "$repo"/patches/*.patch; do git -C "$rec" apply --ignore-whitespace "$p" || { echo "patch does not apply: $p" >&2; exit 1; }; done
 
 # 2. raylib 5.5 without its X11 requirement: the tests open no window, GLFW's null platform is enough
 if [ ! -d "$work/raylib" ]; then
