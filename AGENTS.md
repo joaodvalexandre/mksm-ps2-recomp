@@ -88,7 +88,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    the game's field order; `PS2X_GS_FIELD_PHASE=flip` swaps it). The picture is 4:3 in a resizable window, scaled with
    bilinear filtering; `MKSM_ASPECT=16:9` (any `<w>:<h>`) or `MKSM_ASPECT=window` widens it and the game's 3D view,
    `MKSM_FILTER=nearest` scales with nearest sampling, `MKSM_DEINTERLACE=0` shows the fields one by one.
-   `scriptsun.cmd` opens the window on the second monitor for now (`MKSM_MONITOR=<n>`: 1 the primary, 2 and up the
+   `scripts\run.cmd` opens the window on the second monitor for now (`MKSM_MONITOR=<n>`: 1 the primary, 2 and up the
    others from left to right; `MKSM_MONITOR=0` leaves it where Windows puts it; one monitor: it stays on the primary).
    Keyboard (upstream's mapping): X or Space is cross, C circle, Z square, V triangle, Enter start, Tab select,
    the arrows or WASD the directional pad, Q and E L1 and R1, the Shift keys L2 and R2; Esc closes the window. A
