@@ -877,6 +877,88 @@ namespace
         }
     }
 
+    // MKSM_MONITOR=<n> opens the window on monitor n: 1 is the primary, 2 and up the others from left to right (unset
+    // or 0 leaves it where Windows puts it). A host thread waits for the runtime's window (GLFW's window class, in this
+    // process) and centres it in that monitor's work area, keeping its size.
+    BOOL CALLBACK collectMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data)
+    {
+        MONITORINFO info{};
+        info.cbSize = sizeof(info);
+        if (GetMonitorInfoW(monitor, &info))
+            reinterpret_cast<std::vector<MONITORINFO> *>(data)->push_back(info);
+        return TRUE;
+    }
+
+    struct GameWindowSearch
+    {
+        DWORD process = 0;
+        HWND found = nullptr;
+    };
+
+    BOOL CALLBACK findGameWindow(HWND window, LPARAM data)
+    {
+        auto *search = reinterpret_cast<GameWindowSearch *>(data);
+        DWORD process = 0;
+        GetWindowThreadProcessId(window, &process);
+        wchar_t windowClass[16] = {};
+        if (process == search->process && IsWindowVisible(window) && GetClassNameW(window, windowClass, 16) > 0 &&
+            std::wcscmp(windowClass, L"GLFW30") == 0)
+        {
+            search->found = window;
+            return FALSE;
+        }
+        return TRUE;
+    }
+
+    void placeWindowLoop(unsigned monitor)
+    {
+        GameWindowSearch search;
+        search.process = GetCurrentProcessId();
+        for (int attempt = 0; attempt < 600 && !search.found; ++attempt)
+        {
+            EnumWindows(findGameWindow, reinterpret_cast<LPARAM>(&search));
+            if (!search.found)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (!search.found)
+        {
+            std::fprintf(stderr, "[mksm] MKSM_MONITOR: the game window did not appear\n");
+            return;
+        }
+        std::vector<MONITORINFO> monitors;
+        EnumDisplayMonitors(nullptr, nullptr, collectMonitor, reinterpret_cast<LPARAM>(&monitors));
+        std::stable_sort(monitors.begin(), monitors.end(), [](const MONITORINFO &a, const MONITORINFO &b) {
+            const bool aPrimary = (a.dwFlags & MONITORINFOF_PRIMARY) != 0;
+            const bool bPrimary = (b.dwFlags & MONITORINFOF_PRIMARY) != 0;
+            if (aPrimary != bPrimary)
+                return aPrimary;
+            return a.rcMonitor.left < b.rcMonitor.left;
+        });
+        if (monitor > monitors.size())
+        {
+            std::fprintf(stderr, "[mksm] MKSM_MONITOR=%u: there are %u monitor(s), the window stays\n", monitor,
+                         static_cast<unsigned>(monitors.size()));
+            return;
+        }
+        const RECT area = monitors[monitor - 1u].rcWork;
+        RECT window{};
+        GetWindowRect(search.found, &window);
+        const LONG width = window.right - window.left;
+        const LONG height = window.bottom - window.top;
+        const LONG x = area.left + (std::max)(0L, (area.right - area.left - width) / 2);
+        const LONG y = area.top + (std::max)(0L, (area.bottom - area.top - height) / 2);
+        SetWindowPos(search.found, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        std::fprintf(stderr, "[mksm] the window is on monitor %u of %u\n", monitor, static_cast<unsigned>(monitors.size()));
+    }
+
+    void startWindowPlacement()
+    {
+        const char *setting = std::getenv("MKSM_MONITOR");
+        const int monitor = setting ? std::atoi(setting) : 0;
+        if (monitor > 0)
+            std::thread(placeWindowLoop, static_cast<unsigned>(monitor)).detach();
+    }
+
     void configureDisplay(PS2Runtime &runtime)
     {
         const char *filter = std::getenv("MKSM_FILTER");
@@ -1076,6 +1158,7 @@ namespace
         runtime.setPrivateGuestHeap(0x000A0000u, 0x00100000u);
         configureDiscImage();
         configureDisplay(runtime);
+        startWindowPlacement();
         configureVideoMode(runtime);
         replaceSbrk(runtime);
         installMovieSkip(runtime);

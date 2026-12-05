@@ -19,6 +19,9 @@ if (Test-Path -LiteralPath $build) {
 if (-not $exe) { throw "ps2EntryRunner.exe does not exist in $build. Run scripts\build.cmd first." }
 $elf = Get-GameElf
 if ($Iso) { $env:MKSM_ISO = (Resolve-Path -LiteralPath $Iso).Path }
+# For now the window opens on the second monitor (the owner's choice); MKSM_MONITOR=0 leaves it where Windows puts
+# it, and with a single monitor it stays on the primary.
+if ($null -eq $env:MKSM_MONITOR) { $env:MKSM_MONITOR = '2' }
 
 $out = Join-Path $LogsDir 'run.log'
 $err = Join-Path $LogsDir 'run_err.log'
