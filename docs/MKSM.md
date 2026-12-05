@@ -1146,3 +1146,37 @@ captures five seconds apart (the scene with the characters is from about 60 s on
   unwinding), to be confirmed.
 - **Next.** The right-channel drift (decode CRI_ADXI's SJ and mailbox handling); then, toward 60 fps, the items of
   the earlier "Next" (VU0 translation, VU1 thread, a faster IOP, `_NLG_Return2`).
+
+## 2026-12-05 (night) - toward 60 fps: copies, allocations and per-checkpoint work (patches 0050 to 0053)
+
+- **`_NLG_Return2` explained.** `MKSM_PROFILE=host` now prefixes symbols outside the runner with their module and
+  lists, for leaves outside the runner, the two runner frames that called them. `VCRUNTIME140!_NLG_Return2` (11.5 % of
+  the game thread in 3D) and `_intrinsic_setjmpex` (1.9 %) are the nearest exports before the real `memcpy`/`memmove`
+  and `memset` bodies, which the DLL does not export (its `memcpy` export is a stub). The C++ exceptions of
+  `EeDispatcherTransfer` are not the cost: a temporary counter measured about 170 throws a second at about 15 us each,
+  2.5 ms a second.
+- **Patch 0050: the XGKICK reset keeps its buffer.** `VU1Interpreter::resetScheduler` reset the XGKICK state with
+  `m_xgkick = {}`, a zeroed 64 KB temporary copied into place, at every launch (twice for VU0: `reset()` and
+  `execute()`). Only the transfer fields are reset now; the buffer is written before it is read. Test: a shorter
+  packet after a longer one in the same interpreter is sent alone (a guard: it passes without the fix too).
+- **Patch 0051: DMA chains reuse their buffer.** A chain (mode 1) gathered its data into a new `std::vector`, freed
+  when the transfer had run: megabytes a frame for VIF1, with fresh pages from the system and a copy at every growth.
+  The largest buffer is kept and the next chain starts from it. Test: a shorter GIF chain after a longer one sends only
+  its own data (a guard).
+- **Patch 0052: `processPendingEvents` fast path.** Called at every return of generated code to the dispatcher, it
+  locked the event mutex twice, read the host clock and swapped in a fresh event deque. It now returns at once when no
+  event was posted, no timer interrupt is pending and the next deadline's cycle has not come (every producer sets
+  `m_checkpointPending`). Test: an event posted between dispatches wakes a thread of higher priority at the next
+  return (a guard).
+- **Patch 0053: the EE timers in batches.** `advanceEeTimers` ran at every checkpoint (32 counted cycles) with a map
+  lookup of GIF_STAT and a walk of the timers. The cycles are added up and applied when the next enabled timer
+  interrupt can come or before a timer register is read or written; GIF_STAT's FIFO count is still cleared at every
+  call, through a cached pointer. Test: steps of 7 cycles raise the interrupt at the first step past the compare
+  cycle, with live counts and distances in between.
+- **Tried: the cycle accounting.** A temporary `MKSM_EE_CYCLE_PCT=50` (half the checkpoint cycles, like PCSX2's EE
+  cycle rate) did not change the frame rate: the game is held back by the host, not by the counted cycles.
+- **Measured** (quick build, window title every 3 s, first level): the scene with the characters 28-44 fps (30-34
+  before), the opening shot 60. In the profile memcpy fell from 11.5 % to 5.6 %; the game thread now: IOP 18.6 %,
+  VIF1 with the VU1 launches 18 % (launches 13 %), VU0 microprograms through the interpreter 14 %, waiting for the
+  vertical blank's host time 11 %. Tests 510/510, IOP suites pass.
+- **Next.** The large items: VU0 translated by `tools/vu1gen`, the IOP off the game thread, VU1 on its own thread.

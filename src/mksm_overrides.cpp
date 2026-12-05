@@ -6,6 +6,7 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <map>
 #include <windows.h>
 #include <dbghelp.h>
 #include <tlhelp32.h>
@@ -568,7 +569,15 @@ namespace
         symbol->MaxNameLen = 255;
         DWORD64 displacement = 0;
         if (SymFromAddr(process, address, &displacement, symbol))
+        {
+            // Outside the runner the name is the nearest export, which can be far from the real function: the
+            // module tells where the time really is.
+            IMAGEHLP_MODULE64 module{};
+            module.SizeOfStruct = sizeof(module);
+            if (SymGetModuleInfo64(process, address, &module) && _stricmp(module.ModuleName, "ps2EntryRunner") != 0)
+                return std::string(module.ModuleName) + "!" + symbol->Name;
             return std::string(symbol->Name);
+        }
         char fallback[32];
         std::snprintf(fallback, sizeof(fallback), "0x%llX", static_cast<unsigned long long>(address));
         return fallback;
@@ -623,6 +632,10 @@ namespace
         }
         std::fprintf(stderr, "[mksm-hostprof] game thread found, sampling every 2 ms\n");
         std::unordered_map<uint64_t, HostSample> samples;
+        // For a leaf outside the runner (the C runtime's memcpy, the system's heap), the runner function that
+        // called it: the first frame inside the runner.
+        std::map<std::pair<uint64_t, uint64_t>, uint64_t> outsideCallers; // the runner frame and its caller
+        const DWORD64 runnerBase = SymGetModuleBase64(process, reinterpret_cast<DWORD64>(&hostProfilerLoop));
         uint64_t total = 0;
         auto lastReport = std::chrono::steady_clock::now();
         while (!g_profilerStop.load(std::memory_order_relaxed))
@@ -655,6 +668,17 @@ namespace
             if (frameCount == 0)
                 continue;
             ++total;
+            if (SymGetModuleBase64(process, frames[0]) != runnerBase)
+            {
+                for (size_t i = 1; i < frameCount; ++i)
+                {
+                    if (SymGetModuleBase64(process, frames[i]) == runnerBase)
+                    {
+                        ++outsideCallers[{frames[i], i + 1 < frameCount ? frames[i + 1] : 0u}];
+                        break;
+                    }
+                }
+            }
             std::unordered_map<uint64_t, bool> seen;
             for (size_t i = 0; i < frameCount; ++i)
             {
@@ -696,6 +720,16 @@ namespace
             for (size_t i = 0; i < sorted.size() && i < kHostProfileInclusiveEntries; ++i)
                 std::fprintf(stderr, " %s=%.1f%%", sorted[i].first.c_str(), 100.0 * sorted[i].second.inclusive / total);
             std::fprintf(stderr, "\n");
+            std::unordered_map<std::string, uint64_t> callersBySymbol;
+            for (const auto &[pair, count] : outsideCallers)
+                callersBySymbol[hostSymbol(process, pair.first) + " <- " + hostSymbol(process, pair.second)] += count;
+            std::vector<std::pair<std::string, uint64_t>> callers(callersBySymbol.begin(), callersBySymbol.end());
+            std::sort(callers.begin(), callers.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+            std::fprintf(stderr, "[mksm-hostprof] callers of the leaves outside the runner:");
+            for (size_t i = 0; i < callers.size() && i < 25; ++i)
+                std::fprintf(stderr, " %s=%.1f%%", callers[i].first.c_str(), 100.0 * callers[i].second / total);
+            std::fprintf(stderr, "\n");
+            outsideCallers.clear();
             samples.clear();
             total = 0;
         }

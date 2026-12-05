@@ -1,0 +1,115 @@
+diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
+--- a/ps2xRuntime/include/runtime/ps2_vu1.h
++++ b/ps2xRuntime/include/runtime/ps2_vu1.h
+@@ -277,6 +277,7 @@
+     void startXgkick(uint32_t qwordAddress);
+ 
+     void resetScheduler();
++    void resetXgkick(); // MKSM: the transfer state only, not the 64 KB packet buffer
+     void commitReadyPipelines();
+     void advanceOneCycle();
+     void advanceTo(uint64_t targetCycle);
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+@@ -73,7 +73,7 @@
+     m_vfWritePipeline = {};
+     m_viWritePipeline = {};
+     m_accWritePipeline = {};
+-    m_xgkick = {};
++    resetXgkick();
+     m_vfReady = {};
+     m_viReady = {};
+     m_accReady = {};
+@@ -89,6 +89,22 @@
+     m_stopRequested = false;
+     m_pendingHaltD = false;
+     m_pendingHaltT = false;
++}
++
++// MKSM: every launch reset the XGKICK state with `m_xgkick = {}`, which zeroes a 64 KB temporary and copies it:
++// with the game's hundreds of VU0 and VU1 launches a frame that was a tenth of the game thread's time. The packet
++// buffer is written before it is read (bytes below copiedBytes; totalBytes is never more), so only the transfer
++// state needs resetting.
++void VU1Interpreter::resetXgkick()
++{
++    m_xgkick.sourceAddress = 0;
++    m_xgkick.totalBytes = 0;
++    m_xgkick.copiedBytes = 0;
++    m_xgkick.currentTagEnd = 0;
++    m_xgkick.cycleCredit = 0;
++    m_xgkick.issueCycle = 0;
++    m_xgkick.active = false;
++    m_xgkick.currentTagEop = false;
+ }
+ 
+ void VU1Interpreter::reset()
+@@ -932,7 +948,7 @@
+         return;
+ 
+     const uint32_t sourceAddress = (qwordAddress * 16u) % m_activeVuDataSize;
+-    m_xgkick = {};
++    resetXgkick();
+     m_xgkick.active = true;
+     m_xgkick.sourceAddress = sourceAddress;
+     m_xgkick.cycleCredit = 1u; // XGKICK's issue cycle counts toward PATH1.
+diff --git a/ps2xTest/src/ps2_vu1_tests.cpp b/ps2xTest/src/ps2_vu1_tests.cpp
+--- a/ps2xTest/src/ps2_vu1_tests.cpp
++++ b/ps2xTest/src/ps2_vu1_tests.cpp
+@@ -1256,6 +1256,56 @@
+             }
+         });
+ 
++        tc.Run("a shorter XGKICK after a longer one sends only its own packet", [](TestCase &t)
++        {
++            // MKSM: the XGKICK reset keeps the packet buffer (patch 0050); nothing of an earlier packet may leak
++            PS2Memory mem;
++            t.IsTrue(mem.initialize(), "PS2Memory initialize should succeed");
++
++            std::vector<std::vector<uint8_t>> captured;
++            mem.setGifPacketCallback([&](const uint8_t *packet, uint32_t sizeBytes)
++            {
++                captured.emplace_back(packet, packet + sizeBytes);
++            });
++
++            std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
++            GS gs;
++            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
++            uint8_t *code = mem.getVU1Code();
++            uint8_t *data = mem.getVU1Data();
++            std::memset(code, 0, PS2_VU1_CODE_SIZE);
++            std::memset(data, 0, PS2_VU1_DATA_SIZE);
++
++            // qword 0: an IMAGE tag of three qwords; qword 8: an IMAGE tag of one qword
++            const uint64_t longTag = makeGifTag(3u, GIF_FMT_IMAGE, 0u, true);
++            const uint64_t shortTag = makeGifTag(1u, GIF_FMT_IMAGE, 0u, true);
++            std::memcpy(data + 0u, &longTag, sizeof(longTag));
++            std::memset(data + 16u, 0x33, 48u);
++            std::memcpy(data + 128u, &shortTag, sizeof(shortTag));
++            std::memset(data + 144u, 0x44, 16u);
++            writeVuInstructionPair(code, 0u, makeVuLowerSpecial(0x6Cu, 1u), kVuUpperNop);
++            for (uint32_t pc = 8u; pc < 64u; pc += 8u)
++                writeVuInstructionPair(code, pc, 0u, kVuUpperNop);
++
++            VU1Interpreter vu1;
++            vu1.state().vi[1] = 0;
++            vu1.execute(code, PS2_VU1_CODE_SIZE, data, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 8u);
++            vu1.state().vi[1] = 8;
++            vu1.execute(code, PS2_VU1_CODE_SIZE, data, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 8u);
++
++            t.Equals(captured.size(), static_cast<size_t>(2u), "each launch should send its packet");
++            if (captured.size() == 2u)
++            {
++                t.Equals(captured[0].size(), static_cast<size_t>(64u), "the first packet is a tag and three qwords");
++                t.Equals(captured[1].size(), static_cast<size_t>(32u), "the second packet is a tag and one qword");
++                bool own = captured[1].size() == 32u;
++                for (size_t i = 16u; own && i < 32u; ++i)
++                    own = captured[1][i] == 0x44u;
++                t.IsTrue(own && std::memcmp(captured[1].data(), &shortTag, sizeof(shortTag)) == 0,
++                         "the second packet should hold only its own tag and payload");
++            }
++        });
++
+         tc.Run("a second XGKICK stalls until the active PATH1 transfer completes", [](TestCase &t)
+         {
+             PS2Memory mem;
