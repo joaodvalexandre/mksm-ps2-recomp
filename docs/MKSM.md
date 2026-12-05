@@ -1096,3 +1096,13 @@ captures five seconds apart (the scene with the characters is from about 60 s on
   (`tools/vu1gen`), VU1 on its own thread (PCSX2's MTVU; the deferred launch of patch 0033 makes it possible), a
   faster IOP interpreter, what `_NLG_Return2` really is. Then the pacing option, and tests of heavier scenes once
   60 fps is reached (the user's request).
+
+## 2026-12-05 - cloud run: Linux test build
+
+- Task 1 of `docs/CLOUD_TASKS.md`. `scripts/linux-tests.sh` builds and runs PS2Recomp's tests on Linux with the CPU GS
+  backend, no apt packages (raylib's X11 requirement bypassed with GLFW's null platform, FFmpeg built from source,
+  `-msse4.1`). Recipe and reasons in `docs/CLOUD_TASKS.md`.
+- Measured: all 47 patches apply; configure 45 s, build about 2.5 min (2 cores) plus 4 min for FFmpeg once. IOP suites
+  pass; `ps2x_tests` 503/504 (run from `PS2Recomp/`; elsewhere a second, relative-path test fails).
+- The one Linux-only failure is the FTOI test: GCC folds `cvttps2dq` of constants differently from the CPU (test
+  artifact, verified with a `volatile` input). Nothing in the game changed; no patch added.

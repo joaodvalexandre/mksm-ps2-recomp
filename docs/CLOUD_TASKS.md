@@ -28,15 +28,36 @@ the game. The rules in `AGENTS.md` apply; this file adds the cloud-specific ones
 
 ## Building the tests on Linux
 
-Not established yet: task 1 writes the recipe here. Starting point: `git submodule update --init PS2Recomp`, check out
-the commit in `scripts/common.ps1` (`$PS2RecompCommit`), `git -C PS2Recomp clean -fdq`, apply `patches/*.patch` in
-name order with `git -C PS2Recomp apply --ignore-whitespace`, then configure PS2Recomp with CMake and Ninja for the
-test targets only (`ps2x_tests`, `ps2_iop_emulator_tests`, `ps2_iop_import_tests`, `ps2_iop_spu2_tests`), with the
-CPU GS backend (`-DPS2X_GS_BACKEND=CPU`) so that no Vulkan or paraLLEl-GS checkout is needed.
+Established by task 1 (run on 2026-12-05, Ubuntu 24.04, g++ 13, 2 cores): **`scripts/linux-tests.sh [workdir]`** does
+all of it. No `apt` is needed (the cloud has no package mirror); what it does and why:
+
+1. Submodule at `$PS2RecompCommit`, `clean -fdq -e out`, all patches with `git apply --ignore-whitespace` (all apply).
+2. raylib 5.5 is fetched by the runtime's CMake and wants X11 development headers (RandR, Xinerama). The script clones
+   raylib itself, turns its "cannot disable both Wayland and X11" error into a message, and passes
+   `-DFETCHCONTENT_SOURCE_DIR_RAYLIB`, `-DGLFW_BUILD_X11=OFF -DGLFW_BUILD_WAYLAND=OFF`: GLFW builds its null platform
+   (the tests open no window). Also `-DOPENGL_INCLUDE_DIR=<empty dir>` and an empty `libGL.so` on the link line.
+3. The runtime needs libavcodec, libavformat, libavutil, libswresample, libswscale through pkg-config. Without a system
+   package the script builds FFmpeg n7.1 static and minimal (`--disable-programs --disable-autodetect --disable-x86asm`),
+   about 4 minutes on 2 cores, once.
+4. `-DCMAKE_CXX_FLAGS=-msse4.1` (and C): upstream uses `_mm_extract_epi64`, `_mm_max_epi32`, `_mm_blendv_ps`; MSVC
+   needs no flag, GCC does.
+5. Configure with `-DPS2X_GS_BACKEND=CPU -DPS2X_IOP_BUILD_TESTS=ON -DPS2X_BUILD_STUDIO=OFF -DPS2X_ENABLE_LTO=OFF`, build
+   `ps2x_tests ps2_iop_emulator_tests ps2_iop_import_tests ps2_iop_spu2_tests`: configure 45 s, build about 2.5 minutes
+   (254 objects, Release). Rebuilding after a patch change is incremental.
+6. Run the three IOP suites from anywhere (under a second each) and `ps2x_tests` **from the `PS2Recomp` directory**
+   (the test "VU0 macro mappings cover all S1/S2 enums" reads `instructions.h` by a relative path, and fails elsewhere).
+   `ps2_iop_compatibility_tests` exists in `ps2xIOP/CMakeLists.txt` but is not built by the script (not in the
+   Windows build either).
+
+Result on Linux: the three IOP suites pass (emulator, import, 9/9 SPU2); `ps2x_tests` 503 of 504 pass. The one failure
+is **Linux only**: "VU FTOI saturates and CLIP compares with the magnitude of w" (`ps2_float_semantics_tests.cpp`).
+GCC constant-folds `_mm_cvttps_epi32` on the test's constant inputs and saturates to `0x7FFFFFFF` where the CPU gives
+`0x80000000`, so the XOR in `ps2_vu_ftoi` yields the wrong value; with non-constant inputs (checked with a `volatile`
+operand) the result is right. A test-only artifact; not fixed here (a test written with `volatile` inputs would do).
 
 ## Tasks
 
-1. [ ] **Linux test build.** Make the recipe above work, write the exact commands in "Building the tests on Linux"
+1. [x] **Linux test build.** Make the recipe above work, write the exact commands in "Building the tests on Linux"
    (packages to install, configure and build lines, how long it takes), and note any test that fails on Linux but
    not on Windows (do not fix those in this task; list them).
 2. [ ] **A faster IOP interpreter.** The IOP takes 17 % of the game thread in 3D, about 50 ns an instruction
