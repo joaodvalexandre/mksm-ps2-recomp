@@ -31,3 +31,14 @@ index 92ef0d5..15e8cdb 100644
                      /OPT:REF # remove unreferenced
                      /OPT:ICF # fold identical COMDATs
                  >
+@@ -34,7 +38,9 @@ function(EnableFastReleaseMode TargetName)
+         endif()
+     endif()
+
+-    if(IPO_SUPPORTED)
++    if(NOT PS2X_ENABLE_LTO)
++        # MKSM: no interprocedural optimization either (CMake adds /GL and /LTCG for it)
++    elseif(IPO_SUPPORTED)
+         set_property(TARGET ${TargetName} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+     else()
+         message(WARNING "Interprocedural optimization not supported: ${ipo_error}")
