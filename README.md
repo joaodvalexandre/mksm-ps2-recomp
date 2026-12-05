@@ -3,14 +3,15 @@
 An attempt to run *Mortal Kombat: Shaolin Monks* (PlayStation 2, PAL release `SLES-53524`) natively on Windows by
 static recompilation of its MIPS executable to C++ with [PS2Recomp](https://github.com/ran-j/PS2Recomp).
 
-**Status: the front end runs at 60 fps and the first level is reached; 3D runs at 20 to 36 fps with the right
-picture, and there is no sound yet.** The project restarted on 2026-11-03 on upstream PS2Recomp. The PAL build boots,
+**Status: the front end runs at 60 fps and the first level is reached; 3D runs at 30 to 60 fps with the right
+picture, and the game has sound.** The project restarted on 2026-11-03 on upstream PS2Recomp. The PAL build boots,
 runs its menus at 60 frames a second in the game's own NTSC mode with the GS drawn on the GPU (2026-11-06), loads the
 first level and plays its opening cutscene and the gameplay after it (2026-11-11). The game's VU1 microcode runs
 translated to C++ ahead of time and checked against upstream's exact interpreter (`tools/vu1gen`), which took 3D from
 2-8 to 20-36 frames a second. The artifacts of the 3D environment are fixed (2026-12-04: a VU1 program now runs beside the
-VIF, `patches/0033`). Open: the frame rate, and sound (written and tested outside the game, on the branch `sound`, not
-merged). Movies are skipped. The previous attempt (NTSC-U
+VIF, `patches/0033`). On 2026-12-05 sound was merged (an SPU2 in the IOP and libsd, `patches/0040`-`0045`), the IOP is fed in
+batches (`patches/0046`) and the GS runs on its own thread (`patches/0047`): the scenes with characters went from 20 to
+30-34 fps. Open: 60 fps in 3D. Movies are skipped. The previous attempt (NTSC-U
 release on a heavily patched runtime) is kept in the branch `archive/ntsc-waffle-runtime`; what it taught about the
 game is summarized in the [research log](docs/MKSM.md).
 

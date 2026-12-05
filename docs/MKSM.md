@@ -1050,3 +1050,49 @@ modules; the list of what is not verified is at the end.
   the menu music, the announcer and the select sounds are what the archived port had (its notes of 2026-10-28 and
   2026-11-03). `MKSM_TRACE_AUDIO=1` tells an underrun (missing, gaps) from a driver problem, `MKSM_AUDIO_WAV` keeps
   the sound for inspection, `MKSM_TRACE_LIBSD=1` shows what the drivers ask of the sound unit.
+
+## 2026-12-05 — the frame rate: release profile, the IOP's spin, sound merged, the GS on its own thread
+
+Measured in the first level with the scripted pad, one game instance, frames counted from the window title between
+captures five seconds apart (the scene with the characters is from about 60 s on).
+
+- **Release profile.** The release link never finished (3.5 h, 6.7 GB): CMake's `INTERPROCEDURAL_OPTIMIZATION_RELEASE`
+  added `/GL` and `/LTCG` back although `PS2X_ENABLE_LTO=OFF`; `patches/0002` now drops it too (the link takes
+  seconds). The release build is not faster than the quick one (26 fps in the opening shot against 30, 21 with the
+  characters, as before): the game's own code is not where the time goes.
+- **The IOP spin.** A temporary trace of the IOP (instructions by thread and 64-byte block, host time, idle cycles;
+  not committed) showed one thread of `CRI_ADXI.IRX` (the ADX music decoder, entry `+0x5530`) running 7 million
+  instructions a second, the IOP never idle, and the thread taking whatever budget patch 0006 gives it (70 M
+  instructions in 10 s at a quarter of the host time, 3.8 M at 1/64). Its loop waits on a semaphore (thsemap 8, created
+  with count 0, max 1) that the transfer interrupt handler it installs with `sceSdSetTransIntrHandler` (libsd 26,
+  handler `+0x59E0`) signals: it streams to the SPU2 with a looping `sceSdBlockTrans`. Upstream's IOP completes an SPU2
+  DMA after 2 cycles a word whatever the mode, so the half-buffer interrupts came about 380 times faster than the
+  48 kHz playback that paces them on the console. Holding the IOP to 1/16 of each window lifted the scene with the
+  characters from 21 to 31-37 fps.
+- **Sound merged.** The branch `sound` (patches 0040-0045) paces those interrupts from the SPU2's own output, so it is
+  merged into `vu1-native` (conflicts only in `AGENTS.md` and this log, both sides kept). All tests pass. In the game:
+  the IOP is now idle most of the time (33.5 of 36.8 M cycles a second), the decoder runs 1.4 M instructions a second,
+  the output runs at 48 kHz without gaps or underruns (`MKSM_TRACE_AUDIO=1`: missing=0 gaps=0 overflowed=0), and a
+  recording (`MKSM_AUDIO_WAV`) follows the game: menu sounds, menu music, silence while the level loads, the level.
+  **Not yet verified by ear** (two clips were handed to the user). The frame rate did not move (20 fps: three vertical
+  blanks).
+- **Patch 0046: the EE hands its cycles to the IOP in batches.** The host profile still gave the IOP 30 % of the game
+  thread, less than half of it executing instructions: every checkpoint ran the IOP for a few cycles and paid for its
+  scheduler (two walks of the thread map), timers, interrupts and clock reads. `PS2Runtime::advanceIopEeCycles` now
+  gathers 8192 EE cycles (1024 IOP cycles, about 28 us) and hands them over in one go, and before every RPC and SIF
+  transfer. A first version inside the IOP broke the IOP's own exact-cycle tests; in the runtime only the SIF test,
+  which accounted 80 cycles, needed a batch. The scene with the characters: 20 to 20-29 fps; audio unchanged.
+- **Patch 0047: the GS on its own thread**, as PCSX2's MTGS. `CreateThreadedGSBackend` wraps paraLLEl-GS's backend:
+  the game thread queues GIF packets, register writes, flushes and vertical blanks, with copies of their data, in a
+  64 MB single-producer ring that a worker runs in order; readbacks, VRAM access, reset and initialisation wait until
+  the worker has run everything before them; Present and the debug queries go straight to the backend (it locks
+  itself). `PS2X_GS_THREAD=0` turns it off. Tests with a recording backend (order, copies, the worker's thread, a
+  readback drains the ring, a packet too large for the ring). In the game: the opening shot 41-60 fps, the scene with
+  the characters **30-34 fps**, the picture as before (captures at 50 and 75 s).
+- **Where the game thread's time went before the GS thread** (host profile, scene with characters, inclusive): GS
+  work 19 %, IOP 18.6 % (now mostly executing instructions, about 50 ns each), VU0 microprograms through the
+  interpreter 11.9 %, `_NLG_Return2` 9 % (the C runtime's unwind helper: not understood), translated VU1 8 %.
+- **Next.** 60 fps needs the frame from about 30 ms to 16.7 ms: VU0 microprograms translated like VU1's
+  (`tools/vu1gen`), VU1 on its own thread (PCSX2's MTVU; the deferred launch of patch 0033 makes it possible), a
+  faster IOP interpreter, what `_NLG_Return2` really is. Then the pacing option, and tests of heavier scenes once
+  60 fps is reached (the user's request).

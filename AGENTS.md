@@ -75,14 +75,15 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    no build beside it when the frame rate is being read. `MKSM_GS_DUMP=<file>` with `MKSM_GS_DUMP_TICKS=<a>:<b>`
    records the GIF packets of a range of vertical blanks for `tools/gs_dump.py` (`MKSM_GS_DUMP_VRAM=<n>` adds the GS
    memory every n packets, which shows every buffer as it is drawn; the file grows by 4 MB a record).
-   Sound (`patches/0040` to `0045`; not tested in the game yet, see `docs/MKSM.md` of 2026-11-12): the IOP's sound
+   Sound (`patches/0040` to `0045`; runs in the game since 2026-12-05, see `docs/MKSM.md`): the IOP's sound
    unit plays through a 48 kHz stream of the default audio device, 60 ms buffered (`PS2X_AUDIO_LATENCY=<ms>`);
    `PS2X_AUDIO=0` turns the output off (the sound unit still runs, on the host clock). `MKSM_TRACE_AUDIO=1` logs the
    output's state every 5 s (`[mksm-audio]`), `MKSM_AUDIO_WAV=<file>` records what the sound unit mixed,
    `MKSM_TRACE_LIBSD=1` logs the sound drivers' libsd calls.
    The picture is drawn on the GPU (a Vulkan GPU is needed; `PS2X_GS_BACKEND=cpu` draws it on the CPU, much slower),
    one field per vertical blank, and the fields are woven into full height on the CPU as with the CPU backend.
-   Options of the GPU backend: `PS2X_GS_SSAA=2|4|8|16` super-samples the drawing, and with 4 or more
+   The backend runs on its own thread (`patches/0047`, as PCSX2's MTGS; `PS2X_GS_THREAD=0` keeps it on the game
+   thread). Options of the GPU backend: `PS2X_GS_SSAA=2|4|8|16` super-samples the drawing, and with 4 or more
    `PS2X_GS_PROGRESSIVE=1` scans out a progressive picture at twice the resolution instead of the weave (depends on
    the game's field order; `PS2X_GS_FIELD_PHASE=flip` swaps it). The picture is 4:3 in a resizable window, scaled with
    bilinear filtering; `MKSM_ASPECT=16:9` (any `<w>:<h>`) or `MKSM_ASPECT=window` widens it and the game's 3D view,
