@@ -1298,7 +1298,8 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   of lower id that wakes while another works does not get the CPU; a higher-priority one still preempts.
 - **Verified.** Menu, same recording as above: **0 clicks**, all 284 windows aligned with the track (none skipped),
   the rings never out of step (2,102 pairs). A 100 s run to the characters scene: rings never out of step (2,239
-  pairs), 58-62 fps with the trace on. All tests pass. Not yet confirmed by ear.
+  pairs), 58-62 fps with the trace on. All tests pass. **Confirmed by ear** (user, 2026-12-07): no scratching
+  left in the music, the game stays at 60 fps (the NTSC mode remains the default).
 
 ## 2026-12-07 - the game's debug menu (`MKSM_DEBUG_MENU`), and game speed against frame rate
 
@@ -1310,6 +1311,11 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **How to open it.** In a level, **Select** opens the pause menu (Start opens the map and stats screen, which has no
   Continue); its first entry then opens the debug menu: Reload Level, Map Select, Save Menu, God Mode On, P1 / P2
   Fatality Level, Warp Player. Map Select lists the rooms ("Wu Shi - Map 01", 03, 04, 13, 15, ...); Cross loads one.
+  Map Select opens on the current area's rooms; **Triangle** goes back to the level list (Tombs, Wasteland, Foundry,
+  Wu-Shi, Forest, Netherrealm, Evil Monastery, ...), Cross on a level lists its rooms. The list comes from the game's
+  room table (110 rooms, 8 areas of 32 slots; entries with the enabled word 0 are left out), which keeps cut and beta
+  maps: some never loaded right or crash on the PS2 too (user), so a failure there is not by itself a recompilation
+  bug; test the rooms of the final game first.
 - **Verified** (captures, quick build): after the scripted start,
   `MKSM_PAD_SCRIPT=...,29.5:cross,95:select,98:cross,100:down,101.5:cross,103:down,104:cross` opened the pause menu,
   the debug menu, Map Select, and loaded Wu Shi Map 03: its camera intro played, then Liu Kang in the new room with
