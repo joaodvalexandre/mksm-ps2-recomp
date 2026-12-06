@@ -1273,3 +1273,29 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   watched by the user, not checked with a screenshot; `verify:20` not run yet.
 - **The user's verdict** (same run): "60fps stable, it seems"; the sound effects and voices are normal, **the music still
   scratches** - next: an in-depth look at the music stream.
+
+## 2026-12-07 - the music scratching: no time slicing on the IOP (patch 0060)
+
+- **Measured first.** With patches up to 0059 the menu music had 17 clicks in 38 s (`snd-notes/click_check.py`
+  against the decoded ADX), all on the right channel: one per 16 KB ring lap from 22 to 27 s, then a whole-lap slip.
+  The output to the device was clean (`MKSM_TRACE_AUDIO=1`: no gaps, no overflow). `MKSM_VIDEO=pal` (50 Hz) gave
+  4 clicks and the same lap slip: the frame rate changes how often it shows, it is not the cause.
+- **The SIF trace** (`MKSM_TRACE_SIF`, temporary) showed the EE sending the right ring 0x400 bytes less than the
+  left in one frame (the IOP reported one ADMA half handed back for the left channel only), then lasting deficits of
+  0x340 / 0x740 with right read positions off the 0x200 grid (...CC0).
+- **The driver.** CRI_ADXI (base 0x51E00) PSMOUT refill at +0x5298: when the SPU2's ADMA moves to the other half it
+  hands back the played part of each channel's ring, left then right, `GetChunk(data, 0x200)` + `PutChunk(free)` per
+  channel, without checking that a whole 0x200 came. Its ADMA buffers are its own (0x609C0 core 0, 0x619C0 core 1,
+  4 KB loops, `sceSdBlockTrans` mode 0x10).
+- **The cause.** The IOP scheduler picked, at the end of every emulator time slice, the ready thread of best priority
+  and among equals the lowest id, not the thread it had cut. The IOP has no time slicing: a thread keeps the CPU
+  until it waits, yields or a higher-priority thread is ready. So a thread of CRI's priority ran in the middle of the
+  refill, between the left and right handbacks, and the mailbox the EE reads saw only the left one; the right ring
+  got less data, a later refill found less than 0x200 in it and handed back a partial block, which kept the right
+  channel off the grid until playback overtook the writes.
+- **Patch 0060** (`ps2xIOP` kernel): the thread whose slice ended without waiting or yielding goes on first among
+  its priority (`RotateThreadReadyQueue` still lets the others run). Tests (`ps2xIOP/tests`): an equal-priority thread
+  of lower id that wakes while another works does not get the CPU; a higher-priority one still preempts.
+- **Verified.** Menu, same recording as above: **0 clicks**, all 284 windows aligned with the track (none skipped),
+  the rings never out of step (2,102 pairs). A 100 s run to the characters scene: rings never out of step (2,239
+  pairs), 58-62 fps with the trace on. All tests pass. Not yet confirmed by ear.
