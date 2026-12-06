@@ -28,6 +28,7 @@
 
 #include "vu1n_api.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -65,6 +66,12 @@ namespace mksm_vu0
         const Vu0nProgram *program = nullptr;
         std::vector<const Vu0nProgram *> announced;
         std::vector<uint64_t> unknownImages;
+        // MKSM_VU0_IMAGE_DIR=<folder>: each micro memory that is not a translated image is saved there as
+        // vu0_<hash>.bin (4 KB), and the VCALLMS entries launched in it are logged once each, the material of a new
+        // entry in config/vu0_images.txt.
+        std::string imageDir;
+        uint64_t unknownHash = 0; // the current micro memory's hash while it is not a translated image
+        std::vector<std::pair<uint64_t, uint32_t>> loggedEntries;
 
         std::unique_ptr<VU1Interpreter> checker; // the second interpreter of verify:<n>
         std::unique_ptr<VU1State> snapshot = std::make_unique<VU1State>();
@@ -123,7 +130,19 @@ namespace mksm_vu0
             g_vu0.unknownImages.push_back(hash);
             std::fprintf(stderr, "[mksm-vu0] micro memory %016llX: not a translated image, interpreted\n",
                          static_cast<unsigned long long>(hash));
+            if (!g_vu0.imageDir.empty())
+            {
+                char name[64];
+                std::snprintf(name, sizeof(name), "/vu0_%016llX.bin", static_cast<unsigned long long>(hash));
+                if (FILE *file = std::fopen((g_vu0.imageDir + name).c_str(), "wb"))
+                {
+                    std::fwrite(memory.getVU0Code(), 1, PS2_VU0_CODE_SIZE, file);
+                    std::fclose(file);
+                }
+            }
         }
+        if (!program && !g_vu0.imageDir.empty())
+            g_vu0.unknownHash = imageHash(memory.getVU0Code(), PS2_VU0_CODE_SIZE);
         return program;
     }
 
@@ -310,6 +329,17 @@ namespace mksm_vu0
         if (!program || !program->handles(entryPc))
         {
             ++g_vu0.stats.interpreted;
+            if (!g_vu0.imageDir.empty() && g_vu0.loggedEntries.size() < 256u)
+            {
+                const std::pair<uint64_t, uint32_t> key(program ? 0u : g_vu0.unknownHash, entryPc);
+                if (std::find(g_vu0.loggedEntries.begin(), g_vu0.loggedEntries.end(), key) == g_vu0.loggedEntries.end())
+                {
+                    g_vu0.loggedEntries.push_back(key);
+                    std::fprintf(stderr, "[mksm-vu0] interpreted entry 0x%04X in %s %016llX\n", entryPc,
+                                 program ? "translated image" : "micro memory",
+                                 static_cast<unsigned long long>(key.first));
+                }
+            }
             return false;
         }
         if (g_vu0.mode == Vu0Mode::Verify)
@@ -368,6 +398,8 @@ void mksmInstallVu0(PS2Runtime &runtime)
         g_vu0.sampleEvery = every > 0 ? static_cast<uint32_t>(every) : 1u;
         g_vu0.sampleCountdown = g_vu0.sampleEvery;
     }
+    if (const char *imageDir = std::getenv("MKSM_VU0_IMAGE_DIR"))
+        g_vu0.imageDir = imageDir;
     const char *statsSetting = std::getenv("MKSM_VU0_STATS");
     g_vu0.statsLines = statsSetting && *statsSetting && *statsSetting != '0';
     std::string names;

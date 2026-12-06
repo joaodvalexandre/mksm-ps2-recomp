@@ -1336,7 +1336,7 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **Saves from PCSX2.** The user's PCSX2 cards (`saves/`, git-ignored) hold a US save (`BASLUS-21087`: Scorpion and
   Kung Lao, Goro's Lair, 7 %). `tools/mc_import.py` reads the card's file system and copies a save directory into
   `game/mc0`; `--as BESLES-53524` renames it for the PAL game, which reads it under its own name (the data is the same
-  format): the Load Game screen lists both, loading Scorpion puts him at the Goro's Lair statue, and saving at the
+  format): the Load Game screen lists both, loading Scorpion puts him at a statue (Wu Shi Map 06 by the room trace, below), and saving at the
   statue writes `BESLES-53524` back (the time went from 0h 27m to 0h 28m). The game loads the card at boot ("Loading
   data"), and the Load Game check takes about 7 s. Pad script to the Scorpion save (short taps; the main menu repeats
   a direction held 0.25 s, the save list needs more than 0.08 s):
@@ -1367,6 +1367,50 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   "Wu Shi Academy" title); **Map 09 locks up**: about 18 s after the load the picture stops changing for good, Liu
   Kang does not move, attack, or answer Start and Select, while the game loop runs normal frames (the main thread's
   backtrace is the gameplay frame wait; disc reads end as usual). A script waiting for an event, to look into.
-- **From the Scorpion save** (Goro's Lair) to Wu Shi Map 01: the game jumped to 0x15E9C14 (heap, no code:
+- **From the Scorpion save** (Wu Shi Map 06, see below) to Wu Shi Map 01: the game jumped to 0x15E9C14 (heap, no code:
   `missing-target`) from a list walker (0x340E88 / 0x340ED0) calling a function pointer 0xC below its argument, and
   hung (white screen). Not yet repeated.
+
+## 2026-12-07 (night) - an unlocked test save, the room trace, two more translated VU programs
+
+- **The room trace** (`MKSM_TRACE_ROOM=1`): a host thread reads the room manager every 100 ms and prints
+  `[mksm-room] <s> map <n> (0x.., area <a>) <name>` on every change. The manager at 0x5E32C0 holds the current map
+  index at +4 (0-based); the room table at 0x4E1260 points per map to a record (+0 enabled, +0x1C name, +0x48 map
+  number). It gave the ground truth the pass needed: the Scorpion save starts in **Wu Shi Map 06**, not Goro's Lair
+  as written above (the card's slot text names the last area title), so the earlier save-based results were for the
+  wrong area and were rerun.
+- **Stick directions in the pad script**: `lup`, `ldown`, `lleft`, `lright` push the left stick to its end for the
+  press (`<s>:lup[:hold]`, alone or with buttons). Tried because the card dialogs of the debug Save Menu ignore every
+  direction (D-pad, stick, long holds); they still do, so saves are made at a statue instead.
+- **The unlocked save** (git-ignored: `game/mc0/BESLES-53524`, copies in `saves/mc0-unlocked` and the old card in
+  `saves/mc0-before-unlock`): slot 1, Scorpion at the Wu Shi Map 06 statue, after the debug menu's God Mode On
+  (sub_1BB130: both players' upgrades to their maxima, the fatality level 3, full health) and a save at the statue.
+  The save structure (pointer at 0x4D8E70, a slot is 0x5430 bytes, at 0x1328 and 0x6758 in the card file): upgrade
+  levels at +0x1C4 (P1) and +0x1E0 (P2), 28 items, maxima in 0x4CC738 (items 0-3 and 27: 5, the others 1); player
+  records at +0x4BA0 + 0x60 per player (+4 experience, spent in the shop; +0x18 maximum health; +0x40 fatality level).
+  Verified on the card: both players [5,5,5,5,1 x 7,0,0,1 x 14,0] (items 11 and 12 stay 0 after God Mode), 3000
+  experience. Load script: the Scorpion one above; Scorpion stands at the statue by about 86 s.
+- **Two VU programs that were never translated** (`MKSM_VU0_IMAGE_DIR=<folder>`, new: writes every VU0 micro memory
+  that is not a translated image to `vu0_<hash>.bin` and logs each interpreted entry once). Wu Shi Map 05 ran at
+  14-16 frames a second; `MKSM_VU1_STATS` and the new dump showed one VU1 image and one VU0 image running on the
+  interpreter:
+  - VU1 `gametail` (hash 3D1842CECA35E6F2): sub_23E0A0(0x49FBC0, 0x4A2370) at 0x23FD1C uploads the tail of the
+    gameplay image to the start of micro memory; its entries are the gameplay image's minus 0x14D0.
+  - VU0 `scene2` (hash 4426DE8C99EA7562): 2048 bytes from 0x49A9D8 and 592 from 0x49B1E0, 16 VCALLMS entries.
+  Both added to `config/vu1_images.txt` and `config/vu0_images.txt`. Wu Shi Map 05 now holds 60. `MKSM_VU1=verify:50
+  MKSM_VU0=verify:50` over the area: about 70,000 VU1 and 40,000 VU0 launches checked, no difference, nothing left
+  on the interpreter.
+- **The slow areas again, from the unlocked save** (36 s a room, `MKSM_TRACE_ROOM=1 MKSM_TRACE_AUDIO=1`, the window
+  title's rate every 4 s): Tombs Maps 1-9, 13, 16, 18, 20, 21, 25, 26; Foundry Maps 1-6, 8-10; Wu Shi Maps 01, 03-09;
+  Forest Maps 1-3, 5, 8-10, 15. Every room holds 60 outside its load (the picture stops for 2-4 s while a room
+  loads); the lowest readings outside loads are 58 (Tombs Map 1, Forest Map 15). Forest Map 9, at about 20 before,
+  is at 60. The two drops in the middle of a room (Tombs Map 20, Wu Shi Map 06) are the driver reloading the room it
+  stood in. No VU program ran on the interpreter, and the audio trace counted no gap and no missing frame in the
+  four runs (about 38 minutes).
+- **Sound gaps, where they came from**: the SPU2 mixes at the audio device's pace, but only while the IOP keeps its
+  stream buffers filled, and the IOP runs on the game thread from the EE's cycles (`checkpointDue` already brings
+  the EE clock up to the host clock, and the IOP with it, with a debt of at most 20 ms run in a quarter of each
+  10 ms window). In a slow room the game thread has no time left over for that, the IOP falls behind, the SPU2
+  waits for its refill, and the ring runs dry: the crackle the user heard in the slow rooms. With the rooms at 60
+  there are no gaps; the structural fix (the IOP on a thread of its own, so that nothing the game thread does can
+  starve it) is the next step.

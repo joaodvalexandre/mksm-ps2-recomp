@@ -76,6 +76,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `MKSM_VU1_STATS=1` prints the launch counts every 10 s).
    The VU0 microprograms (VCALLMS) run translated too (`src/vu0_runtime.cpp`, `patches/0054`): `MKSM_VU0=0`,
    `MKSM_VU0=verify`, `MKSM_VU0=verify:<n>` and `MKSM_VU0_STATS=1` work as their VU1 counterparts (`[mksm-vu0]` lines).
+   `MKSM_VU0_IMAGE_DIR=<folder>` saves any VU0 micro memory that is not translated, to add it to `config/vu0_images.txt`.
+   `MKSM_TRACE_ROOM=1` logs every room change (`[mksm-room]`: map number, area, name).
    To reach 3D without touching the keyboard:
    `MKSM_PAD_SCRIPT=6:cross,9:cross,16.5:start,19.5:cross,22.5:cross,26:cross,29.5:cross` (seconds and buttons)
    loads the first level at 30 s and starts its opening cutscene at 42 s. `MKSM_DEBUG_MENU=1` makes the first entry of the

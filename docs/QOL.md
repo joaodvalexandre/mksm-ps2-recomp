@@ -84,6 +84,14 @@ keeps the choices; the environment variables stay as overrides for testing.
 
 ## 6. Distribution
 
-- [ ] **Launcher** (languages, mods, automatic updates, optional Discord Rich Presence) - new; last. Mods start with
-  the texture packs; a settings-recovery path (OpenShao's "Files > Video > Restore") is worth copying.
+- [ ] **Discord Rich Presence** - new, in two steps. Talks to the local Discord client over its IPC pipe (no network
+  of its own, nothing happens when Discord is not running), from a host thread, never from the game thread. Needs a
+  Discord application (its ID, name and icon come from the Discord developer portal).
+  - [ ] **First, simple:** "Playing Mortal Kombat: Shaolin Monks" with the game's icon and the time played, set once
+    at start.
+  - [ ] **Later, detailed:** the area and room being played (the room manager at 0x5E32C0 holds the current map; the
+    room table at 0x4E1260 has its name, as Map Select shows it), the fighter, the mode (Story, Ko-op, Versus,
+    Survival); updated a few times a minute at most; a switch in the settings menu.
+- [ ] **Launcher** (languages, mods, automatic updates) - new; last. Mods start with the texture packs; a
+  settings-recovery path (OpenShao's "Files > Video > Restore") is worth copying.
 - [ ] Movies - last (`MKSM_SKIP_MOVIES=0` plays them, not working yet).

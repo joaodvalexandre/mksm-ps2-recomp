@@ -761,13 +761,31 @@ namespace
     // MKSM_PAD_SCRIPT=<seconds>:<buttons>[:<hold>],... presses pad buttons at the given times after start: a host
     // thread sets the runtime's pad override for the hold time (0.25 s by default), and the keyboard and gamepad work
     // as usual in between. Buttons are joined with '+': cross, circle, square, triangle, start, select, up, down, left,
-    // right, l1, l2, r1, r2, l3, r3. Example: MKSM_PAD_SCRIPT=40:cross,50:start:0.5
+    // right, l1, l2, r1, r2, l3, r3, and the left stick pushed all the way: lup, ldown, lleft, lright (some dialogs,
+    // such as the memory card ones, move their cursor with the stick only). Example: MKSM_PAD_SCRIPT=40:cross,50:start:0.5
     struct PadPress
     {
         double at = 0.0;
         double hold = 0.25;
         uint16_t mask = 0u;
+        uint8_t lx = 0x80;
+        uint8_t ly = 0x80;
     };
+
+    bool padStickDirection(const std::string &name, PadPress &press)
+    {
+        if (name == "lup")
+            press.ly = 0x00;
+        else if (name == "ldown")
+            press.ly = 0xFF;
+        else if (name == "lleft")
+            press.lx = 0x00;
+        else if (name == "lright")
+            press.lx = 0xFF;
+        else
+            return false;
+        return true;
+    }
 
     uint16_t padButtonMask(const std::string &name)
     {
@@ -813,8 +831,9 @@ namespace
             while (elapsed() < start)
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             const double pressedAt = elapsed();
-            ps2_stubs::setPadOverrideState(static_cast<uint16_t>(0xFFFFu & ~press.mask), 0x80, 0x80, 0x80, 0x80);
-            std::fprintf(stderr, "[mksm-pad] t=%.1f s: buttons 0x%04X held for %.2f s%s\n", pressedAt, press.mask, press.hold,
+            ps2_stubs::setPadOverrideState(static_cast<uint16_t>(0xFFFFu & ~press.mask), press.lx, press.ly, 0x80, 0x80);
+            std::fprintf(stderr, "[mksm-pad] t=%.1f s: buttons 0x%04X stick %02X,%02X held for %.2f s%s\n", pressedAt,
+                         press.mask, press.lx, press.ly, press.hold,
                          start > press.at + 0.05 ? " (late: the press before was still held)" : "");
             while (elapsed() < pressedAt + press.hold)
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -842,14 +861,20 @@ namespace
             press.at = std::atof(fields[0].c_str());
             if (fields.size() == 3)
                 press.hold = std::atof(fields[2].c_str());
+            bool stick = false;
             for (const std::string &name : splitList(fields[1], '+'))
             {
+                if (padStickDirection(name, press))
+                {
+                    stick = true;
+                    continue;
+                }
                 const uint16_t mask = padButtonMask(name);
                 if (mask == 0u)
                     std::fprintf(stderr, "[mksm-pad] unknown button '%s'\n", name.c_str());
                 press.mask = static_cast<uint16_t>(press.mask | mask);
             }
-            if (press.mask != 0u)
+            if (press.mask != 0u || stick)
                 script.push_back(press);
         }
         std::sort(script.begin(), script.end(), [](const PadPress &a, const PadPress &b) { return a.at < b.at; });
@@ -1181,6 +1206,63 @@ namespace
         std::fprintf(stderr, "[mksm] MKSM_DEBUG_MENU: the pause menu's Continue opens the debug menu\n");
     }
 
+    // MKSM_TRACE_ROOM=1: the room being played, every time it changes ([mksm-room]): the map number the room manager
+    // (0x5E32C0) holds at +4 and the room's name from the room table (0x4E1260, one record pointer per map number,
+    // counted from 0: the record keeps its number at +0x48 and its name at +0x1C), with the time since the start; a host thread polls it every 100 ms. Map Select and the room pass
+    // label rooms by their place in a list; this tells which room actually loaded.
+    constexpr uint32_t kRoomManager = 0x005E32C0u;
+    constexpr uint32_t kRoomTable = 0x004E1260u;
+
+    std::string guestString(const uint8_t *rdram, uint32_t address, size_t limit = 64)
+    {
+        std::string text;
+        if (address < 0x00100000u || address >= 0x02000000u)
+            return text;
+        for (size_t i = 0; i < limit; ++i)
+        {
+            const char c = static_cast<char>(rdram[(address + i) & 0x1FFFFFFFu]);
+            if (c == 0)
+                break;
+            text.push_back(c >= 32 && c < 127 ? c : '?');
+        }
+        return text;
+    }
+
+    void roomTraceLoop(PS2Runtime *runtime)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        uint32_t last = 0xFFFFFFFFu;
+        while (true)
+        {
+            const uint8_t *rdram = runtime->memory().getRDRAM();
+            const uint32_t map = readU32(rdram, kRoomManager + 4u);
+            if (map != last)
+            {
+                last = map;
+                std::string name;
+                if (map < 256u)
+                {
+                    const uint32_t record = readU32(rdram, kRoomTable + 4u * map);
+                    if (record >= 0x00100000u && record < 0x02000000u)
+                        name = guestString(rdram, readU32(rdram, record + 0x1Cu));
+                }
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                std::fprintf(stderr, "[mksm-room] %7.1f s map %u (0x%02X, area %u) %s\n", seconds, map, map, map >> 5,
+                             name.empty() ? "-" : name.c_str());
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+
+    void startRoomTrace(PS2Runtime &runtime)
+    {
+        const char *flag = std::getenv("MKSM_TRACE_ROOM");
+        if (!flag || std::atoi(flag) == 0)
+            return;
+        std::thread(roomTraceLoop, &runtime).detach();
+        std::fprintf(stderr, "[mksm-room] tracing the room being played\n");
+    }
+
     // MKSM_TRACE_DISPLAY=1: the display registers (PMODE, SMODE1, SMODE2, DISPFB1/2, DISPLAY1/2) every time they
     // change, decoded, with the time since the start ([mksm-display]); a host thread polls them every 2 ms.
     void displayTraceLoop(PS2Runtime *runtime)
@@ -1298,6 +1380,7 @@ namespace
         startProfiler(runtime);
         startPadScript();
         startDisplayTrace(runtime);
+        startRoomTrace(runtime);
         startThreadWatch(runtime);
         std::fprintf(stderr, "[mksm] overrides applied: Mortal Kombat: Shaolin Monks (SLES-53524)\n");
     }
