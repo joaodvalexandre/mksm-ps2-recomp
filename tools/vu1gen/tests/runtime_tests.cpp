@@ -403,3 +403,166 @@ TEST_CASE(mxcsr_values_of_the_two_arithmetic_builds)
     CHECK_EQ(kVu1nMxcsr & 0x6000u, 0x6000u);
     CHECK_EQ(kVu1nMxcsr & 0x003Fu, 0u);
 }
+
+// ---- VU0 ------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+    uint8_t g_vu0ImageA[kVu0nCodeBytes];
+    uint8_t g_vu0ImageB[kVu0nCodeBytes];
+    uint8_t g_vu0Flags[kVu0nCodeBytes / 8u];
+
+    Vu1nStatus recordingVu0Run(VU1State &state, uint8_t *data, uint32_t entryPc)
+    {
+        ++g_log.calls;
+        g_log.entryPc = entryPc;
+        g_log.mxcsrInside = _mm_getcsr();
+        g_log.state = &state;
+        g_log.data = data;
+        if (entryPc == 0x20u)
+            throw std::runtime_error("a translated program never throws; the guard must hold anyway");
+        return entryPc == 0x18u ? Vu1nStatus::UnknownTarget : Vu1nStatus::Done;
+    }
+
+    const Vu0nProgram g_vu0Programs[2] = {
+        {"a", g_vu0ImageA, g_vu0Flags, 0x7F80u, recordingVu0Run},
+        {"b", g_vu0ImageB, g_vu0Flags, 0xFFC0u, recordingVu0Run},
+    };
+
+    void setUpVu0Programs()
+    {
+        for (uint32_t index = 0; index < kVu0nCodeBytes; ++index)
+        {
+            g_vu0ImageA[index] = static_cast<uint8_t>(index * 11u + 3u);
+            g_vu0ImageB[index] = static_cast<uint8_t>(index * 11u + 3u);
+        }
+        g_vu0ImageB[kVu0nCodeBytes - 1u] ^= 0x80u;
+        std::memset(g_vu0Flags, 0, sizeof(g_vu0Flags));
+        g_vu0Flags[0] = kVu1nEntry;
+        g_vu0Flags[3] = kVu1nEntry | kVu1nEntrySnapshot; // pc 0x18
+        g_vu0Flags[4] = kVu1nEntry;                      // pc 0x20: the run function throws
+        g_log = RunLog();
+    }
+}
+
+const Vu0nProgram *vu0nPrograms(size_t &count)
+{
+    count = 2u;
+    return g_vu0Programs;
+}
+
+TEST_CASE(vu0_qword_offset_masks_like_the_interpreter)
+{
+    // The interpreter: ((vi + imm) * 16) & (dataSize - 1) with dataSize 0x1000, for both forms.
+    for (int32_t vi = -32768; vi <= 32767; ++vi)
+    {
+        for (const int32_t imm : {-1024, -1, 0, 1, 1023})
+        {
+            const uint32_t expected = (static_cast<uint32_t>(vi + imm) * 16u) & (kVu0nDataBytes - 1u);
+            if (vu0nQwordOffset(vi + imm) != expected)
+                CHECK_EQ(vu0nQwordOffset(vi + imm), expected);
+        }
+        const uint32_t registerForm = (static_cast<uint32_t>(static_cast<uint16_t>(vi)) * 16u) & (kVu0nDataBytes - 1u);
+        if (vu0nQwordOffset(vi) != registerForm)
+            CHECK_EQ(vu0nQwordOffset(vi), registerForm);
+    }
+    CHECK_EQ(vu0nQwordOffset(0xFF), 0xFF0u);
+    CHECK_EQ(vu0nQwordOffset(0x100), 0u);
+    CHECK_EQ(vu0nQwordOffset(-1), 0xFF0u);
+
+    // The helpers wrap at 4 KB: a store to qword 0x1FF lands in qword 0xFF and nowhere else.
+    std::vector<uint8_t> data(kVu0nDataBytes + 64u, 0xEEu);
+    const float values[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    vu0nSq(data.data(), 0x1FF, values, 0xFu);
+    float back[4] = {};
+    vu0nLq(back, data.data(), -1, 0xFu);
+    CHECK(std::memcmp(back, values, sizeof(values)) == 0);
+    CHECK(std::memcmp(data.data() + 0xFF0u, values, sizeof(values)) == 0);
+    CHECK_EQ(data[kVu0nDataBytes], 0xEEu);
+    vu0nIsw(data.data(), 0x100, -2, 0x2u); // z only, qword 0
+    CHECK_EQ(vu0nIlw(data.data(), 0, 0x2u), -2);
+    CHECK_EQ(vu0nIlw(data.data(), 0x200, 0x8u), static_cast<int32_t>(static_cast<int16_t>(0xEEEE)));
+}
+
+TEST_CASE(vu0_program_entry_flags)
+{
+    setUpVu0Programs();
+    const Vu0nProgram &program = g_vu0Programs[0];
+    CHECK(program.handles(0x0000u));
+    CHECK(!program.needsSnapshot(0x0000u));
+    CHECK(program.handles(0x0018u));
+    CHECK(program.needsSnapshot(0x0018u));
+    CHECK(!program.handles(0x0008u));
+    CHECK(!program.handles(0x0004u));
+    // Outside the 4 KB of VU0 micro memory: never an entry, whatever the flags hold beyond them.
+    CHECK(!program.handles(0x1000u));
+    CHECK(!program.handles(0x1018u));
+    CHECK(!program.handles(0xFFFFFFF8u));
+    g_vu0Flags[kVu0nCodeBytes / 8u - 1u] = kVu1nEntry;
+    CHECK(program.handles(0x0FF8u));
+}
+
+TEST_CASE(vu0_programs_are_found_by_the_whole_image)
+{
+    setUpVu0Programs();
+    std::vector<uint8_t> memory(g_vu0ImageA, g_vu0ImageA + kVu0nCodeBytes);
+    CHECK(vu0nFindProgram(memory.data()) == &g_vu0Programs[0]);
+    memory[kVu0nCodeBytes - 1u] ^= 0x80u;
+    CHECK(vu0nFindProgram(memory.data()) == &g_vu0Programs[1]);
+    memory[kVu0nCodeBytes - 1u] ^= 0x01u;
+    CHECK(vu0nFindProgram(memory.data()) == nullptr);
+    // A VU1 image is not a VU0 one.
+    setUpPrograms();
+    CHECK(vu0nFindProgram(g_imageA) == nullptr);
+}
+
+TEST_CASE(vu0_run_sets_and_restores_mxcsr)
+{
+    setUpVu0Programs();
+    std::vector<uint8_t> data(kVu0nDataBytes, 0u);
+    VU1State state{0x12345678u};
+    const unsigned callerMxcsr = _mm_getcsr();
+
+    const unsigned unusual = 0x1F80u | 0x4000u | 0x0020u;
+    _mm_setcsr(unusual);
+    Vu1nStatus status = vu0nRun(g_vu0Programs[0], state, data.data(), 0x0000u);
+    unsigned after = _mm_getcsr();
+    _mm_setcsr(callerMxcsr);
+    CHECK(status == Vu1nStatus::Done);
+    CHECK_EQ(g_log.calls, 1u);
+    CHECK_EQ(g_log.mxcsrInside, 0x7F80u);
+    CHECK_EQ(after, unusual);
+    CHECK(g_log.state == &state);
+    CHECK(g_log.data == data.data());
+
+    _mm_setcsr(0x1F80u);
+    status = vu0nRun(g_vu0Programs[1], state, data.data(), 0x0018u);
+    after = _mm_getcsr();
+    _mm_setcsr(callerMxcsr);
+    CHECK(status == Vu1nStatus::UnknownTarget);
+    CHECK_EQ(g_log.mxcsrInside, 0xFFC0u);
+    CHECK_EQ(after, 0x1F80u);
+
+    _mm_setcsr(0x1F80u);
+    bool thrown = false;
+    try
+    {
+        vu0nRun(g_vu0Programs[1], state, data.data(), 0x0020u);
+    }
+    catch (const std::runtime_error &)
+    {
+        thrown = true;
+    }
+    after = _mm_getcsr();
+    _mm_setcsr(callerMxcsr);
+    CHECK(thrown);
+    CHECK_EQ(after, 0x1F80u);
+
+    // An entry the program does not handle: nothing is called.
+    g_log = RunLog();
+    CHECK(vu0nRun(g_vu0Programs[0], state, data.data(), 0x0008u) == Vu1nStatus::NotHandled);
+    CHECK(vu0nRun(g_vu0Programs[0], state, data.data(), 0x1000u) == Vu1nStatus::NotHandled);
+    CHECK_EQ(g_log.calls, 0u);
+    CHECK_EQ(_mm_getcsr(), callerMxcsr);
+    CHECK_EQ(state.marker, 0x12345678u);
+}

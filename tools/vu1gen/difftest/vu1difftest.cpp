@@ -5,6 +5,8 @@
 //               [--synthetic <n> [--seed <n>] [--synthetic-out <folder>]]
 //   vu1difftest --kick-check [<n>]
 //   vu1difftest --decode-check [<n>] [--captures <folder>]
+//   vu1difftest --vu0 <dump> [--vu0-images <config/vu0_images.txt>] [--vu0-launches <n>] [--vu0-entry <pc>]
+//               [--seed <n>] [--coverage] [--bench] [--repeat <n>] [--vu0-fault <n>] [--max-report <n>]
 //
 // --captures: the folder with launches_<hash>.bin and code_<hash>.bin (logs/vu1cap, see captures.h). For every
 // record the oracle runs the launch the way the glue enters the interpreter (execute() at the entry pc, also for an
@@ -28,7 +30,13 @@
 // --kick-check compares Vu1nHost::kick with the interpreter's XGKICK transfer on n random packets, after checking
 // that the harness tells apart a launch that ended, one that ran out of cycles and one stopped by an error.
 // --decode-check compares vu1gen's decoder with the interpreter's own on every encoding class, on n random pairs
-// and on the code files of the captures.
+// and on the code files of the captures, and for VU0 on the lower-1 group and random pairs.
+// --vu0 runs VU0 launches (vu0.h): upstream's interpreter built for VU0, run as PS2Runtime::executeVU0Microprogram
+// runs it, against the translated VU0 program whose image is the code half of the dump (8 KB: 4 KB of VU0 micro
+// memory, 4 KB of VU0 data memory, taken in the game), --vu0-launches synthetic launches (20,000 by default) from
+// every entry the translation handles (or --vu0-entry alone). --vu0-images adds the pairs each entry can reach to
+// the --coverage report. --vu0-fault n damages one translated result in n and checks that exactly those are
+// reported.
 //
 // The exit code is 0 when no compared launch differs (and, for the checks, when they pass).
 #include "captures.h"
@@ -36,6 +44,7 @@
 #include "launch.h"
 #include "oracle.h"
 #include "synthetic.h"
+#include "vu0.h"
 
 #include "images.h"
 #include "vu_decode.h"
@@ -765,7 +774,9 @@ namespace
                      "                   [--self | --self-fault <n>] [--bench] [--repeat <n>] [--coverage] [--max-report <n>]\n"
                      "                   [--synthetic <n> [--seed <n>] [--synthetic-out <folder>]]\n"
                      "       vu1difftest --kick-check [<n>]\n"
-                     "       vu1difftest --decode-check [<n>] [--captures <folder>]\n");
+                     "       vu1difftest --decode-check [<n>] [--captures <folder>]\n"
+                     "       vu1difftest --vu0 <dump> [--vu0-images <file>] [--vu0-launches <n>] [--vu0-entry <pc>] [--seed <n>]\n"
+                     "                   [--coverage] [--bench] [--repeat <n>] [--vu0-fault <n>] [--max-report <n>]\n");
         return 2;
     }
 
@@ -778,11 +789,23 @@ namespace
 int main(int argc, char **argv)
 {
     Options options;
+    Vu0Options vu0;
+    bool maxReportGiven = false;
     for (int index = 1; index < argc; ++index)
     {
         const std::string argument = argv[index];
         const char *value = index + 1 < argc ? argv[index + 1] : nullptr;
-        if (argument == "--captures" && value)
+        if (argument == "--vu0" && value)
+            vu0.dumpPath = argv[++index];
+        else if (argument == "--vu0-images" && value)
+            vu0.imagesPath = argv[++index];
+        else if (argument == "--vu0-launches" && isNumber(value))
+            vu0.launches = std::strtoull(argv[++index], nullptr, 10);
+        else if (argument == "--vu0-entry" && value)
+            vu0.onlyEntry = static_cast<int64_t>(std::strtoul(argv[++index], nullptr, 0));
+        else if (argument == "--vu0-fault" && isNumber(value))
+            vu0.fault = static_cast<uint32_t>(std::strtoul(argv[++index], nullptr, 10));
+        else if (argument == "--captures" && value)
             options.captures = argv[++index];
         else if (argument == "--images" && value)
             options.imagesPath = argv[++index];
@@ -810,7 +833,10 @@ int main(int argc, char **argv)
         else if (argument == "--repeat" && isNumber(value))
             options.repeat = std::max(1u, static_cast<uint32_t>(std::strtoul(argv[++index], nullptr, 10)));
         else if (argument == "--max-report" && isNumber(value))
+        {
             options.maxReport = static_cast<uint32_t>(std::strtoul(argv[++index], nullptr, 10));
+            maxReportGiven = true;
+        }
         else if (argument == "--kick-check" || argument == "--decode-check")
         {
             (argument == "--kick-check" ? options.kickCheck : options.decodeCheck) = true;
@@ -825,6 +851,17 @@ int main(int argc, char **argv)
     }
     if (options.selfFault != 0u)
         options.bench = false; // the damaged launches are not worth timing
+
+    if (!vu0.dumpPath.empty())
+    {
+        vu0.seed = options.seed;
+        vu0.bench = options.bench && vu0.fault == 0u;
+        vu0.coverage = options.coverage;
+        vu0.repeat = options.repeat;
+        if (maxReportGiven)
+            vu0.maxReport = options.maxReport;
+        return runVu0(vu0);
+    }
 
     std::string error;
     Oracle oracle;

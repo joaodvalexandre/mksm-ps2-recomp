@@ -56,7 +56,8 @@ namespace vu1gen
                                { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
         }
 
-        bool addAddresses(const std::vector<std::string> &tokens, std::vector<uint32_t> &list, int line, std::string &error)
+        bool addAddresses(const std::vector<std::string> &tokens, std::vector<uint32_t> &list, uint32_t codeBytes, int line,
+                          std::string &error)
         {
             if (tokens.size() < 2u)
             {
@@ -66,9 +67,11 @@ namespace vu1gen
             for (size_t index = 1; index < tokens.size(); ++index)
             {
                 uint64_t value = 0;
-                if (!parseNumber(tokens[index], value) || value >= kCodeBytes || (value & 7u) != 0u)
+                if (!parseNumber(tokens[index], value) || value >= codeBytes || (value & 7u) != 0u)
                 {
-                    error = lineError(line, "'" + tokens[index] + "' is not the address of a pair in micro memory (a multiple of 8 below 0x4000)");
+                    char limit[16];
+                    std::snprintf(limit, sizeof(limit), "0x%X", codeBytes);
+                    error = lineError(line, "'" + tokens[index] + "' is not the address of a pair in micro memory (a multiple of 8 below " + limit + ")");
                     return false;
                 }
                 if (std::find(list.begin(), list.end(), static_cast<uint32_t>(value)) != list.end())
@@ -112,6 +115,8 @@ namespace vu1gen
     bool parseImagesConfig(const std::string &text, ImagesConfig &config, std::string &error)
     {
         config.images.clear();
+        config.unit = VuUnit::Vu1;
+        bool sawUnit = false;
         std::istringstream stream(text);
         std::string rawLine;
         int line = 0;
@@ -130,18 +135,35 @@ namespace vu1gen
                 continue;
 
             const std::string &keyword = tokens[0];
+            const bool vu0 = config.unit == VuUnit::Vu0;
+            if (keyword == "unit")
+            {
+                if (tokens.size() != 2u || sawUnit || !config.images.empty() || (tokens[1] != "vu0" && tokens[1] != "vu1"))
+                {
+                    error = lineError(line, "expected one 'unit vu0' or 'unit vu1' before the first 'image'");
+                    return false;
+                }
+                sawUnit = true;
+                config.unit = tokens[1] == "vu0" ? VuUnit::Vu0 : VuUnit::Vu1;
+                continue;
+            }
             if (keyword == "image")
             {
                 uint64_t address = 0;
-                if (tokens.size() != 3u || !validName(tokens[1]) || !parseNumber(tokens[2], address) ||
-                    address == 0u || address > 0xFFFFFFFFull - kCodeBytes)
+                if (vu0 && (tokens.size() != 2u || !validName(tokens[1])))
+                {
+                    error = lineError(line, "expected 'image <name>' (a VU0 image is made of 'piece' lines), the name made of a-z, 0-9 and _");
+                    return false;
+                }
+                if (!vu0 && (tokens.size() != 3u || !validName(tokens[1]) || !parseNumber(tokens[2], address) ||
+                             address == 0u || address > 0xFFFFFFFFull - kCodeBytes))
                 {
                     error = lineError(line, "expected 'image <name> <ELF address>', the name made of a-z, 0-9 and _");
                     return false;
                 }
                 for (const ImageConfig &other : config.images)
                 {
-                    if (other.name == tokens[1] || other.elfAddress == address)
+                    if (other.name == tokens[1] || (!vu0 && other.elfAddress == address))
                     {
                         error = lineError(line, "image '" + tokens[1] + "' repeats the name or the address of line " + std::to_string(other.line));
                         return false;
@@ -149,6 +171,7 @@ namespace vu1gen
                 }
                 ImageConfig image;
                 image.name = tokens[1];
+                image.unit = config.unit;
                 image.elfAddress = static_cast<uint32_t>(address);
                 image.line = line;
                 config.images.push_back(image);
@@ -176,23 +199,41 @@ namespace vu1gen
             else if (keyword == "pairs")
             {
                 uint64_t value = 0;
-                if (tokens.size() != 2u || sawPairs || !parseNumber(tokens[1], value) || value == 0u || value > kCodePairs)
+                const uint32_t codePairs = image.codeBytes() / 8u;
+                if (tokens.size() != 2u || sawPairs || !parseNumber(tokens[1], value) || value == 0u || value > codePairs)
                 {
-                    error = lineError(line, "expected one 'pairs <1..2048>' per image");
+                    error = lineError(line, "expected one 'pairs <1.." + std::to_string(codePairs) + ">' per image");
                     return false;
                 }
                 sawPairs = true;
                 image.ownPairs = static_cast<uint32_t>(value);
             }
-            else if (keyword == "mscal")
+            else if (keyword == (vu0 ? "vcallms" : "mscal"))
             {
-                if (!addAddresses(tokens, image.mscalEntries, line, error))
+                if (!addAddresses(tokens, image.mscalEntries, image.codeBytes(), line, error))
                     return false;
             }
             else if (keyword == "subroutine")
             {
-                if (!addAddresses(tokens, image.subroutines, line, error))
+                if (!addAddresses(tokens, image.subroutines, image.codeBytes(), line, error))
                     return false;
+            }
+            else if (keyword == "piece" && vu0)
+            {
+                uint64_t micro = 0, address = 0, bytes = 0;
+                if (tokens.size() != 4u || !parseNumber(tokens[1], micro) || !parseNumber(tokens[2], address) ||
+                    !parseNumber(tokens[3], bytes) || bytes == 0u || micro + bytes > image.codeBytes() || address == 0u ||
+                    address + bytes > 0x100000000ull)
+                {
+                    error = lineError(line, "expected 'piece <micro address> <ELF address> <bytes>' inside the 4 KB of micro memory");
+                    return false;
+                }
+                ImagePiece piece;
+                piece.microAddress = static_cast<uint32_t>(micro);
+                piece.elfAddress = static_cast<uint32_t>(address);
+                piece.bytes = static_cast<uint32_t>(bytes);
+                piece.line = line;
+                image.pieces.push_back(piece);
             }
             else
             {
@@ -208,13 +249,30 @@ namespace vu1gen
         }
         for (ImageConfig &image : config.images)
         {
+            const bool vu0 = image.unit == VuUnit::Vu0;
             if (image.mscalEntries.empty())
             {
-                error = lineError(image.line, "image '" + image.name + "' has no 'mscal' entry");
+                error = lineError(image.line, "image '" + image.name + "' has no '" + (vu0 ? "vcallms" : "mscal") + "' entry");
+                return false;
+            }
+            if (vu0 && image.pieces.empty())
+            {
+                error = lineError(image.line, "image '" + image.name + "' has no 'piece'");
                 return false;
             }
             std::sort(image.mscalEntries.begin(), image.mscalEntries.end());
             std::sort(image.subroutines.begin(), image.subroutines.end());
+            std::sort(image.pieces.begin(), image.pieces.end(), [](const ImagePiece &a, const ImagePiece &b)
+                      { return a.microAddress < b.microAddress; });
+            for (size_t index = 1; index < image.pieces.size(); ++index)
+            {
+                const ImagePiece &before = image.pieces[index - 1u];
+                if (before.microAddress + before.bytes > image.pieces[index].microAddress)
+                {
+                    error = lineError(image.pieces[index].line, "the piece overlaps the one of line " + std::to_string(before.line));
+                    return false;
+                }
+            }
         }
         return true;
     }
@@ -331,22 +389,44 @@ namespace vu1gen
         images.clear();
         for (const ImageConfig &imageConfig : config.images)
         {
-            const uint8_t *bytes = elfBytesAt(elf, imageConfig.elfAddress, kCodeBytes, error);
-            if (!bytes)
-            {
-                error = "image '" + imageConfig.name + "': " + error;
-                return false;
-            }
             Image image;
             image.config = &imageConfig;
-            image.code.assign(bytes, bytes + kCodeBytes);
-            image.hash = imageHash(bytes, kCodeBytes);
+            if (imageConfig.unit == VuUnit::Vu1)
+            {
+                const uint8_t *bytes = elfBytesAt(elf, imageConfig.elfAddress, kCodeBytes, error);
+                if (!bytes)
+                {
+                    error = "image '" + imageConfig.name + "': " + error;
+                    return false;
+                }
+                image.code.assign(bytes, bytes + kCodeBytes);
+            }
+            else
+            {
+                image.code.assign(imageConfig.codeBytes(), uint8_t{0});
+                for (const ImagePiece &piece : imageConfig.pieces)
+                {
+                    const uint8_t *bytes = elfBytesAt(elf, piece.elfAddress, piece.bytes, error);
+                    if (!bytes)
+                    {
+                        error = "image '" + imageConfig.name + "', piece of line " + std::to_string(piece.line) + ": " + error;
+                        return false;
+                    }
+                    std::copy(bytes, bytes + piece.bytes, image.code.begin() + piece.microAddress);
+                }
+            }
+            image.hash = imageHash(image.code.data(), image.code.size());
             if (imageConfig.hasHash && imageConfig.hash != image.hash)
             {
-                char text[160];
-                std::snprintf(text, sizeof(text), "image '%s': the 16 KB at 0x%X have the hash %016llX, the configuration expects %016llX",
-                              imageConfig.name.c_str(), imageConfig.elfAddress, static_cast<unsigned long long>(image.hash),
-                              static_cast<unsigned long long>(imageConfig.hash));
+                char text[192];
+                if (imageConfig.unit == VuUnit::Vu1)
+                    std::snprintf(text, sizeof(text), "image '%s': the 16 KB at 0x%X have the hash %016llX, the configuration expects %016llX",
+                                  imageConfig.name.c_str(), imageConfig.elfAddress, static_cast<unsigned long long>(image.hash),
+                                  static_cast<unsigned long long>(imageConfig.hash));
+                else
+                    std::snprintf(text, sizeof(text), "image '%s': the 4 KB assembled from its pieces have the hash %016llX, the configuration expects %016llX",
+                                  imageConfig.name.c_str(), static_cast<unsigned long long>(image.hash),
+                                  static_cast<unsigned long long>(imageConfig.hash));
                 error = text;
                 return false;
             }

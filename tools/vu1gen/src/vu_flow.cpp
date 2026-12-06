@@ -143,9 +143,9 @@ namespace vu1gen
             return stall;
         }
 
-        uint32_t branchTarget(const Pair &pair)
+        uint32_t branchTarget(const Pair &pair, uint32_t pcMask)
         {
-            return (pair.pc + 8u + static_cast<uint32_t>(pair.lower.imm * 8)) & kPcMask;
+            return (pair.pc + 8u + static_cast<uint32_t>(pair.lower.imm * 8)) & pcMask;
         }
 
         // The VF register an upper instruction writes in place when its destination is VF00 (core:41-49): the
@@ -285,13 +285,21 @@ namespace vu1gen
                     flow.stall.insert(static_cast<uint8_t>(std::min<uint32_t>(stall + extra, 255u)));
 
                     // ---- what the pair reads at execution
+                    TimedClasses *classes = (up.readsQ || lo.readsP || lo.readsMac || lo.readsClip) ? &launch.classes[s.pc] : nullptr;
                     if (up.readsQ)
+                    {
                         flow.qClass.insert(s.fdiv != 0u ? 1u : 0u);
+                        classes->qClass.insert(s.fdiv != 0u ? 1u : 0u);
+                    }
                     if (lo.readsP)
+                    {
                         flow.pClass.insert(s.nefu);
+                        classes->pClass.insert(s.nefu);
+                    }
                     if (lo.readsMac)
                     {
                         flow.macClass.insert(s.nmac);
+                        classes->macClass.insert(s.nmac);
                         // The flags it sees are those of the writer k writers back, k = writers in flight. A writer
                         // from before the launch is refused: a translated launch does not keep VU1State::mac.
                         if (s.nmac < kMaxFlagEntries && s.macHist[s.nmac] != 0u)
@@ -300,7 +308,10 @@ namespace vu1gen
                             addRefusal(flow, "MAC flags read from before the launch");
                     }
                     if (lo.readsClip)
+                    {
                         flow.clipClass.insert(s.nclip);
+                        classes->clipClass.insert(s.nclip);
+                    }
                     if (lo.branch && s.backupReg != 0u && (lo.viRead & (1u << s.backupReg)) != 0u)
                         addRefusal(flow, "branch reads a VI register the pair before it wrote");
                     // A JR is followed only through the register the last BAL / JALR of this launch linked, while
@@ -396,7 +407,7 @@ namespace vu1gen
                     {
                         // The link goes to VI[linkReg]; a link to VI00 is not kept anywhere.
                         n.linkReg = lo.linkReg > 0 ? static_cast<uint8_t>(lo.linkReg) : uint8_t{0};
-                        n.link = n.linkReg != 0u ? static_cast<int32_t>((s.pc + 16u) & kPcMask) : -1;
+                        n.link = n.linkReg != 0u ? static_cast<int32_t>((s.pc + 16u) & m_program.pcMask) : -1;
                     }
                     else if (n.linkReg != 0u && (lo.viWrite & (1u << n.linkReg)) != 0u)
                     {
@@ -406,13 +417,13 @@ namespace vu1gen
                     }
 
                     // ---- the next pair, and the branch this one starts
-                    const uint32_t next = s.pend >= 0 ? static_cast<uint32_t>(s.pend) : ((s.pc + 8u) & kPcMask);
+                    const uint32_t next = s.pend >= 0 ? static_cast<uint32_t>(s.pend) : ((s.pc + 8u) & m_program.pcMask);
                     std::vector<int32_t> targets{-1};
                     if (lo.branch)
                     {
                         targets.clear();
                         if (lo.op == Op::B || lo.op == Op::Bal)
-                            targets.push_back(static_cast<int32_t>(branchTarget(pair)));
+                            targets.push_back(static_cast<int32_t>(branchTarget(pair, m_program.pcMask)));
                         else if (lo.op == Op::Jr)
                         {
                             if (jrKnown)
@@ -425,7 +436,7 @@ namespace vu1gen
                         }
                         else
                         {
-                            targets.push_back(static_cast<int32_t>(branchTarget(pair)));
+                            targets.push_back(static_cast<int32_t>(branchTarget(pair, m_program.pcMask)));
                             targets.push_back(-1);
                         }
                     }
@@ -466,10 +477,18 @@ namespace vu1gen
     {
         program = ProgramFlow{};
         program.config = image.config;
-        program.pairs = decodeProgram(image.code.data(), image.code.size());
+        program.unit = image.config->unit;
+        program.codeBytes = image.config->codeBytes();
+        program.pcMask = program.codeBytes - 1u;
+        if (image.code.size() != program.codeBytes)
+        {
+            error = "the image does not have the size of the unit's micro memory";
+            return false;
+        }
+        program.pairs = decodeProgram(image.code.data(), image.code.size(), program.unit);
         program.flow.assign(program.pairs.size(), PairFlow{});
         program.emitContexts.assign(program.pairs.size(), 0u);
-        const uint32_t ownEnd = image.config->ownPairs != 0u ? image.config->ownPairs * 8u : kCodeBytes;
+        const uint32_t ownEnd = image.config->ownPairs != 0u ? image.config->ownPairs * 8u : program.codeBytes;
 
         // Every launch start, the MSCAL entries first and then the continuations their launches end at.
         std::set<LaunchStart> pending;
@@ -510,8 +529,7 @@ namespace vu1gen
                 const PairFlow &flow = program.at(pc);
                 if (!flow.refused())
                     continue;
-                std::string reason = flow.refusals.empty() ? std::string("a timed read with two answers") : flow.refusals.front();
-                launch.refusal = "reaches " + hex4(pc) + ": " + reason;
+                launch.refusal = "reaches " + hex4(pc) + ": " + flow.refusals.front();
                 break;
             }
         }
@@ -529,6 +547,18 @@ namespace vu1gen
                 entry.refusal = launch.refusal;
             if (launch.indirect)
                 entry.snapshot = true;
+            for (const auto &[pc, classes] : launch.classes)
+                entry.classes[pc].merge(classes);
+        }
+        // The code of an entry reads each timed value from one place: a pair whose read has two answers among the
+        // launches from that entry refuses the entry (the launches of other entries may see another answer).
+        for (auto &[pc, entry] : program.entries)
+        {
+            for (const auto &[readPc, classes] : entry.classes)
+            {
+                if (entry.refusal.empty() && classes.ambiguous())
+                    entry.refusal = "reaches " + hex4(readPc) + ": a timed read with two answers";
+            }
         }
         for (auto &[pc, entry] : program.entries)
             entry.handled = entry.refusal.empty();
@@ -542,17 +572,21 @@ namespace vu1gen
                 program.emitContexts[pc / 8u] |= context;
         }
 
-        for (uint32_t pc : program.emitPcs)
+        for (const auto &[entryPc, entry] : program.entries)
         {
-            const PairFlow &flow = program.at(pc);
-            if (!flow.qClass.empty())
-                program.qDepth = std::max<uint8_t>(program.qDepth, static_cast<uint8_t>(flow.q() + 1u));
-            if (!flow.pClass.empty())
-                program.pDepth = std::max<uint8_t>(program.pDepth, static_cast<uint8_t>(flow.p() + 1u));
-            if (!flow.macClass.empty())
-                program.macDepth = std::max<uint8_t>(program.macDepth, static_cast<uint8_t>(flow.mac() + 1u));
-            if (!flow.clipClass.empty())
-                program.clipDepth = std::max<uint8_t>(program.clipDepth, static_cast<uint8_t>(flow.clip() + 1u));
+            if (!entry.handled)
+                continue;
+            for (const auto &[pc, flow] : entry.classes)
+            {
+                if (!flow.qClass.empty())
+                    program.qDepth = std::max<uint8_t>(program.qDepth, static_cast<uint8_t>(flow.q() + 1u));
+                if (!flow.pClass.empty())
+                    program.pDepth = std::max<uint8_t>(program.pDepth, static_cast<uint8_t>(flow.p() + 1u));
+                if (!flow.macClass.empty())
+                    program.macDepth = std::max<uint8_t>(program.macDepth, static_cast<uint8_t>(flow.mac() + 1u));
+                if (!flow.clipClass.empty())
+                    program.clipDepth = std::max<uint8_t>(program.clipDepth, static_cast<uint8_t>(flow.clip() + 1u));
+            }
         }
         return true;
     }
@@ -625,7 +659,7 @@ namespace vu1gen
         for (const Pair &pair : program.pairs)
         {
             const PairFlow &flow = program.flow[pair.index()];
-            if (flow.contexts == 0u || !flow.refused())
+            if (flow.contexts == 0u || (!flow.refused() && !flow.ambiguous()))
                 continue;
             std::string reasons;
             for (const std::string &reason : flow.refusals)
@@ -638,7 +672,10 @@ namespace vu1gen
                 reasons += (reasons.empty() ? "" : "; ") + std::string("MAC class depends on the path");
             if (flow.clipClass.size() > 1u)
                 reasons += (reasons.empty() ? "" : "; ") + std::string("clip class depends on the path");
-            add("  refused pair %04X: %s\n", pair.pc, reasons.c_str());
+            if (flow.refused())
+                add("  refused pair %04X: %s\n", pair.pc, reasons.c_str());
+            else
+                add("  pair %04X: %s (refuses the entries whose own launches see both)\n", pair.pc, reasons.c_str());
         }
         return out;
     }

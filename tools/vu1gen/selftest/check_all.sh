@@ -11,6 +11,7 @@
 #   MKSM_VU1_CAPTURES    the folder with launches_<hash>.bin             default <repository>/logs/vu1cap
 #   MKSM_VU1_GAME_BUILD  the game's quick build tree (compile flags)     default <repository>/PS2Recomp/out/build-quick
 #   MKSM_VU1_STUDY       the folder with vudis.py; without it the listing comparison is skipped
+#   MKSM_VU0_DUMP        8 KB of VU0 micro and data memory taken in the game; without it the VU0 checks are skipped
 #
 # The outputs go to <build tree>/check/ (they quote the game's microcode: never into the repository). The exit code
 # is the number of checks that failed.
@@ -21,10 +22,13 @@ CAPTURES=${MKSM_VU1_CAPTURES:-$REPO/logs/vu1cap}
 GAME_BUILD=${MKSM_VU1_GAME_BUILD:-$REPO/PS2Recomp/out/build-quick}
 STUDY=${MKSM_VU1_STUDY:-}
 IMAGES=$REPO/config/vu1_images.txt
+VU0_IMAGES=$REPO/config/vu0_images.txt
+VU0_DUMP=${MKSM_VU0_DUMP:-}
 TOOLS=$BUILD/vu1gen
 OUT=$BUILD/check
 LIMIT=
-[ "$1" = "--quick" ] && LIMIT="--limit 1000"
+VU0_LAUNCHES=100000
+[ "$1" = "--quick" ] && LIMIT="--limit 1000" && VU0_LAUNCHES=5000
 
 mkdir -p "$OUT"
 failed=0
@@ -76,6 +80,7 @@ captures_check() {
 
 run unit-tests "$TOOLS/vu1n_tests.exe"
 run images "$TOOLS/vu1gen.exe" --elf "$ELF" --images "$IMAGES"
+run vu0-images "$TOOLS/vu1gen.exe" --elf "$ELF" --vu0-images "$VU0_IMAGES"
 if [ -n "$STUDY" ]; then
     run listing listing_check
 else
@@ -92,6 +97,12 @@ run captures captures_check
 run self "$TOOLS/vu1difftest.exe" --captures "$CAPTURES" --images "$IMAGES" --self $LIMIT
 run self-fault "$TOOLS/vu1difftest.exe" --captures "$CAPTURES" --images "$IMAGES" --self-fault 7 $LIMIT
 run coverage "$TOOLS/vu1difftest.exe" --captures "$CAPTURES" --images "$IMAGES" --coverage $LIMIT
+if [ -n "$VU0_DUMP" ]; then
+    run vu0 "$TOOLS/vu1difftest.exe" --vu0 "$VU0_DUMP" --vu0-images "$VU0_IMAGES" --vu0-launches $VU0_LAUNCHES --coverage
+    run vu0-fault "$TOOLS/vu1difftest.exe" --vu0 "$VU0_DUMP" --vu0-launches 2000 --vu0-fault 7
+else
+    skip vu0 "MKSM_VU0_DUMP is not set"
+fi
 
 echo "$failed failed, $skipped skipped; outputs in $OUT"
 exit $failed

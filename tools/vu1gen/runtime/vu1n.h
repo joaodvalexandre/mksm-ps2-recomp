@@ -854,4 +854,35 @@ VU1N_INLINE void vu1nIsw(uint8_t *data, int32_t qword, int32_t value, uint8_t de
     }
 }
 
+// ---- VU0 data memory --------------------------------------------------------------------------------------------------
+//
+// The same instructions on the 4 KB of VU0 data memory: the interpreter masks the byte address with dataSize - 1
+// (0xFFF), so the qword address wraps at 256. (On the hardware VU0 addresses from 0x4000 reach VU1's registers; the
+// interpreter, and so the translation, does not model that.)
+
+VU1N_INLINE constexpr uint32_t vu0nQwordOffset(int32_t qwordAddress)
+{
+    return (static_cast<uint32_t>(qwordAddress) & 0xFFu) * 16u;
+}
+
+VU1N_INLINE void vu0nLq(float *dst, const uint8_t *data, int32_t qword, uint8_t dest)
+{
+    vu1nLq(dst, data + vu0nQwordOffset(qword), 0, dest);
+}
+
+VU1N_INLINE void vu0nSq(uint8_t *data, int32_t qword, const float *src, uint8_t dest)
+{
+    vu1nSq(data + vu0nQwordOffset(qword), 0, src, dest);
+}
+
+VU1N_INLINE int32_t vu0nIlw(const uint8_t *data, int32_t qword, uint8_t dest)
+{
+    return vu1nIlw(data + vu0nQwordOffset(qword), 0, dest);
+}
+
+VU1N_INLINE void vu0nIsw(uint8_t *data, int32_t qword, int32_t value, uint8_t dest)
+{
+    vu1nIsw(data + vu0nQwordOffset(qword), 0, value, dest);
+}
+
 #endif

@@ -126,8 +126,13 @@ namespace vu1gen
     {
         std::string out;
         out.reserve(pairs.size() * 112u);
-        appendFormat(out, "; VU1 program '%s': ELF 0x%X, image of %u pairs, %u pairs before the next image\n", config.name.c_str(),
-                     config.elfAddress, static_cast<unsigned>(pairs.size()), config.ownPairs);
+        if (config.unit == VuUnit::Vu1)
+            appendFormat(out, "; VU1 program '%s': ELF 0x%X, image of %u pairs, %u pairs before the next image\n", config.name.c_str(),
+                         config.elfAddress, static_cast<unsigned>(pairs.size()), config.ownPairs);
+        else
+            appendFormat(out, "; VU0 program '%s': %u pieces, image of %u pairs, %u pairs of code\n", config.name.c_str(),
+                         static_cast<unsigned>(config.pieces.size()), static_cast<unsigned>(pairs.size()), config.ownPairs);
+        const uint32_t pcMask = pcMaskOf(config.unit);
         out += "; addr  pair  lower    upper    bits  | upper instruction                         | lower instruction\n";
         for (const Pair &pair : pairs)
         {
@@ -140,10 +145,11 @@ namespace vu1gen
                              pair.suppressedLowerVf != 0u ? " lower-write-dropped" : "");
             }
             appendFormat(out, "%04X  %4u  %08X %08X %s | %-40s | %s%s\n", pair.pc, pair.index(), pair.lowerWord, pair.upperWord,
-                         bitsText(pair).c_str(), instrText(pair.upper, pair.pc).c_str(), instrText(pair.lower, pair.pc).c_str(),
+                         bitsText(pair).c_str(), instrText(pair.upper, pair.pc, pcMask).c_str(), instrText(pair.lower, pair.pc, pcMask).c_str(),
                          mark.c_str());
             if (config.ownPairs != 0u && pair.index() == config.ownPairs - 1u)
-                out += "; ---- end of the program's own pairs (the next image starts here in the ELF) ----\n";
+                out += config.unit == VuUnit::Vu1 ? "; ---- end of the program's own pairs (the next image starts here in the ELF) ----\n"
+                                                  : "; ---- end of the program's code ----\n";
         }
         return out;
     }

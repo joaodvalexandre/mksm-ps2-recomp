@@ -98,4 +98,47 @@ const Vu1nProgram *vu1nFindProgram(const uint8_t *microMemory);
 // host's lists, sets the MXCSR the program needs, runs it and puts the caller's MXCSR back.
 Vu1nStatus vu1nRun(const Vu1nProgram &program, VU1State &state, uint8_t *data, Vu1nHost &host, uint32_t entryPc);
 
+// ---- VU0 -----------------------------------------------------------------------------------------------------------
+//
+// Translated VU0 programs (config/vu0_images.txt). A launch is one VCALLMS, run as upstream's
+// PS2Runtime::executeVU0Microprogram runs it: the caller identifies the program by the 4 KB of VU0 micro memory and
+// prepares VU1State as m_vu0.reset(), copyVu0ContextToState() and the prologue of execute() do (pc = entry & 0xFFF;
+// ebit, haltAfterDelaySlot, stoppedByD/T and the pending branch cleared, branchTarget = branchDelay = 0; top 0, itop
+// from the context; VF00 = (0, 0, 0, 1)), calls vu0nRun, and on Done copies the state back as
+// copyVu0StateToContext() does. VU0 has no XGKICK, so there is no host. As for VU1, MAC and status are not produced
+// (the EE never observes the ones a VU0 microprogram leaves; see PROGRESS.md); everything else is.
+
+constexpr uint32_t kVu0nCodeBytes = 0x1000u; // VU0 micro memory: 512 pairs
+constexpr uint32_t kVu0nDataBytes = 0x1000u; // VU0 data memory: 256 qwords
+
+// One translated VU0 image.
+struct Vu0nProgram
+{
+    const char *name;          // the image's name in config/vu0_images.txt
+    const uint8_t *image;      // kVu0nCodeBytes: the micro memory this code was translated from
+    const uint8_t *entryFlags; // kVu0nCodeBytes / 8: kVu1nEntry... of each pair
+    uint32_t mxcsr;            // the MXCSR the program's arithmetic was compiled for (vu1n.h: kVu1nMxcsr)
+    // The translated code (data: the 4 KB of VU0 data memory). Called through vu0nRun.
+    Vu1nStatus (*run)(VU1State &state, uint8_t *data, uint32_t entryPc);
+
+    uint8_t flagsAt(uint32_t entryPc) const
+    {
+        return (entryPc & 7u) == 0u && entryPc < kVu0nCodeBytes ? entryFlags[entryPc >> 3] : uint8_t{0};
+    }
+    bool handles(uint32_t entryPc) const { return (flagsAt(entryPc) & kVu1nEntry) != 0u; }
+    // A launch from this entry may end with UnknownTarget, part-way through: the caller keeps a copy of the state
+    // and of data memory to interpret it from.
+    bool needsSnapshot(uint32_t entryPc) const { return (flagsAt(entryPc) & kVu1nEntrySnapshot) != 0u; }
+};
+
+// The translated VU0 images of this build. Defined by the table vu1gen generates (vu0n_table.cpp).
+const Vu0nProgram *vu0nPrograms(size_t &count);
+
+// The program whose image equals the 4 KB of VU0 micro memory, or null.
+const Vu0nProgram *vu0nFindProgram(const uint8_t *microMemory);
+
+// Runs one VU0 launch: NotHandled, with nothing touched, unless the program handles entryPc; otherwise sets the
+// MXCSR the program needs, runs it and puts the caller's MXCSR back.
+Vu1nStatus vu0nRun(const Vu0nProgram &program, VU1State &state, uint8_t *data, uint32_t entryPc);
+
 #endif

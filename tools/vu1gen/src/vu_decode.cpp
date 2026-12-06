@@ -456,7 +456,7 @@ namespace vu1gen
         return instr;
     }
 
-    Instr decodeLower(uint32_t word)
+    Instr decodeLower(uint32_t word, VuUnit unit)
     {
         Instr instr;
         instr.word = word;
@@ -687,6 +687,10 @@ namespace vu1gen
         instr.fsf = static_cast<uint8_t>((word >> 21) & 3u);
         instr.ftf = static_cast<uint8_t>((word >> 23) & 3u);
         instr.op = lowerSpecialOp(special);
+        // decodeLowerUsage on VU0: MFP (0x64), XGKICK (0x6C), the EFU instructions (0x70..0x7A, 0x7C, 0x7D) and
+        // WAITP (0x7B) are reserved.
+        if (unit == VuUnit::Vu0 && (special == 0x64u || special == 0x6Cu || (special >= 0x70u && special <= 0x7Du)))
+            instr.op = Op::Reserved;
         switch (instr.op)
         {
         case Op::Move:
@@ -832,7 +836,7 @@ namespace vu1gen
         return instr;
     }
 
-    Pair decodePair(uint32_t pc, uint32_t lowerWord, uint32_t upperWord)
+    Pair decodePair(uint32_t pc, uint32_t lowerWord, uint32_t upperWord, VuUnit unit)
     {
         Pair pair;
         pair.pc = pc;
@@ -852,7 +856,7 @@ namespace vu1gen
         }
         else
         {
-            pair.lower = decodeLower(lowerWord);
+            pair.lower = decodeLower(lowerWord, unit);
         }
 
         const uint8_t upperWriteReg = pair.upper.vfWrite.reg;
@@ -867,7 +871,7 @@ namespace vu1gen
         return pair;
     }
 
-    std::vector<Pair> decodeProgram(const uint8_t *code, size_t bytes)
+    std::vector<Pair> decodeProgram(const uint8_t *code, size_t bytes, VuUnit unit)
     {
         std::vector<Pair> pairs;
         pairs.reserve(bytes / 8u);
@@ -878,7 +882,7 @@ namespace vu1gen
                                    (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
             const uint32_t upper = static_cast<uint32_t>(p[4]) | (static_cast<uint32_t>(p[5]) << 8) |
                                    (static_cast<uint32_t>(p[6]) << 16) | (static_cast<uint32_t>(p[7]) << 24);
-            pairs.push_back(decodePair(static_cast<uint32_t>(pc), lower, upper));
+            pairs.push_back(decodePair(static_cast<uint32_t>(pc), lower, upper, unit));
         }
         return pairs;
     }
@@ -995,7 +999,7 @@ namespace vu1gen
         return out;
     }
 
-    std::string instrText(const Instr &instr, uint32_t pc)
+    std::string instrText(const Instr &instr, uint32_t pc, uint32_t pcMask)
     {
         const std::string name = mnemonic(instr);
         const std::string d = destSuffix(instr.dest);
@@ -1043,7 +1047,7 @@ namespace vu1gen
             return format("RESERVED lower special 0x%02X (%08X)", static_cast<unsigned>(instr.special), word);
         }
 
-        const std::string target = format("0x%04X", (pc + 8u + static_cast<uint32_t>(instr.imm) * 8u) & kPcMask);
+        const std::string target = format("0x%04X", (pc + 8u + static_cast<uint32_t>(instr.imm) * 8u) & pcMask);
         const char fsfName = kLaneNames[instr.fsf & 3u];
         const char ftfName = kLaneNames[instr.ftf & 3u];
         switch (instr.op)

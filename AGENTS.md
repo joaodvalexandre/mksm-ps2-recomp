@@ -12,7 +12,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 | `PS2Recomp/` | upstream PS2Recomp, submodule pinned at the commit in `scripts/common.ps1` (`$PS2RecompCommit`) |
 | `patches/` | small patches applied on the submodule at build time, in name order (`NNNN-topic.patch`), each with a test in `ps2xTest` (the IOP's also in `ps2xIOP/tests`; `scripts\build.cmd -Tests` runs both) |
 | `config/recomp.toml` | the recompiler configuration for `SLES_535.24` (`@ELF@`, `@MAP@`, `@OUT@` are filled by the build) |
-| `src/` | the game override module, copied next to the generated code: `mksm_overrides.cpp` (bindings, replacements, diagnostics), `vu1_runtime.cpp` (runs the translated VU1 programs), `trace_gs_dump.cpp` (`MKSM_GS_DUMP`). The runner compiles the folder in unity batches in name order: give a new file a name that sorts after `sub_*`, or every batch shifts and the whole game recompiles |
+| `src/` | the game override module, copied next to the generated code: `mksm_overrides.cpp` (bindings, replacements, diagnostics), `vu1_runtime.cpp` (runs the translated VU1 programs), `vu0_runtime.cpp` (the translated VU0 microprograms), `trace_gs_dump.cpp` (`MKSM_GS_DUMP`). The runner compiles the folder in unity batches in name order: give a new file a name that sorts after `sub_*`, or every batch shifts and the whole game recompiles |
 | `scripts/` | `build.cmd` (everything), `run.cmd` (run with a time limit) |
 | `game/` | the extracted PAL disc (git-ignored): `SLES_535.24`, `SYSTEM.CNF`, `IOP\`, the data files |
 | `docs/MKSM.md` | research log: what was tried, with what result, and the next steps |
@@ -21,6 +21,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 | `tools/vif1_dump.py` | decodes a recording of raw VIF1 data (the `MKVD` format): the commands, a summary, and the UNPACKs between program launches (`--launches`) |
 | `tools/gs_dump.py` | decodes a `MKSM_GS_DUMP` recording: the uploads and the draw batches of a frame with their GS state, the mipmap state (`--mip`), the vertices of a batch (`--verts`), and as pictures the textures (`--textures`) and the buffers drawn into (`--targets`) |
 | `config/vu1_images.txt` | the game's VU1 program images for `tools/vu1gen`: ELF addresses, hashes, entry points (addresses only) |
+| `config/vu0_images.txt` | the game's VU0 microprogram image for `tools/vu1gen` (assembled from ELF pieces), its hash and VCALLMS entries (addresses only) |
 | `tools/vu1gen/` | ahead-of-time translator of the game's VU1 programs: generator, runtime helpers, `vu1difftest` against upstream's interpreter. `scripts\build.cmd` translates the images from the ELF during the build (into the build folder, never committed) and links them into the runner; state, commands and measurements in its `PROGRESS.md` |
 
 ## Rules
@@ -29,8 +30,9 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
   hooks: `PS2_REGISTER_GAME_OVERRIDE`, `bindAddressHandler`, `replaceFunction`). A change to the recompiler or the
   runtime is a patch in `patches/`, as small as possible, marked `// MKSM:` in the code, with a regression test, so
   that it can be submitted upstream. Prefer fixing upstream over working around it in the override module.
-- **Editing or adding a patch**: `git -C PS2Recomp checkout -f <pinned>` and `git -C PS2Recomp clean -fdq -e out`,
-  apply the earlier patches with `git -C PS2Recomp apply --ignore-whitespace`, make the change, then
+- **Editing or adding a patch**: `git -C PS2Recomp checkout -f <pinned>` and `git -C PS2Recomp clean -fdq -e out
+  -e ps2xRuntime/src/runner -e ps2xRuntime/include/ps2_recompiled_functions.h -e ps2xRuntime/include/ps2_recompiled_stubs.h`
+  (without the last three the generated game code is deleted and the next build generates it again), apply the earlier patches with `git -C PS2Recomp apply --ignore-whitespace`, make the change, then
   `git -C PS2Recomp diff > patches/NNNN-topic.patch`. `scripts\build.cmd` re-applies all of them from the pinned
   tree on every build.
 - **Diagnostics** are optional, enabled by an environment variable (`MKSM_*`), tagged `[mksm-...]` in the log,
@@ -69,6 +71,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `MKSM_VU1=verify:<n>` runs the translation and checks one launch in n against a second interpreter at full speed
    (`[mksm-vu1]` lines; `MKSM_VU1_DUMP=<folder>` saves the launches that differ for `vu1difftest`,
    `MKSM_VU1_STATS=1` prints the launch counts every 10 s).
+   The VU0 microprograms (VCALLMS) run translated too (`src/vu0_runtime.cpp`, `patches/0054`): `MKSM_VU0=0`,
+   `MKSM_VU0=verify`, `MKSM_VU0=verify:<n>` and `MKSM_VU0_STATS=1` work as their VU1 counterparts (`[mksm-vu0]` lines).
    To reach 3D without touching the keyboard:
    `MKSM_PAD_SCRIPT=6:cross,9:cross,16.5:start,19.5:cross,22.5:cross,26:cross,29.5:cross` (seconds and buttons)
    loads the first level at 30 s and starts its opening cutscene at 42 s. Run one instance of the game at a time and

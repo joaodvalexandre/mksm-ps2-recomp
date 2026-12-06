@@ -57,7 +57,8 @@ add_executable(vu1n_tests
     "${VU1GEN_DIR}/tests/math_tests.cpp"
     "${VU1GEN_DIR}/tests/runtime_tests.cpp"
 )
-target_compile_definitions(vu1n_tests PRIVATE "VU1GEN_IMAGES_FILE=\"${VU1GEN_REPO_DIR}/config/vu1_images.txt\"")
+target_compile_definitions(vu1n_tests PRIVATE "VU1GEN_IMAGES_FILE=\"${VU1GEN_REPO_DIR}/config/vu1_images.txt\""
+                                              "VU1GEN_VU0_IMAGES_FILE=\"${VU1GEN_REPO_DIR}/config/vu0_images.txt\"")
 target_link_libraries(vu1n_tests PRIVATE vu1gen_core vu1n_runtime)
 vu1gen_target_defaults(vu1n_tests)
 
@@ -71,27 +72,35 @@ if(TARGET ps2_runtime)
                         "It is the reference of the translation only as the quick profile compiles it (RelWithDebInfo, /fp:precise).")
     endif()
     # The translated programs. With VU1GEN_ELF (the game's SLES_535.24) vu1gen translates the images of
-    # config/vu1_images.txt into <build>/generated-vu1 (never into the repository: the sources quote the game's
-    # microcode) and they are compiled here, /fp:precise: vu1n_programs with the fast arithmetic of runtime/vu1n.h,
-    # vu1n_programs_ref with the reference one (VU1N_MATH_REFERENCE), linked into vu1difftest_ref. Without it an empty
-    # table stands in and vu1difftest runs the oracle side only.
+    # config/vu1_images.txt and config/vu0_images.txt into <build>/generated-vu1 (never into the repository: the
+    # sources quote the game's microcode) and they are compiled here, /fp:precise: vu1n_programs with the fast
+    # arithmetic of runtime/vu1n.h, vu1n_programs_ref with the reference one (VU1N_MATH_REFERENCE), linked into
+    # vu1difftest_ref. Both hold the VU1 and the VU0 programs (vu1nPrograms, vu0nPrograms). Without VU1GEN_ELF empty
+    # tables stand in and vu1difftest runs the oracle side only.
     set(VU1GEN_ELF "" CACHE FILEPATH "The game ELF (SLES_535.24) to translate the VU1 images of; empty: no translation")
     if(VU1GEN_ELF)
         set(VU1GEN_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated-vu1")
         set(VU1GEN_IMAGES_FILE "${VU1GEN_REPO_DIR}/config/vu1_images.txt")
-        file(STRINGS "${VU1GEN_IMAGES_FILE}" VU1GEN_IMAGE_LINES REGEX "^image ")
-        set(VU1GEN_GENERATED_SOURCES "${VU1GEN_GENERATED_DIR}/vu1n_table.cpp")
-        foreach(image_line IN LISTS VU1GEN_IMAGE_LINES)
-            string(REGEX REPLACE "^image ([a-z][a-z0-9_]*).*" "\\1" image_name "${image_line}")
-            list(APPEND VU1GEN_GENERATED_SOURCES "${VU1GEN_GENERATED_DIR}/vu1n_${image_name}.cpp")
+        set(VU1GEN_VU0_IMAGES_FILE "${VU1GEN_REPO_DIR}/config/vu0_images.txt")
+        set(VU1GEN_GENERATED_SOURCES "${VU1GEN_GENERATED_DIR}/vu1n_table.cpp" "${VU1GEN_GENERATED_DIR}/vu0n_table.cpp")
+        foreach(unit_prefix IN ITEMS vu1n vu0n)
+            if(unit_prefix STREQUAL "vu1n")
+                file(STRINGS "${VU1GEN_IMAGES_FILE}" VU1GEN_IMAGE_LINES REGEX "^image ")
+            else()
+                file(STRINGS "${VU1GEN_VU0_IMAGES_FILE}" VU1GEN_IMAGE_LINES REGEX "^image ")
+            endif()
+            foreach(image_line IN LISTS VU1GEN_IMAGE_LINES)
+                string(REGEX REPLACE "^image ([a-z][a-z0-9_]*).*" "\\1" image_name "${image_line}")
+                list(APPEND VU1GEN_GENERATED_SOURCES "${VU1GEN_GENERATED_DIR}/${unit_prefix}_${image_name}.cpp")
+            endforeach()
         endforeach()
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VU1GEN_IMAGES_FILE}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VU1GEN_IMAGES_FILE}" "${VU1GEN_VU0_IMAGES_FILE}")
         add_custom_command(
             OUTPUT ${VU1GEN_GENERATED_SOURCES}
-            COMMAND vu1gen --elf "${VU1GEN_ELF}" --images "${VU1GEN_IMAGES_FILE}" --out "${VU1GEN_GENERATED_DIR}"
-                    --report "${VU1GEN_GENERATED_DIR}/report.txt"
-            DEPENDS vu1gen "${VU1GEN_ELF}" "${VU1GEN_IMAGES_FILE}"
-            COMMENT "vu1gen: translating the VU1 images"
+            COMMAND vu1gen --elf "${VU1GEN_ELF}" --images "${VU1GEN_IMAGES_FILE}" --vu0-images "${VU1GEN_VU0_IMAGES_FILE}"
+                    --out "${VU1GEN_GENERATED_DIR}" --report "${VU1GEN_GENERATED_DIR}/report.txt"
+            DEPENDS vu1gen "${VU1GEN_ELF}" "${VU1GEN_IMAGES_FILE}" "${VU1GEN_VU0_IMAGES_FILE}"
+            COMMENT "vu1gen: translating the VU1 and VU0 images"
             VERBATIM)
         foreach(programs_target vu1n_programs vu1n_programs_ref)
             add_library(${programs_target} STATIC ${VU1GEN_GENERATED_SOURCES})
@@ -122,6 +131,7 @@ if(TARGET ps2_runtime)
             "${VU1GEN_DIR}/difftest/launch.cpp"
             "${VU1GEN_DIR}/difftest/oracle.cpp"
             "${VU1GEN_DIR}/difftest/synthetic.cpp"
+            "${VU1GEN_DIR}/difftest/vu0.cpp"
             "${VU1GEN_DIR}/difftest/vu1difftest.cpp"
         )
         if(difftest STREQUAL "vu1difftest_ref")

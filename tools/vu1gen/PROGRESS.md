@@ -26,12 +26,14 @@ or the game from here.
 | synthetic launches (`difftest/synthetic.*`, `vu1difftest --synthetic`) | done: 60,000 launches, 0 mismatches; reachable pairs executed 927 / 1,873 / 1,616 of 1,388 / 1,930 / 1,924 (captures: 50 / 664 / 795) |
 | glue in the override module (`src/vu1_runtime.cpp`) and the game's build (`scripts/build.ps1`) | done: the game runs the translation; `MKSM_VU1=verify`, 346,246 launches in the game, 0 differ ("In the game" below) |
 | review of the translation against the interpreter's sources (four reviewers) | done: no wrong result found; its notes are closed or listed under "Documented differences" |
+| VU0 (`config/vu0_images.txt`, `vu1gen --vu0-images`, `Vu0nProgram` / `vu0nRun`, `vu1difftest --vu0`) | done offline on 2026-12-06: all 16 VCALLMS entries translated, 4.6 million synthetic launches compared, 0 mismatches ("VU0" below); glue not yet written |
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `config/vu1_images.txt` | the four images: ELF address, hash, own pairs, MSCAL entries, subroutine (indirect jump) targets |
+| `config/vu0_images.txt` | the VU0 image: its pieces (micro address, ELF address, bytes), hash, code pairs, VCALLMS entries ("VU0" below) |
 | `tools/vu1gen/src/vu_decode.*` | decoder and usage tables, a port of `vudis.py` checked against the interpreter's sources |
 | `tools/vu1gen/src/images.*` | parser of `config/vu1_images.txt`, ELF segment reader, the image hash |
 | `tools/vu1gen/src/listing.*` | the two text listings of an image (the self-test compares them with `vudis.py`) |
@@ -46,7 +48,8 @@ or the game from here.
 | `tools/vu1gen/difftest/launch.*` | `LaunchResult`, the comparison of two results, `prepareLaunch` |
 | `tools/vu1gen/difftest/checks.*` | `--decode-check` and `--kick-check` |
 | `tools/vu1gen/difftest/vu1difftest.cpp` | the passes over the captures and the reports |
-| `tools/vu1gen/difftest/no_programs.cpp` | empty `vu1nPrograms()` for a build without `VU1GEN_ELF` |
+| `tools/vu1gen/difftest/no_programs.cpp` | empty `vu1nPrograms()` and `vu0nPrograms()` for a build without `VU1GEN_ELF` |
+| `tools/vu1gen/difftest/vu0.*` | `vu1difftest --vu0`: the interpreter built for VU0 against the translated VU0 programs on synthetic launches |
 | `tools/vu1gen/tests/` | `vu1n_tests`: decoder, float notation, image list, ELF reader, hash, runtime |
 | `tools/vu1gen/selftest/check_all.sh` | runs every check below in one go (development only) |
 | `tools/vu1gen/selftest/vudis_listing.py` | reference side of the decoder self-test (development only) |
@@ -592,6 +595,142 @@ for any operand values or path of the game's programs. Closed from their notes:
   each store against the transfer's position, and the launch handed back to the interpreter from a snapshot when a
   store can still reach a qword not yet transferred.
 
+## VU0 (2026-12-06): the game's VU0 image translated, exact on 4.6 million synthetic launches, 31 to 100 times the interpreter
+
+The same generator translates the game's VU0 microprograms, which upstream's runtime runs in
+`PS2Runtime::executeVU0Microprogram` (14 per cent of the game thread in 3D: about 22,000 launches a second from three
+entries, 6.4 us each in the interpreter).
+
+### The image and its configuration
+
+`config/vu0_images.txt` (`unit vu0` as its first line; the grammar is in its header). VU0 micro memory is assembled
+from several uploads: `piece <micro address> <ELF address> <bytes>` lines, zero where no piece is, the 64-bit FNV-1a
+hash of `imageHash` over the 4 KB. The one image, `scene`: micro 0x0000..0x0680 from ELF 0x49B448, 0x0680..0x0690
+from 0x49B480, 0x0690..0x0800 from 0x49B068, 0x0800..0x0A50 from 0x49B1E0, zero after; hash `C6A01BC1D56A3063`,
+equal to the code half of a dump of VU0 memory taken at the first upload of the first level (the dump's data half is
+all zero: the game writes its inputs later). 330 pairs of code; the 16 VCALLMS targets of the EE code are its
+entries (0x0008, 0x04B8, 0x0588 are the ones the first level runs).
+
+```
+$B/vu1gen/vu1gen.exe --elf $ELF --vu0-images config/vu0_images.txt [--listing <folder>] [--out <folder>] [--report <file>]
+image scene  VU0, 4 pieces  hash C6A01BC1D56A3063  pairs 512 (own 330)  reserved 0 (own 0)  VCALLMS entries 16  subroutines 0
+image scene  697 states, 24 entries, 23 handled, 330 pairs emitted
+```
+
+`--images` and `--vu0-images` may be given together (the build does); with `--out` both tables are always written
+(`vu1n_table.cpp`, `vu0n_table.cpp`, empty for a unit without a configuration), with `vu0n_<image>.cpp` per VU0 image.
+
+### What changed in the generator
+
+- The decoder takes a unit (`VuUnit`): on VU0, `decodeLowerUsage` reserves MFP (special 0x64), XGKICK (0x6C), the
+  EFU instructions (0x70..0x7A, 0x7C, 0x7D) and WAITP (0x7B), so they are refused as reserved. `--decode-check` now
+  also compares the decoder with the interpreter built for VU0 (the lower-1 group exhaustively and 2 million random
+  pairs): 0 different.
+- `ProgramFlow` carries the unit's size and pc mask (0xFFF for VU0: branch targets, the next pc and JR targets wrap at
+  4 KB, as `microAddressMask()`).
+- **Timed reads per entry.** The classes of the timed reads (Q, P, MAC, clip) used to be one per pair over every
+  launch, and a pair with two refused every entry that reached it. The VU0 image has one: the MULq at 0x00D8 sees the
+  division before the last (class 1) in the launches from 0x0000, 0x0008, 0x0038 and 0x0060, and the last (class 0:
+  no division in flight, the launch's input Q) from 0x00D0. Since the code is one function per entry, the classes are
+  now kept per launch start and merged per entry (`TimedClasses`, `LaunchFlow::classes`, `EntryInfo::classes`); an
+  entry is refused only when its own launches see two answers. The VU1 programs have no such pair: their output is
+  unchanged.
+- The emitter in VU0 mode: symbols `vu0n_<image>...`, no `Vu1nHost` parameter (no XGKICK), the data memory helpers
+  `vu0nLq` / `vu0nSq` / `vu0nIlw` / `vu0nIsw` (`vu1n.h`: the qword address wraps at 256, the interpreter's
+  `& (dataSize - 1)` with dataSize 0x1000), JR / JALR targets `& 0xFFF`; `emitVu0Table`.
+- **The VU1 output is byte for byte what it was**: the four `vu1n_*.cpp`, `vu1n_table.cpp`, `report.txt` and the
+  listings regenerated before and after the change and compared with `diff -r`; the build left the files in
+  `generated-vu1` untouched (`writeFileIfChanged`), and the captures give 30,000 / 0 mismatches as before.
+
+The analysis (`report.txt`): 28 launch starts, 697 states, 331 reachable pairs; all 16 VCALLMS entries and 7 of the
+8 continuations handled. Refused: the continuation 0x0A50, after the last E bit, which runs into the zero pairs past
+the code ("outside the image's own code"). No entry can reach an indirect jump (no snapshot needed); there is no
+backward branch in the image, so every launch is a short straight path (13 to 68 VU cycles, far from the
+interpreter's 4096-cycle VU0 budget); the programs never store to data memory.
+
+### The runtime interface (`vu1n_api.h`)
+
+```cpp
+constexpr uint32_t kVu0nCodeBytes = 0x1000u, kVu0nDataBytes = 0x1000u;
+struct Vu0nProgram {
+    const char *name; const uint8_t *image; const uint8_t *entryFlags; uint32_t mxcsr;
+    Vu1nStatus (*run)(VU1State &state, uint8_t *data, uint32_t entryPc);
+    bool handles(uint32_t entryPc) const; bool needsSnapshot(uint32_t entryPc) const; };
+const Vu0nProgram *vu0nPrograms(size_t &count);              // the generated vu0n_table.cpp (empty in no_programs.cpp)
+const Vu0nProgram *vu0nFindProgram(const uint8_t *microMemory); // compares the 4 KB
+Vu1nStatus vu0nRun(const Vu0nProgram &program, VU1State &state, uint8_t *data, uint32_t entryPc); // MXCSR guard
+```
+
+How the glue runs a VCALLMS (as `executeVU0Microprogram`): entry = address & ~7 (below 0x1000); the state prepared as
+`m_vu0.reset()`, `copyVu0ContextToState()` and `execute()`'s prologue leave it (pc = entry & 0xFFF; `ebit`,
+`haltAfterDelaySlot`, `stoppedByD/T`, `branchPending` false; `branchTarget` = `branchDelay` = 0; `top` 0, `itop`
+from the context; VF00 = (0, 0, 0, 1)); `vu0nRun`; on `Done` the state goes back with `copyVu0StateToContext()`.
+`NotHandled` touches nothing (interpret instead). `UnknownTarget` cannot happen with this image (no JR / JALR).
+
+What a translated VU0 launch does not reproduce, as for VU1: `mac` and `status`. `state.status` is left as it came in
+and `state.mac` holds whatever the MAC ring ends with (only the producers an FMAND sees compute flags). The EE never
+observes them: the game never reads the status register with `CFC2`, and each of its 73 reads of VI17 (MAC) and 6 of
+VI18 (clip) follows, within a few instructions, a VU0 macro instruction that rewrites those flags. Everything else
+copied back is exact: VF, VI, ACC, Q, P, I, R, clip, ITOP, PC, `stoppedByD/T`, and the 4 KB of data memory.
+
+### Checking it
+
+`vu1difftest --vu0 <dump>` (`difftest/vu0.cpp`): the interpreter built for VU0 (`VU1Interpreter::Unit::VU0`, the
+micro memory in a `PS2Memory` fixture's VU0 code so that its decode cache works as in the game) run exactly as
+`executeVU0Microprogram` runs it (`reset()`, the state as `copyVu0ContextToState()` makes it, `execute(code, 0x1000,
+data, 0x1000, ..., entry, top 0, itop, 4096)`), against `vu0nRun` on the prepared copy, for `--vu0-launches`
+synthetic launches (20,000 by default) from every handled entry. The dump (8 KB: VU0 code, then data, taken in the
+game; outside the repository) gives the code, which must be a translated image. A launch's floats are drawn from one
+of three profiles: "scene" (55 %: exponents 2^-15..2^15, small integers and halves, 1 in 32 special), "wide" (30 %:
+any normal exponent, 1 in 8 special) and "raw" (15 %: any 32 bits, 1 in 4 special); the specials are zeros,
+denormals, exponent 255, the extremes of the normal range, 2^-70, 2^64 and small constants. VI registers are 16-bit
+values (small ones one time in four), R has its fixed exponent, MAC, clip, status, ITOP and the D/T enables are
+random; data memory is the dump's one launch in eight, synthetic words otherwise. Compared: every field of
+`VU1State` but `mac`, `status` and `cycles` (the branch and E state, the constants and the inputs included), and the
+4 KB of data memory. `--coverage` also steps the first 4,000 launches of each entry one pair a call (the pairs
+executed, and that the stepped launch equals the launch at once), with `--vu0-images` against the pairs each entry
+can reach; `--bench` times both sides (best of `--repeat` runs, 2,000 launches an entry); `--vu0-fault n` damages one
+translated result in n, rotating over every compared field and data memory, and passes when exactly those are
+reported with the damaged field.
+
+```
+$B/vu1gen/vu1difftest.exe --vu0 D:/Projects/Recomps/mksm-vu1-build/vu0_c6a01bc1.bin --vu0-images config/vu0_images.txt \
+        [--vu0-launches n] [--vu0-entry 0x0008] [--seed n] [--coverage] [--bench [--repeat n]] [--vu0-fault n]
+```
+
+Results (2026-12-06):
+
+- `vu1difftest`, seed 3, 200,000 launches an entry: **4,600,000 launches compared, 0 mismatches** (23 entries; none
+  ran out of cycles or stopped on an error); `vu1difftest_ref` (reference arithmetic), seed 2, 50,000 an entry:
+  1,150,000 compared, 0 mismatches.
+- Coverage: 328 of the 330 reachable pairs executed; the stepped launches (92,000) all equal the launches at once. The
+  two never executed, 0x02A0 and 0x02A8, cannot run: they follow `IBNE vi01, vi02` at 0x0290 with vi01 from FCAND (0
+  or 1) and vi02 = 0x555.
+- `--vu0-fault 7`: 6,571 results damaged, all 6,571 reported with the damaged field, no other report.
+- Checked that it can fail: the class-1 Q read at 0x00D8 of the entry 0x0008 changed to class 0 in the generated
+  source: 2,636 of 5,000 launches differ (first in vf10).
+- `--bench` (2,000 launches an entry, best of 5; the game was being built on the machine at the time, so the
+  interpreter's times are higher than the 6.4 us measured in the game; compare ratios):
+
+| entry | VU cycles | interpreter us | translation us | speed-up |
+|---|---|---|---|---|
+| 0x0008 | 38 | 10.47 | 0.267 | 39 |
+| 0x04B8 | 24 | 8.09 | 0.140 | 58 |
+| 0x0588 | 32 | 8.91 | 0.169 | 53 |
+| all 23 entries | 31.4 | 8.59 | 0.169 | 51 |
+
+  The interpreter's time includes `reset()` and the state copy, the translation's the state copy and the prologue.
+
+`check_all.sh` runs `vu0-images`, `vu0` (100,000 launches an entry, 5,000 with `--quick`) and `vu0-fault` when
+`MKSM_VU0_DUMP` names the dump.
+
+### In the build
+
+`cmake/targets.cmake` passes `config/vu0_images.txt` to vu1gen and compiles `vu0n_table.cpp` and `vu0n_<image>.cpp`
+into the same `vu1n_programs` / `vu1n_programs_ref` libraries; `vu0nFindProgram` and `vu0nRun` are in `vu1n_runtime`.
+The game's build (`scripts/build.ps1`, which passes the hook and `VU1GEN_ELF`) picks them up without a change: the
+runner already links both libraries. Without `VU1GEN_ELF`, `difftest/no_programs.cpp` defines both empty tables.
+
 ## Next
 
 0. Done on 2026-12-04 in upstream's VIF1 (`patches/0033`): a launch runs at the next command that waits for VU1
@@ -599,8 +738,8 @@ for any operand values or path of the game's programs. Closed from their notes:
 1. The run-time check of fact 4 above.
 2. Coverage of the remaining pairs: synthetic bases fitted to each entry (a captured state of the same routine), or
    records captured from the front end's other routines.
-3. VU0: the game's VU0 microprograms still run in upstream's interpreter (`PS2Runtime::executeVU0Microprogram`, about
-   10 per cent of the game thread in 3D); the same generator could translate them.
+3. VU0: translated and checked offline (above, "VU0"); the glue in the override module and a `verify` mode in the
+   game are next.
 4. Possible later speed: VF registers kept in `__m128` locals instead of `Vu1nRegs` in memory; operand normalisation
    skipped for registers known to hold normalised values (FMAC results); the code duplication of the entry functions.
 

@@ -124,3 +124,23 @@ Vu1nStatus vu1nRun(const Vu1nProgram &program, VU1State &state, uint8_t *data, V
     const MxcsrScope scope(program.mxcsr);
     return program.run(state, data, host, entryPc);
 }
+
+const Vu0nProgram *vu0nFindProgram(const uint8_t *microMemory)
+{
+    size_t count = 0;
+    const Vu0nProgram *programs = vu0nPrograms(count);
+    for (size_t index = 0; index < count; ++index)
+    {
+        if (std::memcmp(programs[index].image, microMemory, kVu0nCodeBytes) == 0)
+            return &programs[index];
+    }
+    return nullptr;
+}
+
+Vu1nStatus vu0nRun(const Vu0nProgram &program, VU1State &state, uint8_t *data, uint32_t entryPc)
+{
+    if (!program.handles(entryPc))
+        return Vu1nStatus::NotHandled;
+    const MxcsrScope scope(program.mxcsr);
+    return program.run(state, data, entryPc);
+}

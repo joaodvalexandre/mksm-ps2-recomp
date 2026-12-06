@@ -18,6 +18,18 @@ namespace vu1gen
     constexpr uint32_t kCodePairs = kCodeBytes / 8u;
     constexpr uint32_t kPcMask = kCodeBytes - 1u;
 
+    // The unit a program runs on. VU0 has 4 KB of micro memory (512 pairs) and 4 KB of data memory, and its
+    // interpreter treats MFP, XGKICK, the EFU instructions and WAITP as reserved (decodeLowerUsage).
+    enum class VuUnit : uint8_t
+    {
+        Vu1,
+        Vu0
+    };
+    constexpr uint32_t kVu0CodeBytes = 0x1000u;
+    constexpr uint32_t kVu0DataBytes = 0x1000u;
+    constexpr uint32_t codeBytesOf(VuUnit unit) { return unit == VuUnit::Vu1 ? kCodeBytes : kVu0CodeBytes; }
+    constexpr uint32_t pcMaskOf(VuUnit unit) { return codeBytesOf(unit) - 1u; }
+
     // Lane masks as the interpreter's: x = 8, y = 4, z = 2, w = 1.
     constexpr uint8_t kLaneX = 8u;
     constexpr uint8_t kLaneY = 4u;
@@ -251,16 +263,16 @@ namespace vu1gen
     };
 
     Instr decodeUpper(uint32_t word);
-    Instr decodeLower(uint32_t word);
-    Pair decodePair(uint32_t pc, uint32_t lowerWord, uint32_t upperWord);
+    Instr decodeLower(uint32_t word, VuUnit unit = VuUnit::Vu1);
+    Pair decodePair(uint32_t pc, uint32_t lowerWord, uint32_t upperWord, VuUnit unit = VuUnit::Vu1);
     // Decodes bytes / 8 pairs from little-endian code.
-    std::vector<Pair> decodeProgram(const uint8_t *code, size_t bytes);
+    std::vector<Pair> decodeProgram(const uint8_t *code, size_t bytes, VuUnit unit = VuUnit::Vu1);
 
     const char *pipelineName(Pipeline pipeline);
     // "ADDAx", "MULq", "FTOI4", "LQI", "LOI", "RESERVED" ...
     std::string mnemonic(const Instr &instr);
-    // Assembly text of one instruction; pc is the address of its pair (for branch targets).
-    std::string instrText(const Instr &instr, uint32_t pc);
+    // Assembly text of one instruction; pc is the address of its pair (for branch targets, wrapped by pcMask).
+    std::string instrText(const Instr &instr, uint32_t pc, uint32_t pcMask = kPcMask);
     // "xz" for 0xA.
     std::string lanesText(uint8_t lanes);
     // Python's repr() of the value: the text of an immediate in the listings.

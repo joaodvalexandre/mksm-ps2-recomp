@@ -38,10 +38,34 @@ namespace vu1gen
         kContextFinal = 4u,     // the pair after an E bit: the launch ends after it
     };
 
+    // The timed reads of one pair as some set of launches sees them: the producers in flight at each kind of read.
+    // The code of an entry can only be emitted when each set has at most one element over all of its launches.
+    struct TimedClasses
+    {
+        std::set<uint8_t> qClass, pClass, macClass, clipClass;
+
+        bool ambiguous() const
+        {
+            return qClass.size() > 1u || pClass.size() > 1u || macClass.size() > 1u || clipClass.size() > 1u;
+        }
+        uint8_t q() const { return qClass.empty() ? 0u : *qClass.begin(); }
+        uint8_t p() const { return pClass.empty() ? 0u : *pClass.begin(); }
+        uint8_t mac() const { return macClass.empty() ? 0u : *macClass.begin(); }
+        uint8_t clip() const { return clipClass.empty() ? 0u : *clipClass.begin(); }
+        void merge(const TimedClasses &other)
+        {
+            qClass.insert(other.qClass.begin(), other.qClass.end());
+            pClass.insert(other.pClass.begin(), other.pClass.end());
+            macClass.insert(other.macClass.begin(), other.macClass.end());
+            clipClass.insert(other.clipClass.begin(), other.clipClass.end());
+        }
+    };
+
     // What the exploration found about one pair.
     struct PairFlow
     {
         uint8_t contexts = 0;           // PairContext bits
+        // Over every launch (the report's counts); the emitter takes them per entry (EntryInfo::classes).
         std::set<uint8_t> qClass;       // upper reads Q: divisions in flight
         std::set<uint8_t> pClass;       // MFP: EFU results in flight
         std::set<uint8_t> macClass;     // FMEQ / FMAND / FMOR: flag writers in flight
@@ -51,10 +75,12 @@ namespace vu1gen
         bool macNeeded = false;         // a flag writer whose MAC flags some FMAND / FMEQ / FMOR can see
         std::vector<std::string> refusals;
 
-        bool refused() const
+        // Refused for every launch that reaches it. (A timed read whose answer depends on the launch is not: it
+        // refuses the entries whose own launches see two answers, EntryInfo.)
+        bool refused() const { return !refusals.empty(); }
+        bool ambiguous() const
         {
-            return !refusals.empty() || qClass.size() > 1u || pClass.size() > 1u || macClass.size() > 1u ||
-                   clipClass.size() > 1u;
+            return qClass.size() > 1u || pClass.size() > 1u || macClass.size() > 1u || clipClass.size() > 1u;
         }
         uint8_t q() const { return qClass.empty() ? 0u : *qClass.begin(); }
         uint8_t p() const { return pClass.empty() ? 0u : *pClass.begin(); }
@@ -86,6 +112,7 @@ namespace vu1gen
         LaunchStart start;
         std::set<uint32_t> pcs;     // the pairs a launch from this start can execute
         std::map<uint32_t, uint8_t> contexts; // how it reaches them (PairContext bits)
+        std::map<uint32_t, TimedClasses> classes; // the timed reads of the pairs it reaches
         std::set<uint32_t> ends;    // the continuations it can end at
         bool indirect = false;      // it can execute a JR or JALR
         uint64_t states = 0;
@@ -100,12 +127,16 @@ namespace vu1gen
         bool handled = false;       // translated: every launch start at this pc is clean
         bool snapshot = false;      // one of them can reach an indirect jump
         std::string refusal;        // why not handled
+        std::map<uint32_t, TimedClasses> classes; // the timed reads of the pairs its launches reach, by pc
     };
 
     struct ProgramFlow
     {
         const ImageConfig *config = nullptr;
-        std::vector<Pair> pairs;               // kCodePairs
+        VuUnit unit = VuUnit::Vu1;
+        uint32_t codeBytes = kCodeBytes;       // micro memory of the unit
+        uint32_t pcMask = kPcMask;             // codeBytes - 1: pcs and branch targets wrap
+        std::vector<Pair> pairs;               // codeBytes / 8
         std::vector<PairFlow> flow;            // per pair
         std::vector<LaunchFlow> launches;
         std::map<uint32_t, EntryInfo> entries; // by pc
@@ -114,7 +145,7 @@ namespace vu1gen
         uint8_t qDepth = 1, pDepth = 1, macDepth = 0, clipDepth = 1; // ring sizes the emitted code keeps
         uint64_t states = 0;
 
-        const PairFlow &at(uint32_t pc) const { return flow[(pc & kPcMask) / 8u]; }
+        const PairFlow &at(uint32_t pc) const { return flow[(pc & pcMask) / 8u]; }
     };
 
     // Decodes the image and explores it. Returns false only on an internal limit (error says which).

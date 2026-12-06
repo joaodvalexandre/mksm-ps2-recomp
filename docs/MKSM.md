@@ -1180,3 +1180,35 @@ captures five seconds apart (the scene with the characters is from about 60 s on
   VIF1 with the VU1 launches 18 % (launches 13 %), VU0 microprograms through the interpreter 14 %, waiting for the
   vertical blank's host time 11 %. Tests 510/510, IOP suites pass.
 - **Next.** The large items: VU0 translated by `tools/vu1gen`, the IOP off the game thread, VU1 on its own thread.
+
+## 2026-12-06 - the VU0 microprograms translated (patch 0054, `tools/vu1gen` VU0 mode)
+
+- **What the VU0 cost was.** A temporary counter in `executeVU0Microprogram`: in the first level one VU0 image
+  (micro memory hash `C6A01BC1D56A3063`), about 22,000 launches a second from three entries (0x0008 about 38 VU
+  cycles, 0x04B8 24, 0x0588 32), each about 6.4 us in the interpreter (14 % of the game thread). The game uploads the
+  same code again about 450 times a second. The image is assembled from four pieces of the ELF
+  (`config/vu0_images.txt`).
+- **MAC and status are not needed.** The game's code never reads the VU0 status register with CFC2, and each of its
+  73 CFC2 reads of VI17 (MAC) and 6 of VI18 (clip) comes a few instructions after a VU0 macro instruction that
+  rewrites them (a scan of the whole ELF). So, as for VU1, the translation does not produce the MAC and status flags
+  a launch leaves; everything else copied back to the EE is exact, the clip flags included.
+- **`tools/vu1gen` VU0 mode** (written by a subagent, `tools/vu1gen/PROGRESS.md`): 4 KB code and data, VU0's
+  reserved instructions refused, timing classes kept per entry; the VU1 output is byte for byte unchanged. All 16
+  VCALLMS entries and 7 E-bit continuations are translated (only the continuation after the last E bit, which runs
+  into zero pairs, is refused). Offline against upstream's VU0 interpreter: 4,600,000 synthetic launches with the
+  fast arithmetic and 1,150,000 with the reference arithmetic, 0 mismatches; 39 to 58 times faster on the three hot
+  entries.
+- **Patch 0054: a VU0 microprogram handler.** `PS2Runtime::setVu0MicroprogramHandler`: called for each launch with
+  the VU0 state prepared from the context as for the interpreter; it returns true when it ran the launch, and the
+  state goes back to the context either way. Test in the VU0 expansion test (a handler that runs the launch, one that
+  leaves it to the interpreter).
+- **`src/vu0_runtime.cpp`** installs it: `MKSM_VU0=0|1|verify|verify:<n>`, `MKSM_VU0_STATS=1`, as for VU1. The
+  program is looked up again only when the VU0 code generation changes.
+- **Verified in the game:** `MKSM_VU0=verify` (every launch also run by the interpreter), 90 s through the menus into
+  the first level: 971,219 launches compared, 0 differ; `verify:20` at full speed, 100 s: 73,459 compared, 0 differ.
+  A second VU0 image (`4426DE8C99EA7562`, about 10 launches in a run) stays with the interpreter. The picture in the
+  cutscene is right (capture at 70 s).
+- **Frame rate** (quick build, first level, window title every 3 s): the scene with the characters **38-60 fps**
+  (44, 56, 60, 54, 38) against 30-42 with `MKSM_VU0=0` in the same build; the opening shot 60.
+- **Next.** Still not a stable 60 with the characters: the IOP (about 19 % of the game thread), VIF1 with the VU1
+  launches (about 18 %), and the pacing wait.

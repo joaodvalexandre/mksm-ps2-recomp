@@ -128,13 +128,20 @@ namespace vu1diff
 
         struct DecodeChecker
         {
+            explicit DecodeChecker(vu1gen::VuUnit decoderUnit = vu1gen::VuUnit::Vu1)
+                : interpreter(decoderUnit == vu1gen::VuUnit::Vu0 ? VU1Interpreter::Unit::VU0 : VU1Interpreter::Unit::VU1),
+                  unit(decoderUnit)
+            {
+            }
+
             VU1Interpreter interpreter;
+            vu1gen::VuUnit unit;
             uint64_t pairs = 0;
             uint64_t mismatches = 0;
 
             void check(uint32_t lower, uint32_t upper)
             {
-                const vu1gen::Pair mine = vu1gen::decodePair(0u, lower, upper);
+                const vu1gen::Pair mine = vu1gen::decodePair(0u, lower, upper, unit);
                 ++pairs;
                 const char *where = nullptr;
                 const char *field = g_comparePair(interpreter, mine, where);
@@ -219,6 +226,27 @@ namespace vu1diff
             std::printf("   %-48s %10llu pairs, %llu different so far\n", codeName.c_str(),
                         static_cast<unsigned long long>(checker->pairs - before), static_cast<unsigned long long>(checker->mismatches));
         }
+
+        // VU0: the interpreter built for VU0 against vu1gen's decoder for VU0. Only the lower instructions depend on
+        // the unit (decodeLowerUsage reserves MFP, XGKICK, the EFU instructions and WAITP on VU0).
+        auto vu0 = std::make_unique<DecodeChecker>(vu1gen::VuUnit::Vu0);
+        for (uint32_t word = 0; word < (1u << 25); ++word)
+            vu0->check(0x80000000u | word, kUpperNop);
+        std::printf("   VU0: lower-1 group, bits 24..0 exhaustive        %10llu pairs, %llu different so far\n",
+                    static_cast<unsigned long long>(vu0->pairs), static_cast<unsigned long long>(vu0->mismatches));
+        before = vu0->pairs;
+        Random vu0Random(0x56553047454E0001ull);
+        for (uint64_t index = 0; index < randomCount / 10u + 1u; ++index)
+        {
+            const uint64_t bits = vu0Random.next();
+            const uint32_t lower = vu0Random.below(2u) == 0u ? (0x80000000u | (static_cast<uint32_t>(bits) & 0x01FFFFFFu))
+                                                             : static_cast<uint32_t>(bits);
+            vu0->check(lower, static_cast<uint32_t>(bits >> 32));
+        }
+        std::printf("   VU0: random pairs                                %10llu pairs, %llu different so far\n",
+                    static_cast<unsigned long long>(vu0->pairs - before), static_cast<unsigned long long>(vu0->mismatches));
+        checker->pairs += vu0->pairs;
+        checker->mismatches += vu0->mismatches;
 
         std::printf("decode check: %llu pairs, %llu different: %s\n", static_cast<unsigned long long>(checker->pairs),
                     static_cast<unsigned long long>(checker->mismatches), checker->mismatches == 0u ? "PASSED" : "FAILED");

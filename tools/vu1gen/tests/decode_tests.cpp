@@ -804,3 +804,62 @@ TEST_CASE(names_of_lanes_and_pipelines)
     CHECK_EQ(std::string(pipelineName(Pipeline::None)), "none");
     CHECK_EQ(std::string(pipelineName(Pipeline::Xgkick)), "xgkick");
 }
+
+TEST_CASE(vu0_reserves_mfp_xgkick_and_the_efu)
+{
+    // decodeLowerUsage on VU0: MFP (0x64), XGKICK (0x6C), the EFU instructions (0x70..0x7A, 0x7C, 0x7D) and WAITP
+    // (0x7B) are reserved; everything else decodes as on VU1.
+    for (uint32_t special = 0x00u; special <= 0x7Fu; ++special)
+    {
+        const uint32_t word = lowerSpecial(special, 0xF, 3, 5);
+        const Instr vu1 = decodeLower(word, VuUnit::Vu1);
+        const Instr vu0 = decodeLower(word, VuUnit::Vu0);
+        const bool reservedOnVu0 = special == 0x64u || special == 0x6Cu || (special >= 0x70u && special <= 0x7Du);
+        if (reservedOnVu0)
+        {
+            CHECK(vu0.reserved);
+            CHECK(vu0.op == Op::Reserved);
+            CHECK(vu0.pipeline == Pipeline::None);
+            CHECK_EQ(vu0.vfReadCount, 0u);
+            CHECK_EQ(vu0.viRead, 0u);
+            CHECK_EQ(vu0.latency, 0u);
+            CHECK_EQ(vu0.kickReg, -1);
+            CHECK(!vu0.readsP && !vu0.waitP && vu0.writesP == 0u);
+        }
+        else
+        {
+            CHECK_EQ(vu0.reserved, vu1.reserved);
+            CHECK(vu0.op == vu1.op);
+            CHECK(vu0.pipeline == vu1.pipeline);
+            CHECK_EQ(vu0.latency, vu1.latency);
+            CHECK_EQ(vu0.viRead, vu1.viRead);
+            CHECK_EQ(vu0.viWrite, vu1.viWrite);
+            CHECK_EQ(vu0.vfWrite.reg, vu1.vfWrite.reg);
+        }
+    }
+    CHECK(decodeLower(lowerSpecial(0x6C, 0, 0, 1), VuUnit::Vu1).op == Op::Xgkick);
+    CHECK(decodeLower(lowerSpecial(0x64, 0xF, 2, 0), VuUnit::Vu1).op == Op::Mfp);
+    CHECK(decodeLower(lowerSpecial(0x7B, 0, 0, 0), VuUnit::Vu1).op == Op::Waitp);
+    // The other lower groups do not depend on the unit.
+    CHECK(decodeLower(lowerHi(0x00, 0xF, 5, 3, 7), VuUnit::Vu0).op == Op::Lq);
+    CHECK(decodeLower(lowerDirect(0x30, 2, 1, 3), VuUnit::Vu0).op == Op::Iadd);
+
+    // A pair: reserved as a whole; with the I bit the lower word is LOI on both units.
+    const Pair pair = decodePair(0x10u, lowerSpecial(0x6C, 0, 0, 1), kUpperNop, VuUnit::Vu0);
+    CHECK(pair.reserved);
+    CHECK(!decodePair(0x10u, lowerSpecial(0x6C, 0, 0, 1), kUpperNop, VuUnit::Vu1).reserved);
+    CHECK(decodePair(0x10u, lowerSpecial(0x6C, 0, 0, 1), kUpperNop | 0x80000000u, VuUnit::Vu0).lower.op == Op::Loi);
+    uint8_t code[16] = {};
+    const uint32_t words[4] = {lowerSpecial(0x64, 0xF, 2, 0), kUpperNop, lowerSpecial(0x7B, 0, 0, 0), kUpperNop};
+    std::memcpy(code, words, sizeof(code));
+    const std::vector<Pair> vu0Pairs = decodeProgram(code, sizeof(code), VuUnit::Vu0);
+    const std::vector<Pair> vu1Pairs = decodeProgram(code, sizeof(code));
+    CHECK(vu0Pairs.size() == 2u && vu0Pairs[0].reserved && vu0Pairs[1].reserved);
+    CHECK(vu1Pairs.size() == 2u && !vu1Pairs[0].reserved && !vu1Pairs[1].reserved);
+
+    // Branch targets in the text wrap at the unit's micro memory.
+    CHECK_EQ(instrText(decodeLower(lowerHi(0x20, 0, 0, 0, 2)), 0x0FF0u, pcMaskOf(VuUnit::Vu0)), "B 0x0008");
+    CHECK_EQ(instrText(decodeLower(lowerHi(0x20, 0, 0, 0, 2)), 0x0FF0u), "B 0x1008");
+    CHECK_EQ(codeBytesOf(VuUnit::Vu0), 0x1000u);
+    CHECK_EQ(pcMaskOf(VuUnit::Vu1), 0x3FFFu);
+}

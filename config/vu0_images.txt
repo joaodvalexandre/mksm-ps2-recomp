@@ -1,0 +1,34 @@
+# The VU0 programs of SLES_535.24 (Mortal Kombat: Shaolin Monks, PAL) for tools/vu1gen: addresses only, no game data.
+#
+# The game assembles VU0 micro memory (4 KB, 512 pairs) from several uploads, and the translated code is selected at
+# run time by comparing the whole 4 KB with these images. The grammar is the one of config/vu1_images.txt with:
+#
+#   unit vu0                                       first line of the file: the images are VU0 micro memory
+#   image <name>                                   starts an image (no ELF address: the image is made of its pieces)
+#   piece <micro address> <ELF address> <bytes>    the bytes of the ELF at that virtual address are at that byte of
+#                                                  micro memory; micro memory no piece covers is zero
+#   hash <16 hex digits>                           of the 4 KB, the same 64-bit FNV-1a as the VU1 images; vu1gen
+#                                                  refuses an ELF whose assembled image has another hash
+#   pairs <n>                                      pairs of the program's code (the launches that run past them are
+#                                                  left to the interpreter)
+#   vcallms <address> ...                          VCALLMS entry points: byte addresses in micro memory
+#   subroutine <address> ...                       targets of the indirect jumps (JALR)
+#
+# Continuations of an E bit are not listed (vu1gen finds them as for VU1), although the game starts every VU0 launch
+# with VCALLMS.
+unit vu0
+
+# The image the game uses in 3D, as found in VU0 micro memory at the first upload of the first level. The piece
+# boundaries come from a longest-match search of the ELF, so they may be arbitrary where the content repeats; the
+# hash over the assembled 4 KB is what matters. Code ends at 0x0A50 (330 pairs). The entries are every VCALLMS target
+# of the game's EE code: 0x0008, 0x04B8 and 0x0588 are the ones the first level runs (about 22,000 launches a second);
+# the others may belong to other VU0 images.
+image scene
+  piece 0x0000 0x49B448 1664
+  piece 0x0680 0x49B480 16
+  piece 0x0690 0x49B068 368
+  piece 0x0800 0x49B1E0 592
+  hash C6A01BC1D56A3063
+  pairs 330
+  vcallms 0x0000 0x0008 0x0038 0x0060 0x00D0 0x0178 0x0230 0x0498
+  vcallms 0x04B8 0x0500 0x0588 0x0690 0x07D0 0x0870 0x08F0 0x09C0
