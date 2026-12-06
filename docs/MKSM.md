@@ -1251,7 +1251,7 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **Next.** The remaining dips: the IOP (about 12 %) and the VU1 launches with VIF1 (about 26 % of the game thread)
   could each run on their own thread; the GIF path still copies each packet into the GS ring.
 
-## 2026-12-06 (night) - VIF1 and GIF DMA on a worker thread (patch 0059), not yet verified in the game
+## 2026-12-06 (night) - VIF1 and GIF DMA on a worker thread (patch 0059)
 
 - **Why.** In the characters scene one big VIF1 DMA a frame (about 7 ms, about 1,100 VU1 launches) ran on the game
   thread, then the next frame's game logic. The game only checks the transfer at its next sceGsSyncPath (VIF1_STAT,
@@ -1268,3 +1268,6 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **Verified.** All tests pass (ps2x with 2 new worker tests, IOP, SPU2, vu1n_tests 44 cases). **Not verified yet:**
   a run of the game (frame rate in the characters scene, picture, sound, `MKSM_VU1=verify:20 MKSM_VU0=verify:20`).
   Note: `readIORegister` does not decode the VIF1 registers (VIF1_MARK reads the stored write value), an upstream gap.
+- **First run in the game** (quick build, 100 s, pad script): no error in the log; title fps from 42 s: 42, then 60 at
+  every reading (every 3 s) up to 99 s, through the characters scene where the dips to 44-56 were. The picture was
+  watched by the user, not checked with a screenshot; `verify:20` not run yet.
