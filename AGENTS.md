@@ -17,6 +17,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 | `game/` | the extracted PAL disc (git-ignored): `SLES_535.24`, `SYSTEM.CNF`, `IOP\`, the data files |
 | `docs/MKSM.md` | research log: what was tried, with what result, and the next steps |
 | `tools/ee_disasm.py` | disassembler for the game ELF (capstone), with the names of the generated code and of the configuration |
+| `tools/mc_import.py` | copies a save from a PCSX2 memory card image into `game/mc0` (`--as BESLES-53524` for a US save); the cards go in `saves/` (git-ignored) |
 | `tools/missing_targets.py` | lists the direct calls and tail jumps whose target has no generated function (run after a build) |
 | `tools/vif1_dump.py` | decodes a recording of raw VIF1 data (the `MKVD` format): the commands, a summary, and the UNPACKs between program launches (`--launches`) |
 | `tools/gs_dump.py` | decodes a `MKSM_GS_DUMP` recording: the uploads and the draw batches of a frame with their GS state, the mipmap state (`--mip`), the vertices of a batch (`--verts`), and as pictures the textures (`--textures`) and the buffers drawn into (`--targets`) |

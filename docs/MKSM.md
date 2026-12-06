@@ -1328,3 +1328,28 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   logic steps would need frame generation or interpolation, not a timing change. A related point for later: the host
   presents with raylib's `SetTargetFPS(60)` and no vsync, independent of the emulated 59.94 Hz vblank clock, which
   can beat against the display (not measured yet). Frame pacing is postponed (user, 2026-12-07).
+
+## 2026-12-07 (later) - saves from PCSX2, the statue save's white void, the 2x resolution
+
+- **The user's verdict on the sound**: no scratching on any sound; the music in game was the one that scratched, and
+  it is clean since patch 0060.
+- **Saves from PCSX2.** The user's PCSX2 cards (`saves/`, git-ignored) hold a US save (`BASLUS-21087`: Scorpion and
+  Kung Lao, Goro's Lair, 7 %). `tools/mc_import.py` reads the card's file system and copies a save directory into
+  `game/mc0`; `--as BESLES-53524` renames it for the PAL game, which reads it under its own name (the data is the same
+  format): the Load Game screen lists both, loading Scorpion puts him at the Goro's Lair statue, and saving at the
+  statue writes `BESLES-53524` back (the time went from 0h 27m to 0h 28m). The game loads the card at boot ("Loading
+  data"), and the Load Game check takes about 7 s. Pad script to the Scorpion save (short taps; the main menu repeats
+  a direction held 0.25 s, the save list needs more than 0.08 s):
+  `MKSM_PAD_SCRIPT=6:cross,9:cross,26:start,33:down:0.08,34:down:0.08,35:down:0.08,36.5:cross:0.08,55:cross:0.15,58:down:0.08,59.5:cross:0.15`
+  (gameplay at about 86 s).
+- **The white void behind the statue save** (also in PCSX2, the user's screenshot): R2 at the statue, the first slot,
+  left to Yes on the overwrite question, Cross (`...,88:r2:0.15,100:cross:0.15,103:left:0.08,104.5:cross:0.15`). The
+  check after Yes shows the "Checking memory card" box over a white and blue void for about a second; the first
+  check (after R2) has a black background, and the save list a darkened copy of the scene, both right. A GS dump
+  (ticks 6150-6500, `mksm-vu1-build/gsdump-void.bin`, 655 MB) shows the void frames (ticks 6277-6333) draw 32 batches
+  and no scene: the screen effects run on a buffer nobody clears, and the bright parts (the sky's blue, the light)
+  spread. Not followed further: the user called it a non-issue for now.
+- **2x resolution** (the user wants a sharper picture, later through an in-game menu): `PS2X_GS_SSAA=4
+  PS2X_GS_PROGRESSIVE=1` (paraLLEl-GS's high-resolution scanout, 1280x896) held 60 fps in the first level and looks
+  sharper; captures 3 s apart moved 3 pixels vertically now and then, not yet told apart from camera motion (the
+  first try of this mode shook, the field parity).
