@@ -167,7 +167,7 @@ TEST_CASE(repository_image_list_is_valid)
     std::string error;
     CHECK(loadImagesConfig(VU1GEN_IMAGES_FILE, config, error));
     CHECK_EQ(error, "");
-    CHECK_EQ(config.images.size(), 4u);
+    CHECK_EQ(config.images.size(), 5u);
     unsigned entries = 0;
     unsigned subroutines = 0;
     for (const ImageConfig &image : config.images)
@@ -181,9 +181,10 @@ TEST_CASE(repository_image_list_is_valid)
         entries += static_cast<unsigned>(image.mscalEntries.size());
         subroutines += static_cast<unsigned>(image.subroutines.size());
     }
-    CHECK_EQ(entries, 1u + 9u + 12u + 14u);
+    CHECK_EQ(entries, 1u + 9u + 12u + 14u + 9u);
     CHECK_EQ(subroutines, 1u);
-    CHECK(config.find("small") && config.find("front") && config.find("game") && config.find("cut"));
+    CHECK(config.find("small") && config.find("front") && config.find("game") && config.find("cut") &&
+          config.find("gametail"));
 
     CHECK(!loadImagesConfig(std::string(VU1GEN_IMAGES_FILE) + ".missing", config, error));
 }
@@ -401,7 +402,8 @@ TEST_CASE(repository_vu0_image_list_is_valid)
     CHECK(loadImagesConfig(VU1GEN_VU0_IMAGES_FILE, config, error));
     CHECK_EQ(error, "");
     CHECK(config.unit == VuUnit::Vu0);
-    CHECK_EQ(config.images.size(), 1u);
+    CHECK_EQ(config.images.size(), 2u);
+    CHECK(config.find("scene2") != nullptr && config.find("scene2")->hash == 0x4426DE8C99EA7562ull);
     for (const ImageConfig &image : config.images)
     {
         CHECK(image.hasHash);

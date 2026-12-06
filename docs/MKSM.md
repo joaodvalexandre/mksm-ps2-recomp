@@ -1414,3 +1414,24 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   waits for its refill, and the ring runs dry: the crackle the user heard in the slow rooms. With the rooms at 60
   there are no gaps; the structural fix (the IOP on a thread of its own, so that nothing the game thread does can
   starve it) is the next step.
+
+## 2026-12-07 (night) - the IOP on a thread of its own (patch 0062)
+
+- **What**: the IOP (and the SPU2 it mixes into the output ring) runs on a thread of its own, every millisecond, up
+  to whichever is further: the EE cycles the game thread accounted, or the host time since the thread started
+  (`runtime/ps2_iop_clock.h`). The game thread only publishes its cycle count. Every call from the EE into the IOP
+  (RPCs, SIF transfers, modules, IOP memory, the debug snapshot) takes the IOP lock and first brings the IOP up to
+  the EE's cycle, as on the game thread. The IOP's commands to the EE (`isceSifSendCmd`) queue an EE interrupt
+  handler; from the IOP thread they are handed to the game thread, which queues them at its next cycle accounting.
+  The IOP's host-time budget goes from a quarter of each 10 ms to three quarters, since the thread runs nothing else.
+  `PS2X_IOP_THREAD=0` keeps the IOP on the game thread.
+- **Why**: on the game thread the IOP only got time from the EE's cycles, so a slow frame, a long host call or a
+  load left it behind and the SPU2 waited for its buffers (the crackle in the slow rooms). Now nothing the game
+  thread does can hold the sound back; this is the "async" behaviour the user asked for (PCSX2's async mode).
+- **Tests**: `PS2IopClock` (the clock rule); "the IOP thread follows the host clock and catches up with the EE"
+  (the IOP runs 20 ms on host time while the EE stands still, and an RPC finds it at the EE's cycle when the EE is
+  15 ms ahead); the two batch tests of patch 0046 now run with `setIopThreadEnabled(false)`. 521 runtime tests,
+  the IOP tests and `vu1n_tests` pass (the image-list test now expects `gametail` and `scene2`).
+- **In the game** (Wu Shi Maps 01, 03-09 from the unlocked save, 9 minutes): every room at 60 outside loads, the
+  audio trace with no gap, no missing frame, no overflow (the ring between 2400 and 2880 of 2880 frames), no jump.
+  Loads look the same as before (9 readings of 0 fps against 11). Not yet heard by the user.
