@@ -1299,3 +1299,26 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **Verified.** Menu, same recording as above: **0 clicks**, all 284 windows aligned with the track (none skipped),
   the rings never out of step (2,102 pairs). A 100 s run to the characters scene: rings never out of step (2,239
   pairs), 58-62 fps with the trace on. All tests pass. Not yet confirmed by ear.
+
+## 2026-12-07 - the game's debug menu (`MKSM_DEBUG_MENU`), and game speed against frame rate
+
+- **The debug menu.** The game keeps its developers' debug menu; ermaccer's MKSMHook (US release) reaches it by
+  rewriting the pause menu's Continue entry (0x4C6FD8: text 0x19F, handler 0x1AAE80). On the PAL disc the table is at
+  0x4C72C8 (Continue: text 0x1A4, handler 0x1AA9C0) and the code 0x2D0 bytes higher, so the debug menu's handler is
+  0x1AB150 (it builds its menu from 0x4C7690). `MKSM_DEBUG_MENU=1` (override module, `configureDebugMenu`) rewrites
+  the entry once after the ELF is loaded, after checking that it holds the expected values.
+- **How to open it.** In a level, **Select** opens the pause menu (Start opens the map and stats screen, which has no
+  Continue); its first entry then opens the debug menu: Reload Level, Map Select, Save Menu, God Mode On, P1 / P2
+  Fatality Level, Warp Player. Map Select lists the rooms ("Wu Shi - Map 01", 03, 04, 13, 15, ...); Cross loads one.
+- **Verified** (captures, quick build): after the scripted start,
+  `MKSM_PAD_SCRIPT=...,29.5:cross,95:select,98:cross,100:down,101.5:cross,103:down,104:cross` opened the pause menu,
+  the debug menu, Map Select, and loaded Wu Shi Map 03: its camera intro played, then Liu Kang in the new room with
+  the HUD at 128 s; no errors in the log. Not yet done: the other entries (Warp Player, Save Menu), the rooms of
+  the later areas, a play through the whole game.
+- **Game speed against frame rate** (analysis only, nothing changed). The game has no delta time: one fixed logic
+  step per frame, timed by its vertical blank callback (0x26F2A0 counts vblanks) and its frame wait (0x274940 polls
+  CSR FIELD; 0x67BA5C selects 30 fps mode). The PAL flag (0x4E5CAC) is read at about 79 places, with 1.2 / 0.8
+  speed factors, so 60 Hz in the NTSC mode and 50 Hz in PAL both run at the right speed. More frames shown than
+  logic steps would need frame generation or interpolation, not a timing change. A related point for later: the host
+  presents with raylib's `SetTargetFPS(60)` and no vsync, independent of the emulated 59.94 Hz vblank clock, which
+  can beat against the display (not measured yet). Frame pacing is postponed (user, 2026-12-07).

@@ -75,7 +75,9 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `MKSM_VU0=verify`, `MKSM_VU0=verify:<n>` and `MKSM_VU0_STATS=1` work as their VU1 counterparts (`[mksm-vu0]` lines).
    To reach 3D without touching the keyboard:
    `MKSM_PAD_SCRIPT=6:cross,9:cross,16.5:start,19.5:cross,22.5:cross,26:cross,29.5:cross` (seconds and buttons)
-   loads the first level at 30 s and starts its opening cutscene at 42 s. Run one instance of the game at a time and
+   loads the first level at 30 s and starts its opening cutscene at 42 s. `MKSM_DEBUG_MENU=1` makes the first entry of the
+   pause menu (Select in a level) open the game's own debug menu: Map Select loads any room, plus god mode, warp and
+   reload. Run one instance of the game at a time and
    no build beside it when the frame rate is being read. `MKSM_GS_DUMP=<file>` with `MKSM_GS_DUMP_TICKS=<a>:<b>`
    records the GIF packets of a range of vertical blanks for `tools/gs_dump.py` (`MKSM_GS_DUMP_VRAM=<n>` adds the GS
    memory every n packets, which shows every buffer as it is drawn; the file grows by 4 MB a record).

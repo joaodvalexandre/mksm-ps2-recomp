@@ -1152,6 +1152,35 @@ namespace
         std::fprintf(stderr, "[mksm] the game's NTSC mode (60 Hz; MKSM_VIDEO=pal for the disc's 50 Hz)\n");
     }
 
+    // MKSM_DEBUG_MENU=1: the pause menu's Continue opens the game's own debug menu instead, as the "Debug Menu" option
+    // of ermaccer's MKSMHook does on the US release (it rewrites the menu entry at 0x4C6FD8 to text 0x19F, handler
+    // 0x1AAE80). On the PAL disc the same table is at 0x4C72C8 (Continue: text 0x1A4, handler 0x1AA9C0, which sets
+    // the resume flag) and the code lies 0x2D0 bytes higher: the debug menu's handler is 0x1AB150 (it builds a menu
+    // from 0x4C7690). The table is static data, so it is rewritten once, after the ELF is loaded.
+    constexpr uint32_t kPauseMenuEntry = 0x004C72C8u;
+    constexpr uint32_t kContinueText = 0x1A4u;
+    constexpr uint32_t kContinueHandler = 0x001AA9C0u;
+    constexpr uint32_t kDebugMenuText = 0x19Fu;
+    constexpr uint32_t kDebugMenuHandler = 0x001AB150u;
+
+    void configureDebugMenu(PS2Runtime &runtime)
+    {
+        const char *setting = std::getenv("MKSM_DEBUG_MENU");
+        if (!setting || *setting == '0')
+            return;
+        uint8_t *rdram = runtime.memory().getRDRAM();
+        if (readU32(rdram, kPauseMenuEntry) != kContinueText || readU32(rdram, kPauseMenuEntry + 4u) != kContinueHandler ||
+            !runtime.lookupFunction(kDebugMenuHandler))
+        {
+            std::fprintf(stderr, "[mksm] MKSM_DEBUG_MENU: the pause menu entry at 0x%06X is not the expected one\n",
+                         kPauseMenuEntry);
+            return;
+        }
+        writeU32(rdram, kPauseMenuEntry, kDebugMenuText);
+        writeU32(rdram, kPauseMenuEntry + 4u, kDebugMenuHandler);
+        std::fprintf(stderr, "[mksm] MKSM_DEBUG_MENU: the pause menu's Continue opens the debug menu\n");
+    }
+
     // MKSM_TRACE_DISPLAY=1: the display registers (PMODE, SMODE1, SMODE2, DISPFB1/2, DISPLAY1/2) every time they
     // change, decoded, with the time since the start ([mksm-display]); a host thread polls them every 2 ms.
     void displayTraceLoop(PS2Runtime *runtime)
@@ -1259,6 +1288,7 @@ namespace
         startWindowPlacement();
         startVolume();
         configureVideoMode(runtime);
+        configureDebugMenu(runtime);
         replaceSbrk(runtime);
         installMovieSkip(runtime);
         installSyncVTrace(runtime);
