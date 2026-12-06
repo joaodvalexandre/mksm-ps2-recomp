@@ -1353,3 +1353,20 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   PS2X_GS_PROGRESSIVE=1` (paraLLEl-GS's high-resolution scanout, 1280x896) held 60 fps in the first level and looks
   sharper; captures 3 s apart moved 3 pixels vertically now and then, not yet told apart from camera motion (the
   first try of this mode shook, the field parity).
+
+## 2026-12-07 (evening) - the room-by-room pass: tools, first results
+
+- **Pictures from inside the game** (`patches/0061`): `PS2X_SHOT_DIR=<folder>` saves the presented picture as
+  `t<seconds>_f<frames>.png` every `PS2X_SHOT_EVERY` seconds (4 by default), on a thread of its own. Captures of the
+  window came out white while the user's computer was locked. Test: the interval grid and the name.
+- **How the pass runs** (a scratch driver, not committed): a new game (Liu Kang, Wu Shi Map 01), then for every room
+  Select (pause), Cross (debug menu), Down the first time only (the debug menu keeps its cursor), Cross (Map Select:
+  the current area's rooms, the cursor on the current room), then Down and Cross for the next room, or Triangle (the
+  level list), the area, Cross, the room; 36 s a room; a picture 24 s after the load. Saves aside during the runs.
+- **Wu Shi**: Maps 03, 04, 05, 06, 07, 08 load and play (05 and 08 open with their scene: the Goro-like beasts, the
+  "Wu Shi Academy" title); **Map 09 locks up**: about 18 s after the load the picture stops changing for good, Liu
+  Kang does not move, attack, or answer Start and Select, while the game loop runs normal frames (the main thread's
+  backtrace is the gameplay frame wait; disc reads end as usual). A script waiting for an event, to look into.
+- **From the Scorpion save** (Goro's Lair) to Wu Shi Map 01: the game jumped to 0x15E9C14 (heap, no code:
+  `missing-target`) from a list walker (0x340E88 / 0x340ED0) calling a function pointer 0xC below its argument, and
+  hung (white screen). Not yet repeated.

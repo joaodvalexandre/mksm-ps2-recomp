@@ -61,7 +61,9 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 4. `scripts\run.cmd [seconds]` runs the quick build (`-Release` for the other); the game's output goes to
    `logs\run.log` and `logs\run_err.log`. Set `MKSM_ISO` to the disc image path (kept outside the repository)
    for the sector reads the game does outside the extracted files; the image is never part of the build.
-   `scripts\screenshot.ps1` saves a PNG of the game window.
+   `scripts\screenshot.ps1` saves a PNG of the game window. `PS2X_SHOT_DIR=<folder>` (with `PS2X_SHOT_EVERY=<seconds>`, 4 by
+   default) saves the picture itself every few seconds from inside the game (`patches/0061`), which also works with the
+   screen locked or the window covered, where a capture of the window comes out white.
    The window title shows the displayed frames and their rate (`patches/0003`); `F1` hides and shows upstream's
    runtime debug panel (registers, threads, IOP, RPC history, GS, logs), which starts hidden (`patches/0012`).
    The game's movies do not play yet and are skipped by default (`MKSM_SKIP_MOVIES=0` plays them). Diagnostics

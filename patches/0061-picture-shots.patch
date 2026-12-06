@@ -1,0 +1,124 @@
+--- /dev/null
++++ b/ps2xRuntime/include/ps2_picture_shots.h
+@@ -0,0 +1,52 @@
++#pragma once
++
++// MKSM: periodic pictures of what the window shows. PS2X_SHOT_DIR=<folder> saves the presented picture (the
++// frontend's packed RGBA copy, before scaling) as t<seconds>_f<frames>.png every PS2X_SHOT_EVERY seconds (4 by
++// default), from inside the process: it works with the screen locked or the window covered, where a capture of the
++// window comes out white. The PNG is written on a thread of its own.
++
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++
++namespace ps2_picture_shots
++{
++    struct Settings
++    {
++        std::string folder; // empty: off
++        double every = 4.0;
++    };
++
++    inline Settings fromEnvironment()
++    {
++        Settings settings;
++        if (const char *folder = std::getenv("PS2X_SHOT_DIR"))
++            settings.folder = folder;
++        if (const char *every = std::getenv("PS2X_SHOT_EVERY"))
++        {
++            const double value = std::atof(every);
++            if (value > 0.0)
++                settings.every = value;
++        }
++        return settings;
++    }
++
++    // The next picture is due when the time reaches the next multiple of the interval after the last one (the first
++    // at once); a late frame does not shift the later ones.
++    inline bool due(double now, double &next, double every)
++    {
++        if (now < next)
++            return false;
++        next = (std::floor(now / every) + 1.0) * every;
++        return true;
++    }
++
++    inline std::string fileName(double seconds, uint64_t frames)
++    {
++        char name[64];
++        std::snprintf(name, sizeof(name), "t%06.1f_f%06llu.png", seconds, static_cast<unsigned long long>(frames));
++        return name;
++    }
++}
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -17,6 +17,8 @@
+ #include "Kernel/Stubs/MPEG.h"
+ #include "ps2_host_backend.h"
+ #include "ps2_frame_counter.h"
++#include "ps2_picture_shots.h" // MKSM
++#include <thread>
+ #include "ps2_host_aspect.h"
+ #include "ps2_iop_host.h"
+ #include "ps2x/iop/iop_subsystem.h"
+@@ -576,6 +578,27 @@
+     }
+ 
+     UpdateTexture(tex, s_uploadBuffer.data());
++    // MKSM: PS2X_SHOT_DIR, the picture as a PNG now and then (ps2_picture_shots.h)
++    {
++        static const ps2_picture_shots::Settings shots = ps2_picture_shots::fromEnvironment();
++        static double nextShot = 0.0;
++        const size_t bytes = static_cast<size_t>(width) * height * 4u;
++        if (!shots.folder.empty() && width != 0u && height != 0u && s_scratch.size() >= bytes &&
++            ps2_picture_shots::due(GetTime(), nextShot, shots.every))
++        {
++            const std::string path = shots.folder + "/" +
++                                     ps2_picture_shots::fileName(GetTime(), ps2_frame_counter::displayedFrames());
++            std::thread([pixels = std::vector<uint8_t>(s_scratch.begin(), s_scratch.begin() + bytes), width, height,
++                         path]() mutable
++            {
++                for (size_t i = 3; i < pixels.size(); i += 4)
++                    pixels[i] = 0xFFu; // the GS alpha is not transparency
++                Image image{pixels.data(), static_cast<int>(width), static_cast<int>(height), 1,
++                            PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
++                ExportImage(image, path.c_str());
++            }).detach();
++        }
++    }
+     outWidth = width;
+     outHeight = height;
+     s_hasUploadedFrame = true;
+--- a/ps2xTest/src/ps2_memory_tests.cpp
++++ b/ps2xTest/src/ps2_memory_tests.cpp
+@@ -1,6 +1,7 @@
+ #include "MiniTest.h"
+ #include "runtime/ps2_memory.h"
+ #include "ps2_frame_counter.h"
++#include "ps2_picture_shots.h"
+ #include "runtime/gs/gs_frontend.h"
+ #include "runtime/gs/ps2_gs_psmct32.h"
+ #include "ps2_runtime.h"
+@@ -178,6 +179,19 @@
+ 
+             mem.write32(0x30103000u, 0x2468ACE0u);
+             t.Equals(mem.read32(0x00103000u), 0x2468ACE0u, "writes through 0x3010 alias should land in base RDRAM");
++        });
++
++        // MKSM: PS2X_SHOT_DIR's pictures: one per interval, on the interval's grid, named by time and frame.
++        tc.Run("picture shots fall on the interval and are named by time and frame", [](TestCase &t)
++        {
++            double next = 0.0;
++            t.IsTrue(ps2_picture_shots::due(0.5, next, 4.0), "the first picture is taken at once");
++            t.IsTrue(!ps2_picture_shots::due(3.9, next, 4.0), "no picture before the next multiple of the interval");
++            t.IsTrue(ps2_picture_shots::due(4.3, next, 4.0), "a picture at the next multiple");
++            t.IsTrue(ps2_picture_shots::due(13.0, next, 4.0), "a late frame takes the picture once");
++            t.IsTrue(!ps2_picture_shots::due(15.9, next, 4.0), "and the grid stays: the next is at 16");
++            t.Equals(ps2_picture_shots::fileName(88.04, 4245u), std::string("t0088.0_f004245.png"),
++                     "the name holds the seconds and the displayed frames");
+         });
+ 
+         // MKSM: the window title starts with the game's name once an override has set it.
