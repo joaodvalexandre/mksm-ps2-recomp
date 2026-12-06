@@ -1271,3 +1271,5 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **First run in the game** (quick build, 100 s, pad script): no error in the log; title fps from 42 s: 42, then 60 at
   every reading (every 3 s) up to 99 s, through the characters scene where the dips to 44-56 were. The picture was
   watched by the user, not checked with a screenshot; `verify:20` not run yet.
+- **The user's verdict** (same run): "60fps stable, it seems"; the sound effects and voices are normal, **the music still
+  scratches** - next: an in-depth look at the music stream.
