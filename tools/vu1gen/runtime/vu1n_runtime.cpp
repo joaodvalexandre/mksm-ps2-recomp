@@ -24,6 +24,20 @@ namespace
     };
 }
 
+void vu1nRecordStore(uint8_t *at)
+{
+    Vu1nUndoEntry &entry = vu1nUndo->emplace_back();
+    entry.at = at;
+    std::memcpy(entry.old, at, sizeof(entry.old));
+}
+
+void vu1nUndoStores(Vu1nUndoLog &log) noexcept
+{
+    for (auto it = log.rbegin(); it != log.rend(); ++it)
+        std::memcpy(it->at, it->old, sizeof(it->old));
+    log.clear();
+}
+
 // The interpreter's transfer (progressXgkick, ps2_vu1_core.cpp) reads the packet qword by qword and parses each GIF
 // tag as it is copied; on memory that does not change meanwhile that is this walk over the tags.
 bool vu1nPacketBytes(const uint8_t *data, uint32_t qwordAddress, uint32_t &bytes) noexcept

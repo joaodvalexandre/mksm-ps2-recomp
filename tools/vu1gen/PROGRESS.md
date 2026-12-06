@@ -731,6 +731,16 @@ into the same `vu1n_programs` / `vu1n_programs_ref` libraries; `vu0nFindProgram`
 The game's build (`scripts/build.ps1`, which passes the hook and `VU1GEN_ELF`) picks them up without a change: the
 runner already links both libraries. Without `VU1GEN_ELF`, `difftest/no_programs.cpp` defines both empty tables.
 
+## Undo log instead of the data snapshot (2026-12-06)
+
+A launch from an entry flagged `kVu1nEntrySnapshot` may end with `UnknownTarget`, part-way through. The glue used
+to copy the 16 KB of data memory before each such launch; in the game's cutscene (image `cut`, 14 such MSCNT
+continuations, part of about 65,000 launches a second) that copying was a few per cent of the game thread, and no
+launch has ever ended so. Now `vu1nSq` and `vu1nIsw` (so the VU0 forms too) record the qword they are about to change
+while the global `vu1nUndo` points to a `Vu1nUndoLog`; the caller sets it around such a launch and, after an
+`UnknownTarget`, puts the qwords back with `vu1nUndoStores` (last first). The state is still copied whole. Test:
+`undo_log_puts_back_what_the_stores_changed` (`vu1n_tests`, which `scripts\build.cmd -Tests` now runs).
+
 ## Next
 
 0. Done on 2026-12-04 in upstream's VIF1 (`patches/0033`): a launch runs at the next command that waits for VU1

@@ -826,6 +826,8 @@ VU1N_INLINE void vu1nLq(float *dst, const uint8_t *data, int32_t qword, uint8_t 
 VU1N_INLINE void vu1nSq(uint8_t *data, int32_t qword, const float *src, uint8_t dest)
 {
     uint8_t *at = data + vu1nQwordOffset(qword);
+    if (vu1nUndo)
+        vu1nRecordStore(at);
     for (uint32_t component = 0; component < 4u; ++component)
     {
         if (dest & (8u >> component))
@@ -847,6 +849,8 @@ VU1N_INLINE void vu1nIsw(uint8_t *data, int32_t qword, int32_t value, uint8_t de
 {
     const uint32_t word = static_cast<uint32_t>(static_cast<uint16_t>(value & 0xFFFF));
     uint8_t *at = data + vu1nQwordOffset(qword);
+    if (vu1nUndo)
+        vu1nRecordStore(at);
     for (uint32_t component = 0; component < 4u; ++component)
     {
         if (dest & (8u >> component))

@@ -305,6 +305,10 @@ if ($Tests) {
         $iopTest = Get-ChildItem $bld -Recurse -Filter $name | Select-Object -First 1
         if ($iopTest) { Run $iopTest.FullName @() }
     }
+    Step 'Building and running the vu1gen tests'
+    Run 'cmake' @('--build', $bld, '-j', $Jobs, '--target', 'vu1n_tests')
+    $vuTests = Get-ChildItem $bld -Recurse -Filter 'vu1n_tests.exe' | Select-Object -First 1
+    if ($vuTests) { Run $vuTests.FullName @() }
 }
 
 $exe = Get-ChildItem $bld -Recurse -Filter 'ps2EntryRunner.exe' | Select-Object -First 1

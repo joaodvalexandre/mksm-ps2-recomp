@@ -28,7 +28,8 @@ enum class Vu1nStatus : uint32_t
     Done,          // the launch ran to its end: state, data memory and the host's kicks hold the result
     NotHandled,    // entryPc is not an entry point of the program: nothing was touched
     UnknownTarget, // an indirect jump left the translated targets. State and data memory are part-way through the
-                   // launch: the caller restores the snapshot it took (Vu1nProgram::needsSnapshot) and interprets
+                   // launch: the caller restores the state it kept and the data memory from its undo log (for the
+                   // entries of Vu1nProgram::needsSnapshot; see vu1nUndo) and interprets
 };
 
 // One PATH1 packet of the launch: bytes at arena[offset].
@@ -59,6 +60,22 @@ struct Vu1nHost
 
     const uint8_t *packet(size_t index) const { return arena.data() + kicks[index].offset; }
 };
+
+// The data memory a launch overwrote, for the entries that may end with UnknownTarget (needsSnapshot): while
+// vu1nUndo points to a log, every SQ and ISW of a translated launch first records the qword it changes, and after an
+// UnknownTarget the caller puts the qwords back with vu1nUndoStores instead of keeping a copy of the whole 16 KB.
+// Null otherwise (the stores then only test it).
+struct Vu1nUndoEntry
+{
+    uint8_t *at;
+    uint8_t old[16];
+};
+using Vu1nUndoLog = std::vector<Vu1nUndoEntry>;
+inline Vu1nUndoLog *vu1nUndo = nullptr;
+// Appends the qword at `at` to *vu1nUndo (the stores call it before they write).
+void vu1nRecordStore(uint8_t *at);
+// Puts the recorded qwords back, the last first, and empties the log.
+void vu1nUndoStores(Vu1nUndoLog &log) noexcept;
 
 // The size in bytes of the packet kick() would record, by the same tag walk; false where kick() would drop it for
 // its length.

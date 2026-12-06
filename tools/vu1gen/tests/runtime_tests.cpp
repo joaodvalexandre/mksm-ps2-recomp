@@ -206,6 +206,31 @@ TEST_CASE(packet_limit_is_the_interpreters_64_kb)
     CHECK_EQ(host.dropped, 2u);
 }
 
+TEST_CASE(undo_log_puts_back_what_the_stores_changed)
+{
+    std::vector<uint8_t> data(kVu1nDataBytes);
+    for (size_t i = 0; i < data.size(); ++i)
+        data[i] = static_cast<uint8_t>(i * 13u + 5u);
+    const std::vector<uint8_t> before = data;
+    const float value[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    vu1nSq(data.data(), 7, value, 0xFu); // no log: nothing recorded
+    CHECK(data != before);
+    data = before;
+
+    Vu1nUndoLog log;
+    vu1nUndo = &log;
+    vu1nSq(data.data(), 7, value, 0xFu);
+    vu1nSq(data.data(), 7, value, 0x8u); // the same qword twice: the older record wins
+    vu1nIsw(data.data(), 0x3FF + 1, 0x1234, 0x2u); // wraps to qword 0
+    vu1nSq(data.data(), -1, value, 0x5u);
+    vu1nUndo = nullptr;
+    CHECK_EQ(log.size(), size_t{4});
+    CHECK(data != before);
+    vu1nUndoStores(log);
+    CHECK(log.empty());
+    CHECK(data == before);
+}
+
 TEST_CASE(host_records_packets_in_order)
 {
     std::vector<uint8_t> data = patternedData();

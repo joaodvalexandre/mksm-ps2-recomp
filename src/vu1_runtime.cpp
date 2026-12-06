@@ -78,7 +78,7 @@ namespace
 
         Vu1nHost host;
         std::unique_ptr<VU1State> snapshot = std::make_unique<VU1State>();
-        std::vector<uint8_t> snapshotData = std::vector<uint8_t>(PS2_VU1_DATA_SIZE);
+        Vu1nUndoLog undo; // the data memory a launch from a snapshot entry overwrote (vu1nUndo)
 
         // verify
         bool capturing = false;
@@ -274,15 +274,17 @@ namespace
         if (snapshot)
         {
             std::memcpy(g_vu1.snapshot.get(), &state, sizeof(VU1State));
-            std::memcpy(g_vu1.snapshotData.data(), memory.getVU1Data(), PS2_VU1_DATA_SIZE);
+            g_vu1.undo.clear();
+            vu1nUndo = &g_vu1.undo;
         }
         prepare(state, entryPc, top, itop, context);
         const Vu1nStatus status = vu1nRun(*program, state, memory.getVU1Data(), g_vu1.host, entryPc);
+        vu1nUndo = nullptr;
         if (status == Vu1nStatus::UnknownTarget)
         {
             // Back to the state before the launch, and the interpreter runs it whole.
             std::memcpy(&state, g_vu1.snapshot.get(), sizeof(VU1State));
-            std::memcpy(memory.getVU1Data(), g_vu1.snapshotData.data(), PS2_VU1_DATA_SIZE);
+            vu1nUndoStores(g_vu1.undo);
             ++g_vu1.stats.unknownTarget;
             interpret(mscal, startPc, top, itop);
             report();

@@ -1212,3 +1212,41 @@ captures five seconds apart (the scene with the characters is from about 60 s on
   (44, 56, 60, 54, 38) against 30-42 with `MKSM_VU0=0` in the same build; the opening shot 60.
 - **Next.** Still not a stable 60 with the characters: the IOP (about 19 % of the game thread), VIF1 with the VU1
   launches (about 18 %), and the pacing wait.
+
+## 2026-12-06 (later) - toward a stable 60: IOP interpreter, VIF1 unpacks, GIF path, VU1 snapshots (patches 0055 to 0058)
+
+Measured in the first level with the scripted pad (quick build, window title every 3 s, one game instance), the
+scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, which itself costs a few fps.
+
+- **What the IOP does in 3D.** A temporary trace (instructions by IOP thread and 64-byte block, idle cycles; not
+  committed): about 7.4 M instructions a second, 85 % of the IOP's cycles idle; CRI's ADX decoder thread
+  (`CRI_ADXI.IRX` entry `+0x5530`) runs 5.4-6.4 M, SNDFI's thread (`SNDFI.IRX` `+0xA478`) 1.7 M, `CRI_ADXI` `+0x88`
+  0.3 M. Real decoding work, not a spin. But each interpreted instruction cost about 23 ns.
+- **Patch 0055: the IOP interpreter's fast paths.** `IopMemory`'s RAM accesses (fetch, loads, stores, with the
+  written-RAM marks) are inline in the header, the rest out of line (`readSlow32` and so on); the import decoder runs
+  only on a `jr ra` (an import stub starts with one); the DMA start check after each instruction is an inline test.
+  The IOP went from 18.6 % to 12.5 % of the game thread at the same instruction rate (about 15 ns an instruction).
+  Test `testMemoryAccessPaths` in the IOP import tests (mirrors, written marks, unaligned halfwords and words, the
+  last RAM word, the scratchpad).
+- **Patch 0056: VIF1 UNPACK fast path.** Without mask, without row addition, with CL >= WL and a known format, an
+  UNPACK goes through `unpackUnmasked` instead of the per-field loop; same results. UNPACK and the VIF1 parser went
+  from 5.3 % to about 4.5 % (the unpack is mostly copying). Test: every format, four write cycles, both extensions
+  and a destination that wraps, against the masked path with a zero mask.
+- **Patch 0057: PATH1 straight to the GS.** A PATH1 packet into an empty arbiter queue is drawn first whatever is
+  queued before the next drain (PATH1 has the highest priority, the sort is stable), so the arbiter hands it to the
+  GS at once instead of copying it into a new vector. Test in the memory tests.
+- **Patch 0058: the GS thread spins before it sleeps.** The worker of patch 0047 slept whenever its ring was empty,
+  and the game thread woke it with a system call for nearly every packet (about 2 %); it now waits up to 200 us
+  (yielding) for the next record first. Test in the GS tests (packets while it spins and after it sleeps).
+- **VU1 snapshots replaced by an undo log** (`tools/vu1gen/runtime`, `src/vu1_runtime.cpp`). The game makes about
+  65,000 VU1 launches a second in 3D; the 14 MSCNT continuations of the cutscene image `cut` may reach an indirect
+  jump, so each of their launches copied the 16 KB of data memory first in case it had to be handed back to the
+  interpreter (never happened: 0 in every run). Now SQ and ISW record the qword they change while `vu1nUndo` points to
+  a log, and a hand-back puts those back (`vu1nUndoStores`). Test `undo_log_puts_back_what_the_stores_changed`;
+  `scripts\build.cmd -Tests` now also runs `vu1n_tests`. In the game with `MKSM_VU1=verify:20 MKSM_VU0=verify:20`,
+  90 s: 78,722 VU1 and 38,793 VU0 launches checked, 0 differ.
+- **Frame rate.** The scene with the characters, window title every 3 s: before these changes 38-60; after 0055
+  mostly 60 with dips to 38-50; after 0058 dips to 48-56; with the undo log 60 60 60 60 56 44 60 60 60 60 60 (one dip,
+  the rest 60). Pictures at 66 s and 72 s right. All tests pass (513 + IOP + SPU2 + vu1gen).
+- **Next.** The remaining dips: the IOP (about 12 %) and the VU1 launches with VIF1 (about 26 % of the game thread)
+  could each run on their own thread; the GIF path still copies each packet into the GS ring.

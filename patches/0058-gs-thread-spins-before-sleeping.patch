@@ -1,0 +1,55 @@
+diff --git a/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp b/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp
+@@ -2,6 +2,7 @@
+ #include "runtime/gs/gs_threaded_backend.h"
+ 
+ #include <atomic>
++#include <chrono>
+ #include <condition_variable>
+ #include <cstring>
+ #include <iostream>
+@@ -282,6 +283,15 @@
+             for (;;)
+             {
+                 const uint64_t read = m_read.load(std::memory_order_relaxed);
++                // MKSM: the worker waits a moment for the next record before it sleeps: the game thread then rarely
++                // has to wake it (a system call for every packet of a frame otherwise)
++                if (read == m_write.load())
++                {
++                    const auto spinUntil = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
++                    do
++                        std::this_thread::yield();
++                    while (read == m_write.load() && !m_stop.load() && std::chrono::steady_clock::now() < spinUntil);
++                }
+                 if (read == m_write.load())
+                 {
+                     std::unique_lock<std::mutex> lock(m_mutex);
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -5452,6 +5452,24 @@
+             t.IsTrue(otherThread, "the commands should run on the GS thread, not the caller's");
+         });
+ 
++        // MKSM: patch 0058, the worker spins a moment before it sleeps
++        tc.Run("the threaded GS backend runs packets that come while it spins and after it sleeps", [](TestCase &t)
++        {
++            auto recorder = std::make_unique<RecordingGsBackend>();
++            RecordingGsBackend &record = *recorder;
++            auto gs = CreateThreadedGSBackend(std::move(recorder), 4096u);
++            std::vector<uint8_t> packet(32u, uint8_t{1});
++            gs->ProcessGIF(1u, packet.data(), static_cast<uint32_t>(packet.size()));
++            std::this_thread::sleep_for(std::chrono::microseconds(50));
++            gs->ProcessGIF(2u, packet.data(), static_cast<uint32_t>(packet.size()));
++            std::this_thread::sleep_for(std::chrono::milliseconds(20));
++            gs->ProcessGIF(3u, packet.data(), static_cast<uint32_t>(packet.size()));
++            t.Equals(gs->ConsumeLocalToHostBytes(nullptr, 0u), 3u, "all three packets should have run");
++            t.IsTrue(record.events.size() == 3u && record.events[0].small == 1u && record.events[1].small == 2u &&
++                         record.events[2].small == 3u,
++                     "the packets should run in order");
++        });
++
+         tc.Run("the threaded GS backend runs a packet too large for its ring itself, after the ones before it",
+                [](TestCase &t)
+         {
