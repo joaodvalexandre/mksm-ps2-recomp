@@ -823,16 +823,31 @@ VU1N_INLINE void vu1nLq(float *dst, const uint8_t *data, int32_t qword, uint8_t 
     vu1nApply(dst, value, dest);
 }
 
-VU1N_INLINE void vu1nSq(uint8_t *data, int32_t qword, const float *src, uint8_t dest)
+VU1N_INLINE void vu1nStoreLanes(uint8_t *at, const float *src, uint8_t dest)
 {
-    uint8_t *at = data + vu1nQwordOffset(qword);
-    if (vu1nUndo)
-        vu1nRecordStore(at);
     for (uint32_t component = 0; component < 4u; ++component)
     {
         if (dest & (8u >> component))
             std::memcpy(at + component * 4u, &src[component], 4u);
     }
+}
+
+VU1N_INLINE void vu1nStoreWord(uint8_t *at, int32_t value, uint8_t dest)
+{
+    const uint32_t word = static_cast<uint32_t>(static_cast<uint16_t>(value & 0xFFFF));
+    for (uint32_t component = 0; component < 4u; ++component)
+    {
+        if (dest & (8u >> component))
+            std::memcpy(at + component * 4u, &word, 4u);
+    }
+}
+
+VU1N_INLINE void vu1nSq(uint8_t *data, int32_t qword, const float *src, uint8_t dest)
+{
+    uint8_t *at = data + vu1nQwordOffset(qword);
+    if (vu1nUndo)
+        vu1nRecordStore(at);
+    vu1nStoreLanes(at, src, dest);
 }
 
 // ILW, ILWR: the low 16 bits of the first selected lane, sign-extended.
@@ -847,15 +862,10 @@ VU1N_INLINE int32_t vu1nIlw(const uint8_t *data, int32_t qword, uint8_t dest)
 // ISW, ISWR: the VI value zero-extended from 16 bits in each selected lane.
 VU1N_INLINE void vu1nIsw(uint8_t *data, int32_t qword, int32_t value, uint8_t dest)
 {
-    const uint32_t word = static_cast<uint32_t>(static_cast<uint16_t>(value & 0xFFFF));
     uint8_t *at = data + vu1nQwordOffset(qword);
     if (vu1nUndo)
         vu1nRecordStore(at);
-    for (uint32_t component = 0; component < 4u; ++component)
-    {
-        if (dest & (8u >> component))
-            std::memcpy(at + component * 4u, &word, 4u);
-    }
+    vu1nStoreWord(at, value, dest);
 }
 
 // ---- VU0 data memory --------------------------------------------------------------------------------------------------
@@ -876,7 +886,7 @@ VU1N_INLINE void vu0nLq(float *dst, const uint8_t *data, int32_t qword, uint8_t 
 
 VU1N_INLINE void vu0nSq(uint8_t *data, int32_t qword, const float *src, uint8_t dest)
 {
-    vu1nSq(data + vu0nQwordOffset(qword), 0, src, dest);
+    vu1nStoreLanes(data + vu0nQwordOffset(qword), src, dest); // no undo log: VU0 runs on the EE thread
 }
 
 VU1N_INLINE int32_t vu0nIlw(const uint8_t *data, int32_t qword, uint8_t dest)
@@ -886,7 +896,7 @@ VU1N_INLINE int32_t vu0nIlw(const uint8_t *data, int32_t qword, uint8_t dest)
 
 VU1N_INLINE void vu0nIsw(uint8_t *data, int32_t qword, int32_t value, uint8_t dest)
 {
-    vu1nIsw(data + vu0nQwordOffset(qword), 0, value, dest);
+    vu1nStoreWord(data + vu0nQwordOffset(qword), value, dest); // no undo log: VU0 runs on the EE thread
 }
 
 #endif

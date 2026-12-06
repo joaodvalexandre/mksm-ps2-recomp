@@ -103,10 +103,21 @@ namespace
 
     Vu1Glue g_vu1;
 
+    // The launches run on the VIF1 worker (patches/0059), beside the game thread: they read the game's context only
+    // for the D and T bits of FBRST and write VPU_STAT only when its D and T bits change (never with the translated
+    // programs). From the worker the scheduler's thread map is not looked up; the main context stands for it.
     R5900Context &guestContext(PS2Runtime &runtime)
     {
-        R5900Context *context = runtime.eeScheduler().currentContext();
+        R5900Context *context = runtime.memory().onVif1Worker() ? nullptr : runtime.eeScheduler().currentContext();
         return context ? *context : runtime.cpu();
+    }
+
+    void setStopBits(R5900Context &context, const VU1State &state)
+    {
+        const uint32_t vpuStat = (context.vu0_vpu_stat & ~0x0600u) | (state.stoppedByD ? 0x0200u : 0u) |
+                                 (state.stoppedByT ? 0x0400u : 0u);
+        if (vpuStat != context.vu0_vpu_stat)
+            context.vu0_vpu_stat = vpuStat;
     }
 
     uint64_t imageHash(const uint8_t *bytes, size_t size)
@@ -175,8 +186,7 @@ namespace
             PS2Memory &memory = runtime.memory();
             runtime.vu1().execute(memory.getVU1Code(), PS2_VU1_CODE_SIZE, memory.getVU1Data(), PS2_VU1_DATA_SIZE,
                                   runtime.gs(), &memory, state.pc, top, itop, 65536);
-            context.vu0_vpu_stat = (context.vu0_vpu_stat & ~0x0600u) | (state.stoppedByD ? 0x0200u : 0u) |
-                                   (state.stoppedByT ? 0x0400u : 0u);
+            setStopBits(context, state);
         }
         g_vu1.interpreterStale = false;
     }
@@ -300,7 +310,8 @@ namespace
                              program->name, entryPc);
             g_vu1.stats.droppedKicks += g_vu1.host.dropped;
         }
-        context.vu0_vpu_stat &= ~0x0600u; // the translated programs have no D or T bit
+        if (context.vu0_vpu_stat & 0x0600u)
+            context.vu0_vpu_stat &= ~0x0600u; // the translated programs have no D or T bit
         g_vu1.interpreterStale = true;
         ++g_vu1.stats.translated;
         if (sampled)

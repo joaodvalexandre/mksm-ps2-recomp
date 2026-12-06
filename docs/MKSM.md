@@ -1250,3 +1250,21 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   the rest 60). Pictures at 66 s and 72 s right. All tests pass (513 + IOP + SPU2 + vu1gen).
 - **Next.** The remaining dips: the IOP (about 12 %) and the VU1 launches with VIF1 (about 26 % of the game thread)
   could each run on their own thread; the GIF path still copies each packet into the GS ring.
+
+## 2026-12-06 (night) - VIF1 and GIF DMA on a worker thread (patch 0059), not yet verified in the game
+
+- **Why.** In the characters scene one big VIF1 DMA a frame (about 7 ms, about 1,100 VU1 launches) ran on the game
+  thread, then the next frame's game logic. The game only checks the transfer at its next sceGsSyncPath (VIF1_STAT,
+  GIF_STAT reads after the field wait), so the transfer can overlap the game logic, as on the console (PCSX2's MTVU).
+- **Patch 0059.** `PS2Memory::startVif1Worker`: processPendingTransfers copies the GIF and VIF1 data into a batch
+  (DMA chains are moved, normal transfers copied) and ends the channels at once as before; a worker thread runs the
+  batch (GIF PATH3, then VIF1 with its VU1 programs and their XGKICKs, then the arbiter drained). The EE waits for the
+  worker (`syncVif1Worker`) at every access to what it owns: the GIF and VIF1 registers and FIFOs, VU1 memory, the GS
+  privileged registers except a CSR read (the field poll), the GS stubs (`syncCoreSubsystems`), the native GIF chain
+  paths, sceGsExecStoreImage's read-back, the callback setters. `PS2X_VIF1_THREAD=0` keeps everything on the game
+  thread. The upstream VU1 callbacks and `src/vu1_runtime.cpp` no longer look up the scheduler's current thread from
+  the worker and write VPU_STAT only when its D/T bits change; the VU0 store helpers no longer share the VU1 undo log
+  pointer (`tools/vu1gen/runtime/vu1n.h`).
+- **Verified.** All tests pass (ps2x with 2 new worker tests, IOP, SPU2, vu1n_tests 44 cases). **Not verified yet:**
+  a run of the game (frame rate in the characters scene, picture, sound, `MKSM_VU1=verify:20 MKSM_VU0=verify:20`).
+  Note: `readIORegister` does not decode the VIF1 registers (VIF1_MARK reads the stored write value), an upstream gap.

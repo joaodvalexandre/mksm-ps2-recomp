@@ -87,7 +87,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    The picture is drawn on the GPU (a Vulkan GPU is needed; `PS2X_GS_BACKEND=cpu` draws it on the CPU, much slower),
    one field per vertical blank, and the fields are woven into full height on the CPU as with the CPU backend.
    The backend runs on its own thread (`patches/0047`, as PCSX2's MTGS; `PS2X_GS_THREAD=0` keeps it on the game
-   thread). Options of the GPU backend: `PS2X_GS_SSAA=2|4|8|16` super-samples the drawing, and with 4 or more
+   thread). VIF1 and GIF DMA, with the VU1 programs,
+   run on a worker thread too (`patches/0059`, as PCSX2's MTVU; `PS2X_VIF1_THREAD=0` keeps them on the game thread). Options of the GPU backend: `PS2X_GS_SSAA=2|4|8|16` super-samples the drawing, and with 4 or more
    `PS2X_GS_PROGRESSIVE=1` scans out a progressive picture at twice the resolution instead of the weave (depends on
    the game's field order; `PS2X_GS_FIELD_PHASE=flip` swaps it). The picture is 4:3 in a resizable window, scaled with
    bilinear filtering; `MKSM_ASPECT=16:9` (any `<w>:<h>`) or `MKSM_ASPECT=window` widens it and the game's 3D view,
