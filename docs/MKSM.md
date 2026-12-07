@@ -1520,3 +1520,11 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **Not done**: the other leftovers of the audit lists (IOP heap library, Sofdec data path, `sceVu0*` w handling) need the
   game to check; most of the 2026-11 "pending" audit items were fixed later (patches 0013, 0014, `rand`/libpkt in the
   configuration).
+## 2026-12-07 (cloud) - review of the small-cleanup leftovers (task 8)
+
+No code changed. Read the research log for diagnostics marked temporary or removable and for audit leftovers:
+the temporary traces it names (`MKSM_TRACE_SIF`, `MKSM_EE_CYCLE_PCT`, `MKSM_TRACE_VIF1`, `MKSM_VIF1_DUMP`) are no longer in
+`src/`, `patches/` or `scripts/` (only `MKSM_CRASH_TRACE` of patch 0026 remains, kept on purpose as a diagnostic). The
+audit leftovers of 2026-11-05 (rounding of EE/VU arithmetic, unused instructions) are accuracy trade-offs or behaviour
+changes, not cleanups, and cannot be checked without the game. The Linux-only FTOI test failure is fixed by
+`cloud/2026-12-07-ftoi-test-volatile` (patch 0068, unmerged). Tasks 2-6 are done on their own unmerged branches.
