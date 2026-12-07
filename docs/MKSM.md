@@ -1590,3 +1590,15 @@ changes, not cleanups, and cannot be checked without the game. The Linux-only FT
   takes the CPU there, as on the console and as patch 0060 did for the IOP. The 0048 test "no time-slice switch while
   interrupts are disabled" now expects the peer not to run after EI either. All suites pass. In this game it changes
   nothing visible (no two threads share a priority); 11 save loads after it ran at 60.
+- **Wasteland Map 10, the gray picture** (entered by Map Select from the save; GS dumps with `MKSM_GS_DUMP_VRAM`): the
+  room is drawn whole (745 batches, Scorpion standing in it, the frame buffer correct halfway through the frame); then
+  the frame ends with a full-screen strip (-192..832 x -135.5..376.5, vertex colour black with alpha 255, texels from a
+  white patch of the HUD atlas at block 0x3288, `(Cs-Cd)*As+Cd`, alpha test never / fail rgb) that blacks the whole
+  frame, and a flat sprite added at FIX 0x0F gives the uniform 15,15,15. No HUD is drawn. Wu Shi Map 06 at the same
+  point draws its HUD from the same atlas and no full-screen strip. So the game itself holds a fade-out with the HUD
+  hidden, as in a room change that never completes; the picture is right for what the game asks. The loading screen
+  ("Elemental Knights") shows normally, the room is visible about 1 s, then fades within 4 s; Start and Cross change
+  nothing. No movie is involved (only the boot movie was skipped). Not known: what the fade waits for, and whether the
+  console does the same when this room is entered by Map Select (the spawn point may lie in an exit trigger).
+  For a check in PCSX2: a pnach with the same two words as `MKSM_DEBUG_MENU` (`patch=1,EE,004C72C8,word,0000019F` and
+  `patch=1,EE,004C72CC,word,001AB150`, file `3D02E0BF.pnach`, the CRC of `SLES_535.24`).
