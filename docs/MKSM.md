@@ -1528,3 +1528,17 @@ the temporary traces it names (`MKSM_TRACE_SIF`, `MKSM_EE_CYCLE_PCT`, `MKSM_TRAC
 audit leftovers of 2026-11-05 (rounding of EE/VU arithmetic, unused instructions) are accuracy trade-offs or behaviour
 changes, not cleanups, and cannot be checked without the game. The Linux-only FTOI test failure is fixed by
 `cloud/2026-12-07-ftoi-test-volatile` (patch 0068, unmerged). Tasks 2-6 are done on their own unmerged branches.
+
+## 2026-12-08 - the cloud runs merged (patches 0063-0068)
+
+- **Merged** the seven `cloud/2026-12-07-*` branches (sections above; `docs/cloud-notes.md` has the table). Patch 0067
+  was regenerated on top of 0064 and 0066: the three added their tests at the same lines of `ps2xTest`.
+- **Windows**: `scripts\build.cmd -Tests`: 530 runtime tests (the Discord client's named-pipe code compiles), the IOP
+  suites and `vu1n_tests` pass.
+- **In the game** (Wu Shi Maps 01, 03-09 from the unlocked save, 9 minutes, with `PS2X_TRACE_EE_TRANSFERS=1
+  PS2X_TRACE_GUEST_WRITES=1`): every room at 60 outside loads, no audio gap, no jump (so no `[guest-trace]` output).
+- **`_NLG_Return2` measured** (`[ee-transfer]` lines): in gameplay about 120 blocking syscalls and 60 callback
+  invocations a second throw, 180 unwinds at 13-17 us each, about 3 ms of every second: 0.3 % of the game thread.
+  The 12 % of the 2026-12-05 profile does not hold any more (it was taken before patches 0055-0062, and the IOP no
+  longer runs on the game thread); making syscalls return instead of throw is not worth a recompiler change now.
+- Discord presence not tried yet: it needs the owner's Discord application id (`MKSM_DISCORD_APP_ID`).
