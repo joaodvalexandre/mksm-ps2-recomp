@@ -93,7 +93,7 @@ a finding and no fix is a good result.
    synthetic IRX that loops, run for a fixed number of cycles, instructions per second printed), then make the hot
    path cheaper without changing behaviour. One patch with the numbers before and after in its commit message;
    every existing test must pass.
-5. [ ] **What calls `_NLG_Return2`.** On Windows the host profiler attributed 12 % of the game thread to
+5. [x] **What calls `_NLG_Return2`.** (done 2026-12-07: `docs/research/2026-12-07-nlg-return2.md`, `patches/0066`; needs a Windows measurement) On Windows the host profiler attributed 12 % of the game thread to
    `_NLG_Return2` (MSVC's helper for non-local gotos: C++ exception unwinding and `longjmp`), plus 2 % in
    `_intrinsic_setjmpex` (measured on 2026-12-05, before patches 0055-0062). Find in the runtime (`ps2xRuntime`:
    `PS2Runtime::dispatchGuestBranch`, the EE scheduler and its thread switches (`EeDispatcherTransfer`), the

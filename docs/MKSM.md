@@ -1483,3 +1483,16 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   and `libsd.dueCycle()` are inline flag tests, `imports.decode` runs only for `jr ra`. No profiler (perf) in the cloud;
   further gains would need a decoded-instruction cache or fewer per-instruction state writes, a bigger change not tried.
 - **Not verified**: the game (Windows). Real-world IOP load is dominated by whatever the sound drivers run, not this loop.
+## 2026-12-07 (cloud) - what calls `_NLG_Return2` (task 5)
+
+- **Found** (by reading the patched runtime; no game): the runtime and the generated code contain no `setjmp`,
+  `longjmp` or SEH. The EE's thread switches are C++ exceptions (`EeDispatcherTransfer`, thrown by `blockCurrent`,
+  `transferIfRequested`, `invokeCurrent[Sequence]`, `exitCurrent`, caught in `EeScheduler::run`), which on MSVC x64
+  unwind every recompiled guest frame between the syscall and the dispatcher and return through `_NLG_Return2`. The
+  time-slice switch does not throw (`checkpointDue` returns). So the 12 % is per blocking syscall and callback.
+  Full note: `docs/research/2026-12-07-nlg-return2.md`. The frequency and the cost per throw are inferred only.
+- **Added**: `patches/0066-trace-ee-transfers.patch`, counters by kind and, with `PS2X_TRACE_EE_TRANSFERS=1`, a
+  `[ee-transfer]` line per second with the number thrown and the throw-to-catch time. Off by default, no behaviour
+  change. Test "EE dispatcher transfers are counted by kind".
+- **Next**: run it on Windows; if `total_unwind_ms` is large, make blocking syscalls return a transfer status instead
+  of throwing (recompiler change).
