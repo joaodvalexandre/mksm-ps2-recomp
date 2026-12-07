@@ -1,12 +1,16 @@
-# Cloud notes (2026-12-05, branch cloud/2026-12-05-linux-tests)
+# Cloud notes (2026-12-07, branch cloud/2026-12-07-iop-thread-audit)
 
-Done: task 1 (Linux test build). `scripts/linux-tests.sh` + the recipe in `docs/CLOUD_TASKS.md`. Verified on Linux
-by running it end to end: IOP emulator, import and SPU2 suites pass; `ps2x_tests` 503/504, the failure being the
-GCC constant-folding artifact of "VU FTOI saturates..." (explained in CLOUD_TASKS.md; inferred as test-only, shown with a
-`volatile` operand).
+Done: task 2 (thread-safety review of the IOP thread, patch 0062). Report: `docs/research/2026-12-07-iop-thread-audit.md`.
+One clear race fixed: `patches/0063-rpc-pool-index-atomic.patch` (RPC descriptor pool indices now `std::atomic`), test
+"IOP handles from two threads never share a pool slot" in `ps2_sif_dma_tests.cpp`.
 
-Left: tasks 2-5. Task 2 (IOP interpreter benchmark) can now use the recipe: build target `ps2_iop_emulator_tests`
-in `/tmp/mksm-linux/build` (re-run the script, or `cmake --build /tmp/mksm-linux/build --target ...`).
+Verified by tests (Linux, `scripts/linux-tests.sh`): the three IOP suites pass; `ps2x_tests` 521/522, the one failure is the
+known GCC constant-folding artifact in "VU FTOI saturates...". The new test passes with the fix; I did not run it without
+the fix, so it is a regression guard, not a proven reproducer. Inferred only: lock order, liveness remark, torn read.
+Not done: ThreadSanitizer run (the build was not repeated with `-fsanitize=thread`).
 
-Windows: nothing in the game or the patches changed, so no game check is needed. Optional: on Windows,
-`scripts\\build.cmd -Tests` should still report all tests passing (unchanged). Cherry-pick/merge is safe.
+Left: tasks 3-6 and 8 in `docs/CLOUD_TASKS.md`. Optional follow-ups from the audit: try/catch in `iopThreadLoop`; make
+`m_mostRecentSampleKey` atomic.
+
+Windows: `scripts\build.cmd -Tests` should report all tests passing, including the new one. In the game nothing visible
+should change; a run of the usual sound check (`MKSM_TRACE_AUDIO=1`) should still show no gaps. Safe to merge.

@@ -1435,3 +1435,15 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **In the game** (Wu Shi Maps 01, 03-09 from the unlocked save, 9 minutes): every room at 60 outside loads, the
   audio trace with no gap, no missing frame, no overflow (the ring between 2400 and 2880 of 2880 frames), no jump.
   Loads look the same as before (9 readings of 0 fps against 11). Not yet heard by the user.
+
+## 2026-12-07 (cloud) - audit of the IOP thread (patch 0063)
+
+- **Tried**: read-only audit of every `IopHost` callback the IOP can make from its thread, every runtime path to
+  `m_iopSubsystem`, the SPU2 ring's single writer, shutdown and reset (`docs/research/2026-12-07-iop-thread-audit.md`).
+- **Found (certain, from the code)**: one race. `g_rpc_packet_index` / `g_rpc_server_index` were plain `uint32_t` drawn by
+  the IOP thread (`allocateIopHandle`) and the game thread (`sceSifBindRpc`) without a common lock: two draws could get the
+  same descriptor slot. `patches/0063` makes them `std::atomic` (`fetch_add`). Also noted, not changed: a benign torn
+  read in `PS2AudioBackend::onSoundCommand`, SIF commands drained only when the EE accounts cycles, `iopThreadLoop` has
+  no try/catch. The ring's single-writer rule, the lock order and the shutdown order hold.
+- **Verified on Linux**: all IOP suites pass; `ps2x_tests` 521 of 522 pass, the failure being the known Linux-only
+  FTOI test. New test "IOP handles from two threads never share a pool slot". Not run: ThreadSanitizer, the game.

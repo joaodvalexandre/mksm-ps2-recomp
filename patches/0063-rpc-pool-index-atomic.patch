@@ -1,0 +1,90 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
+index 6204325..1027a06 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
+@@ -88,7 +88,7 @@ static uint32_t rpcAllocPacketAddr(uint8_t *rdram)
+     if (kRpcPacketPoolCount == 0)
+         return 0;
+ 
+-    uint32_t slot = g_rpc_packet_index++ % kRpcPacketPoolCount;
++    uint32_t slot = g_rpc_packet_index.fetch_add(1u, std::memory_order_relaxed) % kRpcPacketPoolCount;
+     uint32_t addr = kRpcPacketPoolBase + (slot * kRpcPacketSize);
+     rpcZeroRdram(rdram, addr, kRpcPacketSize);
+     return addr;
+@@ -99,7 +99,7 @@ static uint32_t rpcAllocServerAddr(uint8_t *rdram)
+     if (kRpcServerPoolCount == 0)
+         return 0;
+ 
+-    uint32_t slot = g_rpc_server_index++ % kRpcServerPoolCount;
++    uint32_t slot = g_rpc_server_index.fetch_add(1u, std::memory_order_relaxed) % kRpcServerPoolCount;
+     uint32_t addr = kRpcServerPoolBase + (slot * kRpcServerStride);
+     rpcZeroRdram(rdram, addr, kRpcServerStride);
+     return addr;
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h
+index d6b7549..0e6698b 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ 
+@@ -213,8 +214,10 @@ inline std::mutex g_rpc_mutex;
+ inline std::recursive_mutex g_sif_call_rpc_mutex;
+ inline bool g_rpc_initialized = false;
+ inline uint32_t g_rpc_next_id = 1;
+-inline uint32_t g_rpc_packet_index = 0;
+-inline uint32_t g_rpc_server_index = 0;
++// MKSM: atomic, the IOP thread (PS2IopHostAdapter::allocateIopHandle) and the game thread (sceSifBindRpc) both draw
++// from the two pools; a plain ++ could hand the same descriptor to both.
++inline std::atomic<uint32_t> g_rpc_packet_index{0};
++inline std::atomic<uint32_t> g_rpc_server_index{0};
+ inline uint32_t g_rpc_active_queue = 0;
+ inline std::mutex g_bootmode_mutex;
+ inline bool g_bootmode_initialized = false;
+diff --git a/ps2xTest/src/ps2_sif_dma_tests.cpp b/ps2xTest/src/ps2_sif_dma_tests.cpp
+index aace83c..15bdefd 100644
+--- a/ps2xTest/src/ps2_sif_dma_tests.cpp
++++ b/ps2xTest/src/ps2_sif_dma_tests.cpp
+@@ -10,6 +10,9 @@
+ #include <array>
+ #include <cstdint>
+ #include <cstring>
++#include <functional>
++#include <set>
++#include <thread>
+ #include <vector>
+ 
+ namespace ps2_stubs
+@@ -483,5 +486,29 @@ void register_ps2_sif_dma_tests()
+             t.Equals(readGuestU32(env.rdram.data(), kRdAddr + 0x10u), 0x11111111u,
+                      "failed sceSifGetOtherData should not overwrite rd metadata");
+         });
++        // MKSM: the IOP thread and the game thread both draw RPC descriptors from the same two pools.
++        tc.Run("IOP handles from two threads never share a pool slot", [](TestCase &t)
++        {
++            TestEnv env;
++            PS2IopHostAdapter host(env.runtime);
++            auto scope = host.enterCall(nullptr, env.rdram.data());
++
++            // The server pool holds 512 descriptors: 2 x 256 draws must use each slot exactly once.
++            constexpr size_t kPerThread = 256u;
++            std::vector<uint32_t> first(kPerThread), second(kPerThread);
++            auto draw = [&host](std::vector<uint32_t> &out)
++            {
++                for (uint32_t &handle : out)
++                    handle = host.allocateIopHandle(ps2x::iop::IopHandleKind::RpcServer);
++            };
++            std::thread other(draw, std::ref(second));
++            draw(first);
++            other.join();
++
++            std::set<uint32_t> distinct(first.begin(), first.end());
++            distinct.insert(second.begin(), second.end());
++            t.Equals(distinct.size(), kPerThread * 2u, "every draw should get a pool slot of its own");
++            t.IsTrue(distinct.count(0u) == 0u, "no draw should fail");
++        });
+     });
+ }

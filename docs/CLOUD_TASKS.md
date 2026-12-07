@@ -64,9 +64,9 @@ a finding and no fix is a good result.
 1. [x] **Linux test build.** Make the recipe above work, write the exact commands in "Building the tests on Linux"
    (packages to install, configure and build lines, how long it takes), and note any test that fails on Linux but
    not on Windows (do not fix those in this task; list them).
-2. [ ] **Thread-safety review of the IOP thread (`patches/0062`, new on 2026-12-07).** The IOP now runs on a thread
+2. [x] **Thread-safety review of the IOP thread (`patches/0062`, new on 2026-12-07).** The IOP now runs on a thread
    of its own (`PS2Runtime::iopThreadLoop` in `ps2xRuntime/src/lib/ps2_runtime.cpp`, after the patches are
-   applied). Every EE call into the IOP takes `m_iopMutex`; the IOP's SIF commands are queued for the game thread
+   applied). Done 2026-12-07 (cloud): `docs/research/2026-12-07-iop-thread-audit.md`, one race fixed by `patches/0063`. Every EE call into the IOP takes `m_iopMutex`; the IOP's SIF commands are queued for the game thread
    (`queueIopSifCommand` / `drainIopSifCommands`). Audit, with the patched tree: every `IopHost` callback the IOP can
    make from its thread (`ps2xIOP/include/ps2x/iop/iop_host.h`, implemented in `ps2xRuntime/src/lib/ps2_iop_host.cpp`:
    guest memory, host files, memory cards, `allocateIopHandle`, `m_activeRdram`, logging) and every runtime path
