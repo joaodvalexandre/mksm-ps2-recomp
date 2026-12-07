@@ -57,28 +57,56 @@ operand) the result is right. A test-only artifact; not fixed here (a test writt
 
 ## Tasks
 
+Each task: research first, write what was found in `docs/research/<YYYY-MM-DD>-<topic>.md` (what is certain from the
+code or a test, what is inferred), then fix only when the fix is clear and a test can show it. A task that ends with
+a finding and no fix is a good result.
+
 1. [x] **Linux test build.** Make the recipe above work, write the exact commands in "Building the tests on Linux"
    (packages to install, configure and build lines, how long it takes), and note any test that fails on Linux but
    not on Windows (do not fix those in this task; list them).
-2. [ ] **A faster IOP interpreter.** The IOP takes 17 % of the game thread in 3D, about 50 ns an instruction
-   (`ps2xIOP/src/emulator/iop_emulator.cpp`: `runCycles`, `runCpu`, `step`; `core/iop_cpu.cpp`: `executeInstruction`;
-   `core/iop_memory.cpp`: `read32`; `imports/iop_imports.cpp`: `decode`, called for every instruction;
-   `core/iop_kernel.cpp`: `beginNextReady`, two walks of a `std::map` of threads per slice). Write a micro-benchmark
-   (a test-sized synthetic IRX that loops, run for a fixed number of cycles, instructions per second printed), then
-   make the hot path cheaper without changing behaviour: e.g. test the import-stub pattern only on `jr $ra`, keep
-   RAM reads inline, avoid per-instruction work that only matters on interrupts or DMA, a cheaper ready-thread pick.
-   One patch with the benchmark numbers before and after in its commit message; every existing test must pass.
-3. [ ] **What calls `_NLG_Return2`.** On Windows the host profiler attributes 12 % of the game thread to
-   `_NLG_Return2` (MSVC's runtime helper for non-local gotos: C++ exception unwinding and `longjmp`), plus 2 % in
-   `_intrinsic_setjmpex`. Find in the runtime (`ps2xRuntime`: guest branch dispatch `PS2Runtime::dispatchGuestBranch`,
-   the EE scheduler and its thread switches, the recompiler's generated code patterns in `ps2xRecomp`) where
-   `setjmp`/`longjmp` or exceptions run on a hot path, and how often per frame they would run. Write the finding in
-   `docs/research/<date>-nlg-return.md` (certain vs inferred) and, if a fix is clear and testable, make it a patch
-   behind a toggle.
-4. [ ] **VU0 microprograms in `tools/vu1gen`.** VU0 microprograms run in upstream's interpreter (18 % of the game
-   thread). Read `tools/vu1gen/PROGRESS.md` and the generator; list what differs for VU0 (memory sizes, VU0's
-   registers mapped into VU1's space, the way VU0 programs are started from EE code: `PS2Runtime::executeVU0Microprogram`,
-   VCALLMS/VCALLMSR) and make the generator able to translate a VU0 program image, tested on synthetic programs
-   against the interpreter. The game's real VU0 images are extracted on Windows later (the cloud has no ELF).
-5. [ ] **Small cleanups.** The leftovers listed in `docs/MKSM.md` (audit notes, diagnostics marked as removable once
+2. [ ] **Thread-safety review of the IOP thread (`patches/0062`, new on 2026-12-07).** The IOP now runs on a thread
+   of its own (`PS2Runtime::iopThreadLoop` in `ps2xRuntime/src/lib/ps2_runtime.cpp`, after the patches are
+   applied). Every EE call into the IOP takes `m_iopMutex`; the IOP's SIF commands are queued for the game thread
+   (`queueIopSifCommand` / `drainIopSifCommands`). Audit, with the patched tree: every `IopHost` callback the IOP can
+   make from its thread (`ps2xIOP/include/ps2x/iop/iop_host.h`, implemented in `ps2xRuntime/src/lib/ps2_iop_host.cpp`:
+   guest memory, host files, memory cards, `allocateIopHandle`, `m_activeRdram`, logging) and every runtime path
+   that reaches `m_iopSubsystem` without the lock; the SPU2 output ring's single-writer assumption
+   (`ps2_spu2_output.h`); shutdown order (`~PS2Runtime`, `stopIopThread`); `resetIop` while the thread runs. List
+   each race found with the two threads and the shared state. Fix the clear ones as a new patch with a test (a test
+   that runs the threaded IOP beside EE calls, under a sanitizer if the Linux build allows `-fsanitize=thread`).
+3. [ ] **Jumps into the heap at area changes.** Three times the game jumped to an address with no generated code
+   while changing area, and hung: `0x4159AC -> 0xF5F080`, `0x3512B0 -> 0x7F7F00FF` (loading Tombs Map 1), and a list
+   walker at `0x340E88`/`0x340ED0` calling a function pointer 0xC below its argument (to `0x15E9C14`). Intermittent,
+   not repeated on demand (`docs/MKSM.md`, sections of 2026-12-07). Without the ELF you cannot disassemble the game,
+   so research the runtime side: how PS2Recomp dispatches an indirect jump or call to an address without a function
+   (`dispatchGuestBranch`, the `missing-target` path), whether a race could make the game read a stale function
+   pointer (the VIF1 worker of `patches/0059` and the IOP thread of `0062` both write guest memory while the game
+   thread runs: SIF DMA from the IOP, `isceSifSendCmd` packets in the guest heap via `guestMalloc`), and whether
+   `guestMalloc` / `guestFree` (EE heap used by the runtime itself) can hand out memory the game also uses. Write
+   the candidates ranked by likelihood, with what a Windows run should log to tell them apart (a diagnostic behind
+   `MKSM_TRACE_*`, off by default, may be added).
+4. [ ] **A faster IOP interpreter.** Less urgent since the IOP has its own thread, but it still bounds how much IOP
+   time fits in each millisecond (`ps2xIOP/src/emulator/iop_emulator.cpp`: `runCycles`, `runCpu`, `step`;
+   `core/iop_cpu.cpp`: `executeInstruction`; `core/iop_memory.cpp`: `read32`; `imports/iop_imports.cpp`: `decode`,
+   called for every instruction; `core/iop_kernel.cpp`: `beginNextReady`). Write a micro-benchmark (a test-sized
+   synthetic IRX that loops, run for a fixed number of cycles, instructions per second printed), then make the hot
+   path cheaper without changing behaviour. One patch with the numbers before and after in its commit message;
+   every existing test must pass.
+5. [ ] **What calls `_NLG_Return2`.** On Windows the host profiler attributed 12 % of the game thread to
+   `_NLG_Return2` (MSVC's helper for non-local gotos: C++ exception unwinding and `longjmp`), plus 2 % in
+   `_intrinsic_setjmpex` (measured on 2026-12-05, before patches 0055-0062). Find in the runtime (`ps2xRuntime`:
+   `PS2Runtime::dispatchGuestBranch`, the EE scheduler and its thread switches (`EeDispatcherTransfer`), the
+   recompiler's generated code patterns in `ps2xRecomp`) where `setjmp`/`longjmp` or exceptions run on a hot path,
+   and how often per frame. Document; if a fix is clear and testable, a patch behind a toggle.
+6. [ ] **Discord Rich Presence, first step** (`docs/QOL.md`, section 6). A small host-side client for Discord's
+   local IPC (Windows named pipe `\\.\pipe\discord-ipc-0` to `-9`; framing: little-endian opcode and length, then
+   JSON; handshake opcode 0 with `{"v":1,"client_id":...}`, then `SET_ACTIVITY` frames), on a thread of its own,
+   never blocking the game, silent when Discord is not running. First step only: "Playing Mortal Kombat: Shaolin
+   Monks", the time played. Off unless `MKSM_DISCORD_APP_ID=<id>` is set (the owner will create the Discord
+   application and give the id). Put it in `src/` (a new file that sorts after `sub_*`, see `AGENTS.md`) or as a
+   runtime patch, whichever fits the rules better; unit-test the framing and the JSON (no Discord needed). The
+   area/room in the presence comes later (the room manager `0x5E32C0`, room table `0x4E1260`, see `MKSM_TRACE_ROOM`).
+7. [x] **VU0 microprograms in `tools/vu1gen`.** Done on Windows (2026-12-06/07): `src/vu0_runtime.cpp`,
+   `patches/0054`, images in `config/vu0_images.txt`.
+8. [ ] **Small cleanups.** The leftovers listed in `docs/MKSM.md` (audit notes, diagnostics marked as removable once
    their problem was solved), each a small commit; nothing that changes what the game does.
