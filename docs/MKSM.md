@@ -1435,3 +1435,20 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **In the game** (Wu Shi Maps 01, 03-09 from the unlocked save, 9 minutes): every room at 60 outside loads, the
   audio trace with no gap, no missing frame, no overflow (the ring between 2400 and 2880 of 2880 frames), no jump.
   Loads look the same as before (9 readings of 0 fps against 11). Not yet heard by the user.
+
+## 2026-12-07 (cloud) - IOP interpreter benchmark and one cheaper fetch (patch 0065)
+
+- **Benchmark** (in `ps2_iop_emulator_tests`): a synthetic IRX thread loops over lw, addu, sw, addiu, andi, bne, sll, xor and
+  j; the test always runs 2,000,000 IOP cycles and checks the accumulator word (0x55F87F27) and the instruction count,
+  so it also guards that the interpreter's behaviour does not change. `PS2X_IOP_BENCH=<million cycles>` runs longer and
+  prints M instructions/s (no pass/fail).
+- **Measured** (Linux, g++ 13, Release, 2 cores, 50 M cycles, 3 runs): before 82.8-86.9 (about 86.5) M instr/s, after
+  92.1-92.4 M instr/s, about +6 %. That is about 2.5x the real IOP clock (36.864 MHz) on this loop; the loop has no
+  import calls or interrupts, so it measures the fetch/decode/execute path only.
+- **Change**: `step()` fetched the instruction word twice (once for the `jr ra` import check, once inside
+  `executeInstruction`); it now fetches once and passes it (`executeInstruction(cpu, instruction)`; the one-argument
+  form stays).
+- **Looked at, left alone**: `read32`/`write32` already have inline RAM fast paths, `checkInterrupt`, `schedulePendingDma`
+  and `libsd.dueCycle()` are inline flag tests, `imports.decode` runs only for `jr ra`. No profiler (perf) in the cloud;
+  further gains would need a decoded-instruction cache or fewer per-instruction state writes, a bigger change not tried.
+- **Not verified**: the game (Windows). Real-world IOP load is dominated by whatever the sound drivers run, not this loop.

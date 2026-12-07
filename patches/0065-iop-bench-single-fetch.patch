@@ -1,0 +1,144 @@
+diff --git a/ps2xIOP/src/emulator/core/iop_cpu.cpp b/ps2xIOP/src/emulator/core/iop_cpu.cpp
+index e09642e..6ceb838 100644
+--- a/ps2xIOP/src/emulator/core/iop_cpu.cpp
++++ b/ps2xIOP/src/emulator/core/iop_cpu.cpp
+@@ -53,9 +53,13 @@ namespace ps2x::iop::detail
+     }
+ 
+     bool IopCpuCore::executeInstruction(IopCpuState &cpu)
++    {
++        return executeInstruction(cpu, m_memory.read32(cpu.pc));
++    }
++
++    bool IopCpuCore::executeInstruction(IopCpuState &cpu, uint32_t instruction)
+     {
+         const uint32_t pc = cpu.pc;
+-        const uint32_t instruction = m_memory.read32(pc);
+         const bool wasDelaySlot = cpu.branchPending;
+         const uint32_t priorBranchTarget = cpu.branchTarget;
+ 
+diff --git a/ps2xIOP/src/emulator/core/iop_cpu.h b/ps2xIOP/src/emulator/core/iop_cpu.h
+index f236050..db8e589 100644
+--- a/ps2xIOP/src/emulator/core/iop_cpu.h
++++ b/ps2xIOP/src/emulator/core/iop_cpu.h
+@@ -31,6 +31,8 @@ namespace ps2x::iop::detail
+         explicit IopCpuCore(IopMemory &memory) noexcept;
+ 
+         [[nodiscard]] bool executeInstruction(IopCpuState &cpu);
++        // MKSM: the same with the instruction word the caller has already fetched from cpu.pc
++        [[nodiscard]] bool executeInstruction(IopCpuState &cpu, uint32_t instruction);
+         void raiseException(IopCpuState &cpu, uint32_t code, uint32_t faultPc, bool delaySlot, std::optional<uint32_t> badAddress = std::nullopt) const;
+ 
+     private:
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 0e8bb5a..2d5ec68 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -396,7 +396,8 @@ namespace ps2x::iop::detail
+                 return true;
+ 
+             // MKSM: an import stub starts with jr ra, the only instruction that needs the decoder
+-            if (const auto import = memory.read32(cpu.pc) == 0x03E00008u ? imports.decode(cpu.pc) : std::nullopt)
++            const uint32_t instruction = memory.read32(cpu.pc); // MKSM: fetched once for the import check and the CPU
++            if (const auto import = instruction == 0x03E00008u ? imports.decode(cpu.pc) : std::nullopt)
+             {
+                 const ImportDisposition disposition = dispatchImport(*import, cpu);
+                 ++totalInstructions;
+@@ -408,7 +409,7 @@ namespace ps2x::iop::detail
+                 return !cpu.stopped;
+             }
+ 
+-            const bool running = cpuCore.executeInstruction(cpu);
++            const bool running = cpuCore.executeInstruction(cpu, instruction);
+             schedulePendingDma();
+             ++totalInstructions;
+             ++totalCycles;
+diff --git a/ps2xIOP/tests/iop_emulator_tests.cpp b/ps2xIOP/tests/iop_emulator_tests.cpp
+index c72594d..c6f8034 100644
+--- a/ps2xIOP/tests/iop_emulator_tests.cpp
++++ b/ps2xIOP/tests/iop_emulator_tests.cpp
+@@ -4,6 +4,7 @@
+ #include <array>
+ #include <chrono>
+ #include <cstdint>
++#include <cstdlib>
+ #include <cstring>
+ #include <filesystem>
+ #include <iostream>
+@@ -15,6 +16,9 @@ namespace
+ {
+     using namespace ps2x::iop;
+ 
++    constexpr uint32_t kBenchAccumulator = 0x55f87f27u;   // MKSM: filled in from the first run
++    constexpr uint64_t kBenchInstructions = 2000000u;
++
+     class TestHost final : public IopHost
+     {
+     public:
+@@ -563,7 +567,7 @@ namespace
+     }
+ 
+     // MKSM: a module whose only thread spins forever, to exercise the IOP emulation budget.
+-    void writeSpinningThreadIrx(TestHost &host, uint32_t address)
++    void writeSpinningThreadIrx(TestHost &host, uint32_t address, const std::vector<uint32_t> *threadCode = nullptr)
+     {
+         constexpr uint32_t codeOffset = 0x100u;
+         constexpr uint32_t loadAddress = 0x00010000u;
+@@ -610,7 +614,10 @@ namespace
+             std::memcpy(segment.data() + offset, data, size);
+         };
+         put(0u, entry, sizeof(entry));
+-        put(0x100u, spinThread, sizeof(spinThread));
++        if (threadCode)
++            put(0x100u, threadCode->data(), threadCode->size() * sizeof(uint32_t));
++        else
++            put(0x100u, spinThread, sizeof(spinThread));
+         put(0x180u, thbaseImports, sizeof(thbaseImports));
+         put(0x300u, descriptor, sizeof(descriptor));
+ 
+@@ -2020,6 +2027,45 @@ int main()
+                     "the IOP budget should leave part of a large request unrun")) return 1;
+     }
+ 
++    // MKSM: interpreter benchmark and behaviour guard. A thread runs a loop of loads, stores, ALU operations and
++    // branches (one memory word accumulates the loop counter); the IOP runs a fixed number of cycles. The word and
++    // the instruction count must not change with the speed of the interpreter. PS2X_IOP_BENCH=<million cycles>
++    // runs longer and prints instructions per second (not a pass/fail check).
++    iop.reset();
++    {
++        const uint32_t loopStart = 0x10100u + 3u * 4u;
++        const std::vector<uint32_t> code = {
++            0x3C080001u, 0x35080400u, 0x24090000u,                                          // lui/ori t0,0x10400; addiu t1,zero,0
++            0x8D0A0000u, 0x01495021u, 0xAD0A0000u, 0x25290001u,                             // lw t2,0(t0); addu t2,t2,t1; sw t2,0(t0); addiu t1,t1,1
++            0x312B00FFu, 0x14000000u | (11u << 21u) | (0xFFFFu & static_cast<uint32_t>(3 - 9)), 0x00000000u, // andi t3,t1,0xFF; bne t3,zero,lw; nop
++            0x00094880u, 0x01284826u,                                                       // sll t1,t1,2; xor t1,t1,t0
++            0x08000000u | ((loopStart >> 2u) & 0x03FFFFFFu), 0x00000000u,                   // j lw; nop
++        };
++        writeSpinningThreadIrx(host, 0x100u, &code);
++        const ModuleLoadResult module = iop.loadModuleBuffer(0x100u);
++        if (!expect(module.handled && module.startResult == 0, "Synthetic benchmark IRX did not start")) return 1;
++        uint64_t cycles = 2000000u;
++        const char *benchEnv = std::getenv("PS2X_IOP_BENCH");
++        if (benchEnv && std::atoi(benchEnv) > 0)
++            cycles = static_cast<uint64_t>(std::atoi(benchEnv)) * 1000000u;
++        const uint64_t cyclesBefore = iopCycles(iop);
++        const uint64_t instructionsBefore = iop.debugSnapshot().emulatorInstructions;
++        const auto start = std::chrono::steady_clock::now();
++        runIopUntil(iop, cyclesBefore + cycles);
++        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
++        const uint64_t instructions = iop.debugSnapshot().emulatorInstructions - instructionsBefore;
++        uint32_t accumulator = 0u;
++        iop.readMemory(0x00010400u, &accumulator, sizeof(accumulator));
++        std::cout << "IOP bench: " << instructions << " instructions in " << seconds << " s = "
++                  << static_cast<double>(instructions) / seconds / 1e6 << " M instructions/s, accumulator 0x"
++                  << std::hex << accumulator << std::dec << " cycles " << (iopCycles(iop) - cyclesBefore) << '\n';
++        if (!benchEnv)
++        {
++            if (!expect(accumulator == kBenchAccumulator && instructions == kBenchInstructions,
++                        "the benchmark loop's result changed: the interpreter's behaviour differs")) return 1;
++        }
++    }
++
+     // MKSM: a thread that suspended interrupts is not preempted before it resumes them
+     iop.reset();
+     writeCriticalSectionIrx(host, 0x100u);

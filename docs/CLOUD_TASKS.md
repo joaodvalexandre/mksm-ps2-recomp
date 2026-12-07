@@ -85,7 +85,7 @@ a finding and no fix is a good result.
    `guestMalloc` / `guestFree` (EE heap used by the runtime itself) can hand out memory the game also uses. Write
    the candidates ranked by likelihood, with what a Windows run should log to tell them apart (a diagnostic behind
    `MKSM_TRACE_*`, off by default, may be added).
-4. [ ] **A faster IOP interpreter.** Less urgent since the IOP has its own thread, but it still bounds how much IOP
+4. [x] **A faster IOP interpreter** (cloud run 2026-12-07, `patches/0065`: benchmark added, one cheap fix, 86.5 -> 92.2 M instructions/s; see `docs/MKSM.md`). Less urgent since the IOP has its own thread, but it still bounds how much IOP
    time fits in each millisecond (`ps2xIOP/src/emulator/iop_emulator.cpp`: `runCycles`, `runCpu`, `step`;
    `core/iop_cpu.cpp`: `executeInstruction`; `core/iop_memory.cpp`: `read32`; `imports/iop_imports.cpp`: `decode`,
    called for every instruction; `core/iop_kernel.cpp`: `beginNextReady`). Write a micro-benchmark (a test-sized
