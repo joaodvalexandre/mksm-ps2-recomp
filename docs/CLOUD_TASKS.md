@@ -74,7 +74,8 @@ a finding and no fix is a good result.
    (`ps2_spu2_output.h`); shutdown order (`~PS2Runtime`, `stopIopThread`); `resetIop` while the thread runs. List
    each race found with the two threads and the shared state. Fix the clear ones as a new patch with a test (a test
    that runs the threaded IOP beside EE calls, under a sanitizer if the Linux build allows `-fsanitize=thread`).
-3. [ ] **Jumps into the heap at area changes.** Three times the game jumped to an address with no generated code
+3. [x] **Jumps into the heap at area changes.** (done 2026-12-07, branch `cloud/2026-12-07-heap-jumps`: research note
+   `docs/research/2026-12-07-heap-jumps.md`, diagnostic `PS2X_TRACE_GUEST_WRITES`, patch 0064; no fix, see the note.) Three times the game jumped to an address with no generated code
    while changing area, and hung: `0x4159AC -> 0xF5F080`, `0x3512B0 -> 0x7F7F00FF` (loading Tombs Map 1), and a list
    walker at `0x340E88`/`0x340ED0` calling a function pointer 0xC below its argument (to `0x15E9C14`). Intermittent,
    not repeated on demand (`docs/MKSM.md`, sections of 2026-12-07). Without the ELF you cannot disassemble the game,

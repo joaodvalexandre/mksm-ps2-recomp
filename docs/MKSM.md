@@ -1447,3 +1447,23 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   no try/catch. The ring's single-writer rule, the lock order and the shutdown order hold.
 - **Verified on Linux**: all IOP suites pass; `ps2x_tests` 521 of 522 pass, the failure being the known Linux-only
   FTOI test. New test "IOP handles from two threads never share a pool slot". Not run: ThreadSanitizer, the game.
+## 2026-12-07 (cloud) - heap jumps at area changes: research and a diagnostic (patch 0064)
+
+- **What**: cloud task 3, from the runtime sources only (no game, no run). Full note: `docs/research/2026-12-07-heap-jumps.md`.
+- **Certain from the code**: a miss in `dispatchGuestBranch` is reported **only the first time per process**
+  (`m_missingFunctionReported`); the default policy `ContinueToTarget` leaves `ctx->pc` on the bad address and the
+  dispatcher spins on it, which is the hang (inferred loop, not observed). The runtime's own allocations
+  (`guestMalloc`, private heap `0xA0000-0x100000`) cannot overlap the game's heap, and `guestFree` of a game address is
+  ignored. The VIF1/GIF worker (0059) only reads RAM. Dispatch reads the target before the delay slot and sets `ra`
+  first. `0x7F7F00FF` is odd, so it is data, not an address.
+- **Ranked candidates** (inferred): (1) game-side stale pointer or uninitialised memory exposed by a different heap layout
+  (the game's heap is 1 MB smaller, memory is zero-filled); (2) an IOP reply/SIF write arriving at a different time than
+  on the console (`sceSifDmaStat` always "done"); (3) an EE interrupt-style handler (SIF command, DMAC/INTC) entering at
+  a point the console would not; (4) exhaustion (invocation stacks never released, wrapping RPC pools); (5) a runtime race.
+  The three events predate patch 0062, so the IOP thread is not the cause.
+- **Diagnostic** (`patches/0064-trace-guest-writes.patch`, off by default): `PS2X_TRACE_GUEST_WRITES=1` keeps a ring of
+  512 entries (IOP writes into EE RAM, `guestMalloc`/`guestFree`, thread index) and, at the first `missing-target`
+  report, prints `[guest-trace]` lines for the entries overlapping `target`, `a0`, `s0`, `v0`, `v1` (+-0x40) and the last
+  8. Tests (`PS2GuestTrace`, 4 cases): off records nothing, overlap queries, ring wrap, thread indexes and the text.
+  Linux: IOP suites pass, `ps2x_tests` 524/525 (the known GCC FTOI artifact).
+- **Not verified**: anything about the game. The event has not been reproduced; the note says how to read the output.
