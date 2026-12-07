@@ -1,12 +1,11 @@
-# Cloud notes (2026-12-05, branch cloud/2026-12-05-linux-tests)
+# Cloud notes (2026-12-07, branch cloud/2026-12-07-cleanups-review)
 
-Done: task 1 (Linux test build). `scripts/linux-tests.sh` + the recipe in `docs/CLOUD_TASKS.md`. Verified on Linux
-by running it end to end: IOP emulator, import and SPU2 suites pass; `ps2x_tests` 503/504, the failure being the
-GCC constant-folding artifact of "VU FTOI saturates..." (explained in CLOUD_TASKS.md; inferred as test-only, shown with a
-`volatile` operand).
+Done: review of task 8 (small cleanups). Result: nothing left that can be done or verified without the game; task 8 is
+marked `[!]` in `docs/CLOUD_TASKS.md` with that reason. Documentation only; no patch, no test run needed (no code changed).
 
-Left: tasks 2-5. Task 2 (IOP interpreter benchmark) can now use the recipe: build target `ps2_iop_emulator_tests`
-in `/tmp/mksm-linux/build` (re-run the script, or `cmake --build /tmp/mksm-linux/build --target ...`).
+State of the queue (all on unmerged branches, start from `vu1-native`, patches 0063-0068 are independent apart from
+one-line conflicts in the test lists): task 2 `cloud/2026-12-07-iop-thread-audit` (0063), task 3 `...-heap-jumps` (0064),
+task 4 `...-iop-interp-bench` (0065), task 5 `...-nlg-return2` (0066), task 6 `...-discord-rpc` (0067), FTOI test
+`...-ftoi-test-volatile` (0068). Tick tasks 2-6 when merging.
 
-Windows: nothing in the game or the patches changed, so no game check is needed. Optional: on Windows,
-`scripts\\build.cmd -Tests` should still report all tests passing (unchanged). Cherry-pick/merge is safe.
+Windows: nothing to verify for this branch. Suggested next cloud tasks: write new ones once the branches above are merged.

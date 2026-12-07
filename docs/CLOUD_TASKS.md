@@ -108,5 +108,6 @@ a finding and no fix is a good result.
    area/room in the presence comes later (the room manager `0x5E32C0`, room table `0x4E1260`, see `MKSM_TRACE_ROOM`).
 7. [x] **VU0 microprograms in `tools/vu1gen`.** Done on Windows (2026-12-06/07): `src/vu0_runtime.cpp`,
    `patches/0054`, images in `config/vu0_images.txt`.
-8. [ ] **Small cleanups.** The leftovers listed in `docs/MKSM.md` (audit notes, diagnostics marked as removable once
+8. [!] **Small cleanups.** (Reviewed 2026-12-07: nothing left that needs no game, see `docs/cloud-notes.md`.)
+   Original text: The leftovers listed in `docs/MKSM.md` (audit notes, diagnostics marked as removable once
    their problem was solved), each a small commit; nothing that changes what the game does.
