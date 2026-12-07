@@ -1,0 +1,31 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index 22265f6..1c94c37 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -443,7 +443,11 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+         renewTimeSlice(); // MKSM: no time-slice switch while interrupts are disabled
+         return false;
+     }
+-    if (running != nullptr && hasReadyAtOrAbovePriority(running->currentPriority))
++    // MKSM: the EE kernel has no time slicing: a running thread keeps the CPU until it blocks, yields or a thread of
++    // higher priority becomes ready. Switching to a ready thread of the same priority at the end of a slice let a
++    // game thread run in the middle of another's work (a node of a parent list linked to itself during a load)
++    if (running != nullptr && running->currentPriority > 0 &&
++        hasReadyAtOrAbovePriority(running->currentPriority - 1))
+     {
+         m_rescheduleRequested = true;
+         m_timeSliceExpired = true;
+diff --git a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
+index a082515..0b881bc 100644
+--- a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
+@@ -859,7 +859,8 @@ void register_ps2_runtime_interrupt_tests()
+             env.runtime.eeScheduler().run();
+ 
+             t.Equals(g_slicePeerRunsDuringDi, 0u, "a thread of the same priority must not run while interrupts are disabled");
+-            t.Equals(g_slicePeerRunsAfterEi, 1u, "the time slice gives the peer its turn once interrupts are enabled");
++            // MKSM: nor after they are enabled: the EE kernel has no time slicing, the peer waits for the main thread to block
++            t.Equals(g_slicePeerRunsAfterEi, 0u, "a thread of the same priority must not run at the end of a time slice");
+         });
+ 
+         tc.Run("an event posted between dispatches is processed at the next return", [](TestCase &t)

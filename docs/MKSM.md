@@ -1564,3 +1564,29 @@ changes, not cleanups, and cannot be checked without the game. The Linux-only FT
   starts at 60, no readback warning.
 - **Audio clips for the owner** (`MKSM_AUDIO_WAV`, cut per room by the room trace): menus, Wu Shi Maps 06, 01, 03,
   04, Forest Map 9, Tombs Map 1, the Evil Monastery Map 5 cutscene. The audio trace counted no gap in those runs.
+
+## 2026-12-08 - a parent list that loops during a save load; no EE time slicing (patch 0070)
+
+- **Seen** (2 runs of 12, the unlocked save loading Wu Shi Map 06, `ROOMPASS_START=save`): the load never ends; the room
+  trace reads map `0xF5C180`, thread PCs read the same value and the GS registers too. `sub_0023CB98` (called from the
+  bone-transform reader `sub_00225ED0`) climbs a node's parent links (`+0x40`) up to the object's root (`object + 0x50`),
+  writing each node into the array at `0x6637F8`; the first node of the object in scene slot 1 (records of 0x1C0 at
+  `[object + 0x18]`, object `*(0x668A20 + [self + 0x68] * 0x18 + 8)`) had `+0x40 = +0x44 =` itself and `+0x48 =` the
+  next record, an identity matrix and zeros: freshly initialised, never linked under the root. The walk then wrote
+  that address over all memory above the array, wrapping past 32 MB. `sub_0023CA20` is the same walk; it skips objects
+  whose `+0x1000` is 1 (loading, it seems), a test `sub_0023CB98` makes only when `[0x4F531C]` is set. With the first
+  walk guarded, the second one filled memory in its place and the main thread then spun in the timer-alarm list at
+  `0x486D30` over the damage.
+- **Not the cause**: EE time slicing (the five game threads have priorities 8, 16, 18, 24, 25, no thread is created
+  after boot (`MKSM_TRACE_THREADS`) and it failed with patch 0070 too); the IOP thread (3 runs with `PS2X_IOP_THREAD=0`,
+  3 with it, all clean); host load (3 runs with every core busy, clean). The card was not written between runs.
+  Not reproduced since; the cause is open (inferred: an object used before the load finished linking it).
+- **Diagnostic** (`src/mksm_overrides.cpp`, off by default): `MKSM_TRACE_NODE_LOOP=1` walks the chain read-only before
+  either function; when it loops it prints up to 4 `[mksm-nodeloop]` reports (function, self, slot, object, index,
+  the `+0x1000` flag, `[0x4F4EE0]`, `[0x4F531C]`, caller, thread, the first nodes in hex) and skips the call, so memory
+  is not destroyed. Whether the game recovers when both walks are skipped is not known yet.
+- **`patches/0070`**: the EE kernel has no time slicing. Upstream switched to a ready thread of the same priority at
+  the end of each 65536-cycle slice (once interrupts are enabled, patch 0048); now only a thread of higher priority
+  takes the CPU there, as on the console and as patch 0060 did for the IOP. The 0048 test "no time-slice switch while
+  interrupts are disabled" now expects the peer not to run after EI either. All suites pass. In this game it changes
+  nothing visible (no two threads share a priority); 11 save loads after it ran at 60.

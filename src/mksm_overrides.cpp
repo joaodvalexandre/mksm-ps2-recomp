@@ -248,6 +248,107 @@ namespace
         std::fprintf(stderr, "[mksm-threads] tracing CreateThread and StartThread\n");
     }
 
+    // MKSM_TRACE_NODE_LOOP=1: sub_0023CB98 climbs a node's parent links (+0x40) up to the root (object + 0x50), writing
+    // each node into the array at 0x6637F8. Once in a save load a node's parent was the node itself, and the walk filled
+    // all memory above the array. The guard walks the chain first (read only); when it loops it prints the object, the
+    // nodes and the caller, and skips the call.
+    constexpr uint32_t kParentWalkAddress = 0x0023CB98u;
+    constexpr uint32_t kParentWalk2Address = 0x0023CA20u; // the same walk, which also skips objects with +0x1000 == 1
+    constexpr uint32_t kParentWalkFirstWord = 0x27BDFFA0u;
+    constexpr uint32_t kSceneSlots = 0x00668A20u;
+    PS2Runtime::RecompiledFunction g_originalParentWalk = nullptr;
+    PS2Runtime::RecompiledFunction g_originalParentWalk2 = nullptr;
+    uint32_t g_parentLoopReports = 0;
+
+    bool isRamAddress(uint32_t address)
+    {
+        return (address & 0x1FFFFFFFu) < 0x02000000u - 0x200u;
+    }
+
+    bool parentWalkLoops(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t function)
+    {
+        const uint32_t self = getRegU32(ctx, 4);
+        const uint32_t index = getRegU32(ctx, 5);
+        if (isRamAddress(self))
+        {
+            const uint32_t slot = readU32(rdram, self + 0x68u);
+            const uint32_t object = readU32(rdram, kSceneSlots + slot * 0x18u + 8u);
+            if (isRamAddress(object) && isRamAddress(readU32(rdram, object + 0x18u)))
+            {
+                const uint32_t first = readU32(rdram, object + 0x18u) + index * 0x1C0u;
+                const uint32_t root = object + 0x50u;
+                uint32_t node = first;
+                uint32_t steps = 0;
+                while (node != 0u && node != root && isRamAddress(node) && steps < 4096u)
+                {
+                    node = readU32(rdram, node + 0x40u);
+                    ++steps;
+                }
+                if (steps == 4096u)
+                {
+                    if (g_parentLoopReports++ < 4u)
+                    {
+                        std::fprintf(stderr,
+                                     "[mksm-nodeloop] parent links loop in 0x%08X: self=0x%08X slot=%u object=0x%08X nodes=0x%08X "
+                                     "index=%u first=0x%08X loading=%u [0x4F4EE0]=%u [0x4F531C]=%u ra=0x%08X thread=%d\n",
+                                     function, self, slot, object, readU32(rdram, object + 0x18u), index, first,
+                                     readU32(rdram, object + 0x1000u), readU32(rdram, 0x004F4EE0u),
+                                     readU32(rdram, 0x004F531Cu), getRegU32(ctx, 31),
+                                     runtime->eeScheduler().currentThreadId());
+                        node = first;
+                        for (int i = 0; i < 6; ++i)
+                        {
+                            std::fprintf(stderr, "[mksm-nodeloop]  node 0x%08X:", node);
+                            for (uint32_t w = 0; w < 0x1C0u; w += 4u)
+                                std::fprintf(stderr, "%s%08X", (w % 32u) == 0u ? "\n[mksm-nodeloop]   " : " ",
+                                             readU32(rdram, node + w));
+                            std::fprintf(stderr, "\n");
+                            const uint32_t parent = readU32(rdram, node + 0x40u);
+                            if (parent == node || !isRamAddress(parent))
+                                break;
+                            node = parent;
+                        }
+                    }
+                    ctx->pc = getRegU32(ctx, 31);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void guardedParentWalk(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (!parentWalkLoops(rdram, ctx, runtime, kParentWalkAddress))
+            g_originalParentWalk(rdram, ctx, runtime);
+    }
+
+    void guardedParentWalk2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (!parentWalkLoops(rdram, ctx, runtime, kParentWalk2Address))
+            g_originalParentWalk2(rdram, ctx, runtime);
+    }
+
+    void installNodeLoopGuard(PS2Runtime &runtime)
+    {
+        const char *flag = std::getenv("MKSM_TRACE_NODE_LOOP");
+        if (!flag || !*flag || *flag == '0')
+            return;
+        const uint8_t *rdram = runtime.memory().getRDRAM();
+        g_originalParentWalk = runtime.lookupFunction(kParentWalkAddress);
+        g_originalParentWalk2 = runtime.lookupFunction(kParentWalk2Address);
+        if (readU32(rdram, kParentWalkAddress) != kParentWalkFirstWord ||
+            readU32(rdram, kParentWalk2Address) != kParentWalkFirstWord || !g_originalParentWalk ||
+            !g_originalParentWalk2 || !runtime.replaceFunction(kParentWalkAddress, guardedParentWalk) ||
+            !runtime.replaceFunction(kParentWalk2Address, guardedParentWalk2))
+        {
+            std::fprintf(stderr, "[mksm-nodeloop] cannot install the guard\n");
+            return;
+        }
+        std::fprintf(stderr, "[mksm-nodeloop] guarding the parent walks at 0x%08X and 0x%08X\n", kParentWalkAddress,
+                     kParentWalk2Address);
+    }
+
     // MKSM_TRACE_WATCH=0xADDR:words,...: guest memory words printed with every call-count summary.
     struct WatchRange
     {
@@ -1375,6 +1476,7 @@ namespace
         installMovieSkip(runtime);
         installSyncVTrace(runtime);
         installThreadTrace(runtime);
+        installNodeLoopGuard(runtime);
         parseWatches();
         installCallTrace(runtime);
         startProfiler(runtime);
