@@ -98,7 +98,7 @@ a finding and no fix is a good result.
    `PS2Runtime::dispatchGuestBranch`, the EE scheduler and its thread switches (`EeDispatcherTransfer`), the
    recompiler's generated code patterns in `ps2xRecomp`) where `setjmp`/`longjmp` or exceptions run on a hot path,
    and how often per frame. Document; if a fix is clear and testable, a patch behind a toggle.
-6. [ ] **Discord Rich Presence, first step** (`docs/QOL.md`, section 6). A small host-side client for Discord's
+6. [x] **Discord Rich Presence, first step** (cloud run 2026-12-07: `patches/0067`, `src/z_discord_presence.cpp`) (`docs/QOL.md`, section 6). A small host-side client for Discord's
    local IPC (Windows named pipe `\\.\pipe\discord-ipc-0` to `-9`; framing: little-endian opcode and length, then
    JSON; handshake opcode 0 with `{"v":1,"client_id":...}`, then `SET_ACTIVITY` frames), on a thread of its own,
    never blocking the game, silent when Discord is not running. First step only: "Playing Mortal Kombat: Shaolin
