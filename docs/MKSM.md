@@ -1542,3 +1542,25 @@ changes, not cleanups, and cannot be checked without the game. The Linux-only FT
   The 12 % of the 2026-12-05 profile does not hold any more (it was taken before patches 0055-0062, and the IOP no
   longer runs on the game thread); making syscalls return instead of throw is not worth a recompiler change now.
 - Discord presence not tried yet: it needs the owner's Discord application id (`MKSM_DISCORD_APP_ID`).
+
+## 2026-12-08 - the rest of the room pass; the 4096-tag DMA limit (patch 0069)
+
+- **Room pass, the remaining areas** (from the unlocked save, `MKSM_TRACE_ROOM=1`): at 60 outside loads: Wasteland Map 2;
+  Evil Monastery Maps 1, 2, 3, 5; Netherealm Map 1; Survival 2-7, 10, Vs 8, Practice Map 9; The Wastelands, The Kombat
+  Crag, The Pit, The Dead Pool, Kombat Tomb, The Portal, Goro's Lair. No VU program on the interpreter, no audio gap.
+  Wasteland Map 13 and Evil Monastery Map 3 load now (the earlier hang and pause-menu block did not come back).
+- **Still broken**: Wasteland Maps 10 and 13 show a flat dark gray picture while the frame loop and the IOP run (60 in
+  the title); The Tower froze once on its first frame after 10 minutes of loads (a lone load of it ran normally).
+  Not yet passed: Evil Monastery Maps 6-8, Wasteland Maps 14-16, the Netherealm list after The Tower.
+- **Evil Monastery Map 5 hung in its opening cutscene** (every time, about 8 s in): garbage on screen, "Unrecognized
+  FIFO readback PSM" from paraLLEl-GS, the main thread spinning. Not the IOP thread, the VIF1 worker, or the VU0/VU1
+  translations (each turned off: same hang). A GS dump showed PATH2 suddenly delivering thousands of draw batches and
+  transfers with random fields; a recording of the raw VIF1 stream (a temporary recorder, not kept) parsed cleanly
+  but its frame transfer of 3.06 MB ended on a GIF IMAGE tag whose 64 qwords never came. The runtime's DMA chain
+  walker stopped after 4096 tags (upstream's guard against looping chains): the cutscene's VIF1 chain is longer, the
+  rest of the frame was dropped in the middle of a texture upload, and the GS read what followed as tags.
+  **`patches/0069`**: the guard is 1,048,576 tags, with a one-time `[dma] chain ... stopped after` warning; test "a DMA
+  chain of more than 4096 tags is transferred whole". Verified in the game: the cutscene plays through and gameplay
+  starts at 60, no readback warning.
+- **Audio clips for the owner** (`MKSM_AUDIO_WAV`, cut per room by the room trace): menus, Wu Shi Maps 06, 01, 03,
+  04, Forest Map 9, Tombs Map 1, the Evil Monastery Map 5 cutscene. The audio trace counted no gap in those runs.

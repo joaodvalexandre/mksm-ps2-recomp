@@ -1,0 +1,84 @@
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index 17e71e5..1706ecd 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -1409,7 +1409,10 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                     uint32_t asr1 = m_ioRegisters[channelBase + 0x50];
+                     uint32_t asp = (chcr >> 4) & 0x3u;
+                     const bool tieEnabled = (chcr & (1u << 7)) != 0u;
+-                    const int kMaxChainTags = 4096;
++                    // MKSM: a guard against a chain that loops, not a limit of the hardware (which has none). At
++                    // 4096 a cutscene's VIF1 chain (Evil Monastery Map 5) was cut in the middle of a GIF image
++                    // upload; the GS then read the rest of the frame as tags and drew garbage until it hung.
++                    const int kMaxChainTags = 1 << 20;
+                     // MKSM: start from the buffer of an earlier chain; a new vector for every chain allocated
+                     // and freed megabytes a frame (fresh pages from the system, copies on every growth)
+                     std::vector<uint8_t> chainBuf;
+@@ -1474,6 +1477,18 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                     int tagsProcessed = 0;
+                     uint32_t lastTagUpper = (chcr >> 16) & 0xFFFFu;
+ 
++                    struct ChainLimitWarning // MKSM: says so when the guard ends a chain
++                    {
++                        const int &tags;
++                        uint32_t channel;
++                        ~ChainLimitWarning()
++                        {
++                            static std::atomic<bool> warned{false};
++                            if (tags >= kMaxChainTags && !warned.exchange(true))
++                                std::cerr << "[dma] chain on channel 0x" << std::hex << channel << std::dec
++                                          << " stopped after " << tags << " tags (a loop?)" << std::endl;
++                        }
++                    } chainLimitWarning{tagsProcessed, channelBase};
+                     while (tagsProcessed < kMaxChainTags)
+                     {
+                         const uint32_t currentTagAddr = tagAddr;
+diff --git a/ps2xTest/src/ps2_memory_tests.cpp b/ps2xTest/src/ps2_memory_tests.cpp
+index d883c6e..6948d7a 100644
+--- a/ps2xTest/src/ps2_memory_tests.cpp
++++ b/ps2xTest/src/ps2_memory_tests.cpp
+@@ -1354,6 +1354,44 @@ void register_ps2_memory_tests()
+             }
+         });
+ 
++        tc.Run("a DMA chain of more than 4096 tags is transferred whole", [](TestCase &t)
++        {
++            // MKSM: the chain walker stopped after 4096 tags and dropped the rest of a cutscene's frame (patch 0069)
++            PS2Memory mem;
++            t.IsTrue(mem.initialize(), "PS2Memory initialize should succeed");
++
++            constexpr uint32_t kGifCh = 0x1000A000u;
++            constexpr uint32_t kTags = 5000u;
++            constexpr uint32_t kBase = 0x10000u;
++            uint8_t *rdram = mem.getRDRAM();
++            for (uint32_t i = 0; i < kTags; ++i)
++            {
++                const uint64_t tag = makeDmaTag(1u, i + 1u == kTags ? 7u : 1u, 0u, false); // CNT ... CNT, END
++                uint8_t *at = rdram + kBase + i * 32u;
++                std::memset(at, 0, 32u);
++                std::memcpy(at, &tag, sizeof(tag));
++                std::memcpy(at + 16u, &i, sizeof(i));
++            }
++
++            std::vector<uint8_t> captured;
++            mem.setGifPacketCallback([&](const uint8_t *data, uint32_t sizeBytes)
++            {
++                captured.insert(captured.end(), data, data + sizeBytes);
++            });
++
++            t.IsTrue(mem.writeIORegister(kGifCh + 0x30u, kBase), "write TADR should succeed");
++            t.IsTrue(mem.writeIORegister(kGifCh + 0x00u, 0x104u), "write CHCR STR|CHAIN should succeed");
++            mem.processPendingTransfers();
++
++            t.Equals(captured.size(), static_cast<size_t>(kTags) * 16u, "every tag's qword should arrive");
++            if (captured.size() == static_cast<size_t>(kTags) * 16u)
++            {
++                uint32_t last = 0;
++                std::memcpy(&last, captured.data() + (kTags - 1u) * 16u, sizeof(last));
++                t.Equals(last, kTags - 1u, "the last qword should be the last tag's");
++            }
++        });
++
+         tc.Run("GIF DMA chain can source tags and payload from 0xF000 scratchpad alias", [](TestCase &t)
+         {
+             PS2Memory mem;
