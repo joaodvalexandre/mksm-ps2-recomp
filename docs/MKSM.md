@@ -1435,3 +1435,14 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
 - **In the game** (Wu Shi Maps 01, 03-09 from the unlocked save, 9 minutes): every room at 60 outside loads, the
   audio trace with no gap, no missing frame, no overflow (the ring between 2400 and 2880 of 2880 frames), no jump.
   Loads look the same as before (9 readings of 0 fps against 11). Not yet heard by the user.
+
+## 2026-12-07 (cloud) - the Linux-only FTOI test failure
+
+- **What**: "VU FTOI saturates and CLIP compares with the magnitude of w" failed on Linux only: GCC folds
+  `_mm_cvttps_epi32` on the constant inputs and saturates to `0x7FFFFFFF` where the CPU gives `0x80000000`. The test now
+  takes its inputs from a `volatile` array (`patches/0068-ftoi-test-volatile-inputs.patch`, test code only, runtime
+  unchanged).
+- **Verified**: `scripts/linux-tests.sh` from scratch: IOP emulator, import and SPU2 suites pass; `ps2x_tests` 521 of 521.
+- **Not done**: the other leftovers of the audit lists (IOP heap library, Sofdec data path, `sceVu0*` w handling) need the
+  game to check; most of the 2026-11 "pending" audit items were fixed later (patches 0013, 0014, `rand`/libpkt in the
+  configuration).
