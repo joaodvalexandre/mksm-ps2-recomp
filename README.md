@@ -29,6 +29,14 @@ You need your own copy of the game. No game files, and no code generated from th
 
 See [AGENTS.md](AGENTS.md): extract the disc into `game\`, run `scripts\build.cmd`, then `scripts\run.cmd`.
 
+## Credits
+
+- [ermaccer](https://github.com/ermaccer), for [MKSMHook](https://github.com/ermaccer/MKSMHook): the way into the
+  game's own debug menu (rewriting the pause menu's Continue entry) comes from it. The PAL addresses were worked out
+  from its US ones, and `MKSM_DEBUG_MENU=1` uses that menu's Map Select to test the game room by room.
+- [ran-j](https://github.com/ran-j) and the contributors of [PS2Recomp](https://github.com/ran-j/PS2Recomp), the
+  recompiler and runtime this port is built on.
+
 ## License
 
 GPL, see [LICENSE](LICENSE). PS2Recomp has its own license in the submodule.
