@@ -1,0 +1,332 @@
+diff --git a/ps2xRuntime/include/runtime/ps2_guest_trace.h b/ps2xRuntime/include/runtime/ps2_guest_trace.h
+new file mode 100644
+index 0000000..9eb5be6
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_guest_trace.h
+@@ -0,0 +1,134 @@
++#pragma once
++
++// MKSM: PS2X_TRACE_GUEST_WRITES=1 keeps a ring of the guest-memory writes and allocations the runtime itself makes
++// (the IOP's writes into EE RAM, guestMalloc / guestFree) so that the first "missing-target" report can say which of
++// them touched the memory the bad branch came from. Off by default: record() is one relaxed atomic load then.
++// See docs/research/2026-12-07-heap-jumps.md.
++
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <mutex>
++#include <string>
++#include <vector>
++
++namespace ps2_guest_trace
++{
++    struct Entry
++    {
++        uint64_t sequence = 0;
++        uint32_t address = 0;
++        uint32_t size = 0;
++        uint32_t thread = 0; // small index, in the order the threads first recorded
++        const char *op = ""; // a string literal
++    };
++
++    constexpr size_t kCapacity = 512;
++
++    class Ring
++    {
++    public:
++        bool enabled() const noexcept { return m_enabled.load(std::memory_order_relaxed); }
++
++        void setEnabled(bool on) noexcept { m_enabled.store(on, std::memory_order_relaxed); }
++
++        void clear()
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            m_count = 0;
++            m_next = 0;
++        }
++
++        void record(const char *op, uint32_t address, uint32_t size)
++        {
++            if (!enabled())
++                return;
++            static std::atomic<uint32_t> s_nextThread{0};
++            thread_local const uint32_t t_thread = s_nextThread.fetch_add(1u, std::memory_order_relaxed);
++            std::lock_guard<std::mutex> lock(m_mutex);
++            Entry &e = m_entries[m_next];
++            e.sequence = ++m_sequence;
++            e.address = address;
++            e.size = size;
++            e.thread = t_thread;
++            e.op = op;
++            m_next = (m_next + 1u) % kCapacity;
++            if (m_count < kCapacity)
++                ++m_count;
++        }
++
++        // The recorded entries (oldest first) whose range [address, address + size) overlaps [lo, hi).
++        std::vector<Entry> overlapping(uint32_t lo, uint32_t hi) const
++        {
++            std::vector<Entry> out;
++            std::lock_guard<std::mutex> lock(m_mutex);
++            const size_t first = (m_count < kCapacity) ? 0u : m_next;
++            for (size_t i = 0; i < m_count; ++i)
++            {
++                const Entry &e = m_entries[(first + i) % kCapacity];
++                const uint64_t end = static_cast<uint64_t>(e.address) + (e.size ? e.size : 1u);
++                if (e.address < hi && end > lo)
++                    out.push_back(e);
++            }
++            return out;
++        }
++
++        // The last `count` entries, oldest first.
++        std::vector<Entry> last(size_t count) const
++        {
++            std::vector<Entry> out;
++            std::lock_guard<std::mutex> lock(m_mutex);
++            if (count > m_count)
++                count = m_count;
++            const size_t first = (m_count < kCapacity) ? 0u : m_next;
++            for (size_t i = m_count - count; i < m_count; ++i)
++                out.push_back(m_entries[(first + i) % kCapacity]);
++            return out;
++        }
++
++    private:
++        mutable std::mutex m_mutex;
++        std::atomic<bool> m_enabled{[]
++                                    {
++                                        const char *v = std::getenv("PS2X_TRACE_GUEST_WRITES");
++                                        return v && *v && *v != '0';
++                                    }()};
++        Entry m_entries[kCapacity];
++        size_t m_count = 0;
++        size_t m_next = 0;
++        uint64_t m_sequence = 0;
++    };
++
++    inline Ring &ring()
++    {
++        static Ring r;
++        return r;
++    }
++
++    inline std::string format(const Entry &e)
++    {
++        char buf[96];
++        std::snprintf(buf, sizeof(buf), "#%llu t%u %s 0x%X+0x%X", static_cast<unsigned long long>(e.sequence), e.thread,
++                      e.op, e.address, e.size);
++        return buf;
++    }
++
++    // One line per entry that overlaps [centre - before, centre + after), prefixed with `label`.
++    inline std::string describeAround(const char *label, uint32_t centre, uint32_t before, uint32_t after)
++    {
++        std::string out;
++        const uint32_t lo = centre > before ? centre - before : 0u;
++        const uint32_t hi = centre > 0xFFFFFFFFu - after ? 0xFFFFFFFFu : centre + after;
++        for (const Entry &e : ring().overlapping(lo, hi))
++        {
++            out += "[guest-trace] ";
++            out += label;
++            out += " ";
++            out += format(e);
++            out += "\n";
++        }
++        return out;
++    }
++}
+diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+index d39a498..a61d126 100644
+--- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
++++ b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+@@ -4,6 +4,7 @@
+ #include "ps2_stubs.h"
+ #include "Kernel/Stubs/SIF.h"
+ #include "runtime/ps2_memory.h"
++#include "runtime/ps2_guest_trace.h" // MKSM
+ #include "Kernel/Stubs/MemoryCard.h"
+ #include "Kernel/Syscalls/Common.h"
+ 
+@@ -162,6 +163,7 @@ bool PS2IopHostAdapter::writeGuest(uint32_t address, const void *source, size_t
+     {
+         uint8_t *const rdram = m_activeRdram ? m_activeRdram : m_runtime.memory().getRDRAM();
+         ps2TraceGuestRangeWrite(rdram, address, static_cast<uint32_t>(size), "IopHost::writeGuest", nullptr);
++        ps2_guest_trace::ring().record("iop-write", address, static_cast<uint32_t>(size)); // MKSM
+         std::memcpy(destination, source, size);
+     }
+     return true;
+@@ -178,6 +180,7 @@ bool PS2IopHostAdapter::zeroGuest(uint32_t address, size_t size)
+     {
+         uint8_t *const rdram = m_activeRdram ? m_activeRdram : m_runtime.memory().getRDRAM();
+         ps2TraceGuestRangeWrite(rdram, address, static_cast<uint32_t>(size), "IopHost::zeroGuest", nullptr);
++        ps2_guest_trace::ring().record("iop-zero", address, static_cast<uint32_t>(size)); // MKSM
+         std::memset(destination, 0, size);
+     }
+     return true;
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 9f8a7c9..e5b4c28 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -10,6 +10,7 @@
+ #include "runtime/gs/gs_threaded_backend.h" // MKSM
+ #endif
+ #include "runtime/ee_scheduler.h"
++#include "runtime/ps2_guest_trace.h" // MKSM
+ #include "runtime/ps2_dma_address.h"
+ #include "ThreadNaming.h"
+ #include "Kernel/Stubs/Audio.h"
+@@ -1684,6 +1685,21 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+         {
+             std::lock_guard<std::mutex> lock(s_missingFunctionLogMutex);
+             std::cerr << oss.str() << std::endl;
++            // MKSM: PS2X_TRACE_GUEST_WRITES=1: which runtime / IOP writes touched the memory the bad branch came from
++            if (ps2_guest_trace::ring().enabled())
++            {
++                std::string report;
++                report += ps2_guest_trace::describeAround("target", targetPc, 0x40u, 0x40u);
++                report += ps2_guest_trace::describeAround("a0", a0, 0x40u, 0x40u);
++                report += ps2_guest_trace::describeAround("s0", s0, 0x40u, 0x40u);
++                report += ps2_guest_trace::describeAround("v0", v0, 0x40u, 0x40u);
++                report += ps2_guest_trace::describeAround("v1", v1, 0x40u, 0x40u);
++                for (const ps2_guest_trace::Entry &e : ps2_guest_trace::ring().last(8))
++                {
++                    report += "[guest-trace] last " + ps2_guest_trace::format(e) + "\n";
++                }
++                std::cerr << report << std::flush;
++            }
+         }
+     }
+ 
+@@ -2218,7 +2234,9 @@ uint32_t PS2Runtime::guestMalloc(uint32_t size, uint32_t alignment)
+ {
+     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+     ensureGuestHeapInitializedLocked();
+-    return allocateGuestBlockLocked(size, alignment);
++    const uint32_t guestAddr = allocateGuestBlockLocked(size, alignment);
++    ps2_guest_trace::ring().record("malloc", guestAddr, size); // MKSM: address 0 = the heap is full
++    return guestAddr;
+ }
+ 
+ uint32_t PS2Runtime::guestCalloc(uint32_t count, uint32_t size, uint32_t alignment)
+@@ -2352,6 +2370,7 @@ void PS2Runtime::guestFree(uint32_t guestAddr)
+ 
+     std::lock_guard<std::mutex> lock(m_guestHeapMutex);
+     ensureGuestHeapInitializedLocked();
++    ps2_guest_trace::ring().record("free", guestAddr, 0u); // MKSM
+     freeGuestBlockLocked(guestAddr);
+ }
+ 
+diff --git a/ps2xTest/CMakeLists.txt b/ps2xTest/CMakeLists.txt
+index 9b14451..0cd0a93 100644
+--- a/ps2xTest/CMakeLists.txt
++++ b/ps2xTest/CMakeLists.txt
+@@ -40,6 +40,7 @@ add_library(ps2_test_lib STATIC
+     src/ps2_float_semantics_tests.cpp
+     src/ps2_spu2_output_tests.cpp # MKSM
+     src/ps2_iop_clock_tests.cpp # MKSM
++    src/ps2_guest_trace_tests.cpp # MKSM
+ )
+ 
+ target_include_directories(ps2_test_lib PRIVATE
+diff --git a/ps2xTest/src/main.cpp b/ps2xTest/src/main.cpp
+index aed9f2a..740654e 100644
+--- a/ps2xTest/src/main.cpp
++++ b/ps2xTest/src/main.cpp
+@@ -21,6 +21,7 @@ void register_ps2_runtime_expansion_tests();
+ void register_ps2_float_semantics_tests();
+ void register_ps2_spu2_output_tests(); // MKSM
+ void register_ps2_iop_clock_tests(); // MKSM
++void register_ps2_guest_trace_tests(); // MKSM
+ void reset_ps2_test_function_table();
+ 
+ int main()
+@@ -46,6 +47,7 @@ int main()
+     register_ps2_float_semantics_tests();
+     register_ps2_spu2_output_tests(); // MKSM
+     register_ps2_iop_clock_tests(); // MKSM
++    register_ps2_guest_trace_tests(); // MKSM
+     int res = MiniTest::Run();
+     std::cout.flush();
+     std::cerr.flush();
+diff --git a/ps2xTest/src/ps2_guest_trace_tests.cpp b/ps2xTest/src/ps2_guest_trace_tests.cpp
+new file mode 100644
+index 0000000..d720e8c
+--- /dev/null
++++ b/ps2xTest/src/ps2_guest_trace_tests.cpp
+@@ -0,0 +1,73 @@
++#include "MiniTest.h"
++#include "runtime/ps2_guest_trace.h"
++
++#include <cstdint>
++#include <string>
++#include <thread>
++
++// MKSM: the ring of the runtime's own guest writes (runtime/ps2_guest_trace.h, PS2X_TRACE_GUEST_WRITES).
++void register_ps2_guest_trace_tests()
++{
++    MiniTest::Case("PS2GuestTrace", [](TestCase &tc)
++    {
++        tc.Run("nothing is recorded while it is off", [](TestCase &t)
++        {
++            auto &r = ps2_guest_trace::ring();
++            r.setEnabled(false);
++            r.clear();
++            r.record("iop-write", 0x100000u, 16u);
++            t.Equals(r.last(10).size(), static_cast<size_t>(0), "a disabled ring should stay empty");
++        });
++
++        tc.Run("entries that overlap a range are found, others are not", [](TestCase &t)
++        {
++            auto &r = ps2_guest_trace::ring();
++            r.setEnabled(true);
++            r.clear();
++            r.record("iop-write", 0x1000u, 0x100u);  // [0x1000, 0x1100)
++            r.record("malloc", 0x2000u, 0x10u);      // [0x2000, 0x2010)
++            r.record("free", 0x3000u, 0u);           // a zero size counts as one byte
++            t.Equals(r.overlapping(0x10FFu, 0x1101u).size(), static_cast<size_t>(1), "the last byte of the first write");
++            t.Equals(r.overlapping(0x1100u, 0x2000u).size(), static_cast<size_t>(0), "the gap between two entries");
++            t.Equals(r.overlapping(0x2008u, 0x2009u).size(), static_cast<size_t>(1), "inside the second entry");
++            t.Equals(r.overlapping(0x3000u, 0x3001u).size(), static_cast<size_t>(1), "a zero-size entry is one byte");
++            t.Equals(r.overlapping(0u, 0xFFFFFFFFu).size(), static_cast<size_t>(3), "the whole space finds all three");
++            r.setEnabled(false);
++        });
++
++        tc.Run("the ring keeps the newest entries, oldest first", [](TestCase &t)
++        {
++            auto &r = ps2_guest_trace::ring();
++            r.setEnabled(true);
++            r.clear();
++            const uint32_t total = static_cast<uint32_t>(ps2_guest_trace::kCapacity) + 10u;
++            for (uint32_t i = 0; i < total; ++i)
++                r.record("iop-write", 0x10000u + i * 0x10u, 4u);
++            const auto all = r.overlapping(0u, 0xFFFFFFFFu);
++            t.Equals(all.size(), ps2_guest_trace::kCapacity, "the ring holds its capacity");
++            t.Equals(all.front().address, 0x10000u + 10u * 0x10u, "the 10 oldest were overwritten");
++            t.Equals(all.back().address, 0x10000u + (total - 1u) * 0x10u, "the newest is last");
++            const auto tail = r.last(3);
++            t.Equals(tail.size(), static_cast<size_t>(3), "last(3) returns three");
++            t.Equals(tail.back().address, all.back().address, "last() ends with the newest");
++            r.setEnabled(false);
++        });
++
++        tc.Run("threads get different indexes and the text names the entry", [](TestCase &t)
++        {
++            auto &r = ps2_guest_trace::ring();
++            r.setEnabled(true);
++            r.clear();
++            r.record("game", 0x4000u, 4u);
++            std::thread other([&r] { r.record("iop-write", 0x4010u, 4u); });
++            other.join();
++            const auto e = r.last(2);
++            t.Equals(e.size(), static_cast<size_t>(2), "both writes are recorded");
++            t.IsTrue(e[0].thread != e[1].thread, "the two threads should have different indexes");
++            const std::string text = ps2_guest_trace::describeAround("a0", 0x4010u, 0x20u, 0x20u);
++            t.IsTrue(text.find("iop-write 0x4010+0x4") != std::string::npos, "the report names the IOP write");
++            t.IsTrue(text.find("[guest-trace] a0 ") == 0, "and starts with the register's label");
++            r.setEnabled(false);
++        });
++    });
++}
