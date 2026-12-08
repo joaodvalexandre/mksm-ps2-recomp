@@ -1748,3 +1748,74 @@ all "inferred" items need a Windows trace.
 - So the top candidate of the research note (a late feed, repeated ADMA blocks) does not happen in the menu at 60, and
   the data the SPU2 mixes is clean. If the menu still crackles live, the cause is after the recording (raylib's
   stream, the device: candidate 5). A clip of the recording was sent to the owner to compare with the live sound.
+
+## 2026-12-09 - Netherealm room pass; the freeze after Goro's Lair is a debug-menu artifact; save loads
+
+- **Room pass, Netherealm rooms 17-29** (from the unlocked save, `5:17-29`): The Tower, The Living Forest, Warrior
+  Shrine, Rooftops, The Ice Falls, Kahn's Arena, Wu-shi Arena, The Armory and Survival 27, 28, 29, 31, 32 load, draw
+  correctly (contact sheet checked) and run at 60 frames a second outside the loads. With this every room of the
+  debug Map Select has been through a pass.
+- **Freeze after Goro's Lair**: any room entered from Goro's Lair through the Map Select (The Tower 3 of 3 runs, The
+  Living Forest, Wasteland Map 10) slows to 13 and then 0 frames a second after a minute or two. The host profile
+  (`MKSM_PROFILE=host`) showed the game thread in `sub_0031C600` and `sub_0031C520`, with `Load32` throwing on every
+  read (address errors caught by the runtime).
+- A temporary check of their table (removed again) found it: the character-bank table at `0x6FA978` (15 slots of
+  0x18 bytes from `0xA2D580`; +4 the bank's header, +8 its items, +0x14 the owner) keeps slot 10 with a header at
+  `0x17B1780` whose item count is garbage, so the walk reads far outside memory. Slot 10 is bank 0, loaded with
+  Goro when the Lair starts (`sub_0030A208(0, 0xF)` releases the previous one).
+- On a room exit `0x1E04C8` unloads slots 10-13 unless the slot has an owner (`sub_0031BAB8`: +0x14 not zero); owned
+  banks are only taken off the load-order list (`sub_0031BCC8`) and stay. Their owners release them: leaving Wu Shi
+  Map 06, `sub_0030C190` -> `sub_0030C2B8` released banks 1 and 2 (the enemies) before the exit loop. Nothing
+  releases Goro's bank when the Lair is left with Goro alive, so it stays, the next room's data overwrites its memory,
+  and the table walk reads garbage. In the game the Lair is only left after Goro is beaten.
+- So this is not a recompilation fault: warping out of Goro's Lair with the debug menu leaves a stale bank (on the
+  console the same reads would raise an address error). Not fixed; to play the rooms after it, load them from
+  another room. Entered from Wu Shi, The Tower and the 12 rooms after it ran without the stale slot.
+- **Save-load hang re-tested** (the parent list that looped in 2 of 12 runs on 2026-12-08): 12 runs of the unlocked
+  save loading Wu Shi Map 06 (`ROOMPASS_START=save`, no room list, 104 s each), with patches 0071-0073: all 12
+  reached the room (map 101 at 59.5-59.6 s, no other map number) and were at 60 frames a second to the end. Not seen
+  again; whether 0071 (the heap no longer cut at 0x1F00000) or 0072 fixed it is not proven.
+- **The ending movies** (`FINAL.SFD`, `END006.SFD`, `END011.SFD`, 136-226 MB each): played at boot in place of the
+  Midway logo, by a temporary switch (removed again) that copied their entry of the movie path table at `0x4D3D00`
+  (0 MIDWAY, 1 OPENING, 2 FINAL, 3 END006, 4 END011, 5 ESRB; the paths are built by `sub_00211500`) over entry 0.
+  100 s of each: picture right (letterboxed, the scenes change), 30 frames a second throughout, and the sound unit
+  fetched 1875 blocks every 5 s with no repeated block and no hold timeout. The sound was not listened to. With
+  MIDWAY and OPENING (2026-12-09), every movie on the disc but ESRB (the NTSC rating screen) has played.
+- **Extra Map 1** (area 7, the developer test maps): the owner reports that on the console it crashes as soon as it is
+  selected, and Extra Maps 2 and 3 load unfinished areas with glitches and enemies falling out of the level. A crash
+  there is the game's own; leave the Extra area out of the room passes.
+
+## 2026-12-09 (night) - menu crackle: the voice layer; gaussian interpolation (patch 0074); no sound after the movies
+
+- **The owner listened**: the menu music crackles live, and the recording of what the sound unit mixed
+  (`MKSM_AUDIO_WAV`) crackles too. So the fault is in the SPU2 emulation, not in the output to the device (the output
+  counters agree: mixed = played, nothing missing, no gap, no overflow, 60 fps).
+- **What the menu music is**: the CRI ADX driver streams PCM through core 1's AutoDMA (a 4 KB loop buffer at IOP
+  `0x619C0`, halves of two 1 KB blocks; core 0's stream at `0x609C0` carries zeros in the menu) at unity gain (BVOL
+  0x7FFF, MVOL 0x3FFF), and SPU2 voices play the rest (instruments, drums), about as loud. In steady state the driver
+  only polls (`sceSdBlockTransStatus`, `sceSdGetParam`); it writes no volume.
+- **Temporary checks (removed)**: a copy of every fetched block compared with the block's previous pass found no half
+  fetched while the driver was still writing it (the refill lands in time). A dump of the fetched blocks
+  (`adma1.bin`) is clean in both channels, and the output minus that stream (the voice layer) holds all the clicks:
+  4-5 a second once the music starts, sharp onsets of 12 kHz-like oscillation. An older recording also showed a
+  right-channel step every 512 frames; a later one did not, so it was not followed.
+- **Checked against psx-spx and found right**: ADPCM decoding (shift, the five filters, clamping), the ADSR phases,
+  the volume scale (0x3FFF = 1.0), the input volume, the loop flags.
+- **Patch 0074 (built, tests pass, not yet heard)**: voices were resampled by linear interpolation between the last
+  two samples; the SPU uses a 4-point gaussian over the last four, with bits 4-11 of the pitch counter as the index
+  into a 512-entry table. Linear interpolation leaves the images of a sample's spectrum in the output, a crunchy sound
+  on pitched instruments and drums. The table comes from psx-spx ("4-Point Gaussian Interpolation"); every set of four
+  taps sums to 0x7F7F-0x7F81, as documented. Test: an impulse peaks at the largest tap (0x59B3/0x8000 of it) and
+  spreads over the neighbouring frames, a constant keeps its level. 534 runtime tests, the IOP suites (SPU2 10/10) and
+  vu1n pass.
+- **Open: no sound after the movies.** With the movies playing (the default since patches 0072/0073), the mixed sound
+  goes silent right after the Midway logo (about 10 s) and stays silent through the opening movie and the menu
+  (4 runs; the holds counter reads 469 every 5 s instead of 938). It is not patch 0074 (the same with 0074 reverted in
+  place, and with the old linear math) and not `MKSM_TRACE_AUDIO`. The 2026-12-09 afternoon build played the opening
+  movie with sound (recording: sound from about 25 s), so something changed after it; the libsd trace shows both
+  streams started and their interrupts on time. With `MKSM_SKIP_MOVIES=1` the menu has music in the mix.
+- **Open: the owner heard nothing** in the last run (movies skipped, `MKSM_VOLUME=10`, `MKSM_MONITOR=2`) although the
+  mix had music for its last seconds; the device side (the default output device, the volume) was not checked.
+- Building note: VS Code's C++ IntelliSense held `ps2_runtime.h` and made `git apply` fail ("unable to unlink");
+  applying the patches by hand with retries and recording the tree state (`out\.patched-state`, as `build.ps1`
+  computes it) got the build through.
