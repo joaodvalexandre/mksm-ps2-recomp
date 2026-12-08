@@ -1697,3 +1697,24 @@ all "inferred" items need a Windows trace.
   label: of 13446 functions, this was the only one. `config/recomp.toml` now has an entry point
   `mksm_resume_16e364@0x0016E364`; after the rebuild the scan finds none, and Map 16 ran to 236 s at 60 fps with no
   missing target (the idle player lost to the boss, and the game reached its Game Over screen).
+- With that, the three rooms the room pass found gray or black all play their in-game cutscenes: Wasteland Map 10,
+  Map 13, and Map 16 (the letterboxed Goro introduction, `gor_intr`). Wasteland Map 15 runs at 60 fps; the "Exit"
+  prompt stays on screen for the whole run, so it is not clear whether `ws15_rdn` itself played. The cutscene table
+  at `0x4E7400` has 141 entries; the rest were not checked one by one.
+
+## 2026-12-09 - FMV step 0: the movie decode thread never woke (patch 0072)
+
+- Trace with `MKSM_SKIP_MOVIES=0` (boot movie): Sofdec calls `sceMpegInit`, `sceMpegCreate` (mpeg `0x105FBB8`) and four
+  `sceMpegAddCallback` (0 error `0x44CCE0`, 1 no-data `0x44CDE8`, 2 stop-DMA `0x44CE90`, 3 restart-DMA `0x44CEB8`),
+  then nothing: its decode server (`0x449E50`, reached through the function table at `0x5AD618`) never ran, and no
+  disc read happened for the movie. The server runs on CRI's idle thread (thread 5, `0x414AA8`, priority 25), which
+  sat in SleepThread and suspended. CRI's helper at `0x4157A8` resumes it with `ResumeThread(id)` and wakes it only
+  when the call returned `id`, as the EE kernel's SuspendThread, ResumeThread and WakeupThread do; the runtime
+  returned `KE_OK`. **`patches/0072`**: the three return the thread id on success (test "SuspendThread, ResumeThread
+  and WakeupThread return the thread id").
+- With it the decode server runs and calls `sceMpegGetPicture(0x105FBB8, 0xECDD80, 0x300)` (768 macroblocks,
+  512x384), which then waits forever in the runtime's MPEG stub: no data reaches its FFmpeg decoder. Sofdec feeds
+  the decoder as Sony's samples do: its no-data callback builds a DMA channel 4 (to IPU) chain of REF tags, one per
+  2048-byte sector of its ring (`sub_0044C388`, ring object at handle+0x1198), and starts the channel; the stop and
+  restart callbacks pause it. Next: in the stub, call the no-data callback when the decoder needs data, read the
+  channel 4 chain into FFmpeg and complete the transfer.
