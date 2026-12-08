@@ -124,7 +124,7 @@ smooth, and only then the quality-of-life features; do not start QoL work before
    the heap end at 0x1F00000 (guest pointer checks, the debug panel, the IOP host, GS/VIF code, tests), for state
    that a second `PS2Runtime` in the same process would inherit from the global pool base (the tests), and for the
    thread-safety of `m_runtimeGuestAreaMoved`. Fix what is clear, with a test; list the rest.
-10. [ ] **Sound crackle: how other native ports drive the sound.** The owner hears crackle whenever the game drops
+10. [x] **Sound crackle: how other native ports drive the sound.** (done 2026-12-08, cloud, branch `cloud/2026-12-08-sound-crackle`: research only, `docs/research/2026-12-08-sound-crackle.md`; no patch.) The owner hears crackle whenever the game drops
    below 60 fps, and in the menu music from the start, although the output reports no gap or starvation
    (`MKSM_TRACE_AUDIO`). The sound path: the IOP's SPU2 (patches 0040-0045) on the IOP thread (0062) feeding a 48 kHz
    ring (`ps2_spu2_output.h`) drained by raylib's audio stream. Research: (a) other native PS2 recompilation or

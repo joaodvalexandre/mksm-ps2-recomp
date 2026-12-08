@@ -1660,3 +1660,14 @@ changes, not cleanups, and cannot be checked without the game. The Linux-only FT
 - **Checked, no change:** no other use of `0x1F00000` / `0x1F` pool addresses in the runtime, IOP host (masks only), GS or
   VIF code; `EndOfHeap` uses `gameHeapLimit()`. Left: `System.cpp` `SetupHeap` and `EndOfHeap` fall back to a literal
   `0x01F00000` only when `runtime` is null (never in the game).
+
+## 2026-12-08 (cloud) - sound crackle research (task 10; no code change)
+
+- **Tried**: read the whole sound path (output ring, raylib callback, IOP thread, libsd pacing, SPU2 mixer). Note
+  `docs/research/2026-12-08-sound-crackle.md`.
+- **Found (certain, from the code)**: `MKSM_TRACE_AUDIO` only watches the output ring, which is refilled to a fixed level by
+  design, so it cannot see stale or repeated PCM. The SPU2 already counts `repeated_blocks`, `holds` and `hold_timeouts`,
+  but only in the F1 panel. Sweep-mode volumes are applied at once (clicks). **Inferred, ranked**: the driver's ADMA half
+  played before it was refilled (late EE feed); the device clock vs host clock mismatch; volume sweeps; mixer quality;
+  raylib/device. Not verified: nothing was run or heard. No patch (time-stretching the output would not cure repeated
+  blocks already in the mixed data).
