@@ -135,7 +135,7 @@ smooth, and only then the quality-of-life features; do not start QoL work before
    `docs/research/<date>-sound-crackle.md` with the candidates ranked and what a Windows run should log to tell them
    apart. If a fix is clear, an opt-in patch (for example `PS2X_AUDIO_STRETCH=1`, time-stretching in the output ring)
    with a test that feeds the ring at a varying rate and checks for discontinuities.
-11. [ ] **FMV movies (CRI Sofdec).** The movies are skipped (`MKSM_SKIP_MOVIES`, `src/mksm_overrides.cpp`); played,
+11. [x] **FMV movies (CRI Sofdec).** (research done 2026-12-08, `docs/research/2026-12-08-fmv.md`; no code) The movies are skipped (`MKSM_SKIP_MOVIES`, `src/mksm_overrides.cpp`); played,
    the player never gets a decodable picture and the game stalls at the boot movie. The game's player is CRI Sofdec
    (`c:/Projects/Ps2/Cri/movie.cpp` in the game), which decodes MPEG-2 through the IPU. Research the runtime's IPU and
    MPEG support (`ps2xRuntime`: the IPU registers and IPU DMA channels, `Kernel/Stubs/MPEG.cpp`, `sceCdStRead`) and

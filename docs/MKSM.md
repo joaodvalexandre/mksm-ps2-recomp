@@ -1671,3 +1671,12 @@ changes, not cleanups, and cannot be checked without the game. The Linux-only FT
   played before it was refilled (late EE feed); the device clock vs host clock mismatch; volume sweeps; mixer quality;
   raylib/device. Not verified: nothing was run or heard. No patch (time-stretching the output would not cure repeated
   blocks already in the mixed data).
+
+## 2026-12-08 (cloud) - FMV research (task 11)
+
+Read-only research on the runtime's IPU/MPEG support; note in `docs/research/2026-12-08-fmv.md`. Findings: the IPU is not
+emulated (registers only); libmpeg is replaced by API-level stubs feeding FFmpeg; MKSM binds only part of them
+(`sceMpegAddBs`/`DemuxPss` are not bound, registered callbacks are never invoked), so no data reaches the decoder; and the
+stubs `sceMpegCreate`, `sceMpegClearRefBuff`, `sceIpuInit` contain fixed guest addresses of another game's ELF
+(0x1717BC, 0x171800.., 0x1209F8, 0x1721E0, 0x126428) that write into MKSM's memory. No code changed, no tests run;
+all "inferred" items need a Windows trace.
