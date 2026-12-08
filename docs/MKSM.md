@@ -1718,3 +1718,13 @@ all "inferred" items need a Windows trace.
   2048-byte sector of its ring (`sub_0044C388`, ring object at handle+0x1198), and starts the channel; the stop and
   restart callbacks pause it. Next: in the stub, call the no-data callback when the decoder needs data, read the
   channel 4 chain into FFmpeg and complete the transfer.
+- **`patches/0073`**: when the decoder has no frame, the runtime's `sceMpegGetPicture` stub calls the game's
+  `sceMpegCbNodata` callback on the current thread (a0 the mpeg, a1 a callback data block of type 1, a2 its data),
+  then reads the DMA channel 4 transfer the callback started (normal or chain mode: REF, REFE, REFS, CNT, NEXT, END)
+  into the FFmpeg decoder and leaves the channel as the DMAC would at its end (STR clear, QWC 0, MADR after the
+  data, TADR after the last tag), where Sofdec reads how much it consumed; with no transfer it retries on the next
+  vertical blank. Upstream's `readIORegister` ends a channel's transfer whenever its CHCR is read, so the stub reads
+  the registers through a new `PS2Memory::peekIORegister`. Test "sceMpegGetPicture pulls the bitstream through the
+  no-data callback and DMA channel 4". **Verified in the game** (`MKSM_SKIP_MOVIES=0`, boot): the Midway logo movie
+  plays with the right picture and colors at about 30 pictures a second (146 `GetPicture`, 9 pulls), then the game
+  goes on to the autosave notice. FFmpeg logged one "ac-tex damaged" in the movie. Sound of the movie not checked.
