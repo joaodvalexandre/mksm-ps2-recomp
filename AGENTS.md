@@ -79,6 +79,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `MKSM_VU0_IMAGE_DIR=<folder>` saves any VU0 micro memory that is not translated, to add it to `config/vu0_images.txt`.
    `MKSM_TRACE_ROOM=1` logs every room change (`[mksm-room]`: map number, area, name).
    `MKSM_TRACE_NODE_LOOP=1` guards the two bone-parent walks against a looping list (`[mksm-nodeloop]`, see `docs/MKSM.md`).
+   `MKSM_HOST_PAD=0` makes the game ignore the real controller and keyboard (a pad script still presses), for test runs beside another program.
    `MKSM_DISCORD_APP_ID=<id>` shows the game in Discord's Rich Presence (`patches/0067`). Diagnostics from the cloud
    runs: `PS2X_TRACE_GUEST_WRITES=1` (what wrote near a bad branch target, `patches/0064`), `PS2X_TRACE_EE_TRANSFERS=1`
    (the EE's thread-switch unwinds a second, `patches/0066`).

@@ -919,6 +919,27 @@ namespace
         return parts;
     }
 
+    // MKSM_HOST_PAD=0: the game ignores the real controller and keyboard (a pad script still presses), so that a test
+    // run in the background is not driven by a controller used in another program (raylib reads the gamepad even
+    // when the window is not focused)
+    bool hostPadDisabled()
+    {
+        static const bool disabled = []
+        {
+            const char *setting = std::getenv("MKSM_HOST_PAD");
+            return setting && std::strcmp(setting, "0") == 0;
+        }();
+        return disabled;
+    }
+
+    void releasePad()
+    {
+        if (hostPadDisabled())
+            ps2_stubs::setPadOverrideState(0xFFFFu, 0x80, 0x80, 0x80, 0x80);
+        else
+            ps2_stubs::clearPadOverrideState();
+    }
+
     void padScriptLoop(std::vector<PadPress> script)
     {
         const auto start = std::chrono::steady_clock::now();
@@ -938,13 +959,18 @@ namespace
                          start > press.at + 0.05 ? " (late: the press before was still held)" : "");
             while (elapsed() < pressedAt + press.hold)
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            ps2_stubs::clearPadOverrideState();
+            releasePad();
             releasedAt = elapsed();
         }
     }
 
     void startPadScript()
     {
+        if (hostPadDisabled())
+        {
+            releasePad();
+            std::fprintf(stderr, "[mksm-pad] the real controller and keyboard are ignored (MKSM_HOST_PAD=0)\n");
+        }
         const char *list = std::getenv("MKSM_PAD_SCRIPT");
         if (!list || !*list)
             return;
@@ -1466,6 +1492,11 @@ namespace
         // The runtime's own guest allocations (SIF command packets, GS upload packets...) go below the ELF, which
         // loads at 0x100000: the heap SetupHeap names is the one the game's own malloc manages (patches/0020).
         runtime.setPrivateGuestHeap(0x000A0000u, 0x00100000u);
+        // The runtime's guest pools (0x31000 bytes) and the stacks of guest invocations (20 of 16 KB) go below that
+        // heap too (patches/0071): at 0x1F00000-0x1FE0000 they cut 960 KB off the heap the game asks for (up to its
+        // main stack at 0x1FF0000), and a cutscene's 434 KB stream buffer did not fit (Wasteland Map 10 stayed black).
+        // Nothing of the game lives below 0x100000; the first 64 KB stay unused, for stray null pointer writes.
+        runtime.setRuntimeGuestArea(0x00010000u, 0x00050000u, 0x000A0000u);
         configureDiscImage();
         configureDisplay(runtime);
         startWindowPlacement();

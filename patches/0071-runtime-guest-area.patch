@@ -1,0 +1,221 @@
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+index d3bcada..f617691 100644
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -275,6 +275,10 @@ inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
+     // TODO we dont need this anymore so on next release it will be deleted
+ }
+ 
++// MKSM: the base of the runtime's guest pools (RPC packets and servers, TLS blocks, boot mode data); see
++// PS2Runtime::setRuntimeGuestArea
++inline std::atomic<uint32_t> g_runtimeGuestPoolBase{0x01F00000u};
++
+ class PS2Runtime
+ {
+ public:
+@@ -403,6 +407,13 @@ public:
+     bool hasPrivateGuestHeap() const;
+     void recordGameHeap(uint32_t base, uint32_t limit);
+     uint32_t gameHeapLimit() const;
++    // MKSM: the runtime's own guest area (the RPC, TLS and boot mode pools from poolBase, 0x31000 bytes, and the stacks
++    // of guest invocations in [stackFloor, stackTop)) sits at 0x1F00000-0x1FE0000 unless moved; there a game that
++    // asks SetupHeap for the rest of RAM gets a heap that ends at 0x1F00000. Moved out of the way, that heap ends at
++    // the main thread's stack (SetupThread), as with the real kernel. Call before the game runs.
++    void setRuntimeGuestArea(uint32_t poolBase, uint32_t stackFloor, uint32_t stackTop);
++    void recordMainStack(uint32_t stackBase);
++    uint32_t defaultGameHeapEnd() const;
+     uint32_t guestMalloc(uint32_t size, uint32_t alignment = 16u);
+     uint32_t guestCalloc(uint32_t count, uint32_t size, uint32_t alignment = 16u);
+     uint32_t guestRealloc(uint32_t guestAddr, uint32_t newSize, uint32_t alignment = 16u);
+@@ -581,6 +592,8 @@ private:
+     bool m_guestHeapConfigured = false;
+     bool m_guestHeapPrivate = false;       // MKSM: see setPrivateGuestHeap
+     uint32_t m_gameHeapLimit = 0x01F00000u; // MKSM: the game's heap end while the runtime's heap is private
++    bool m_runtimeGuestAreaMoved = false;   // MKSM: see setRuntimeGuestArea
++    uint32_t m_mainStackBase = 0u;          // MKSM: the main thread's stack (SetupThread), 0 until known
+     uint32_t m_asyncCallbackStackFloor = 0x01F00000u;
+     uint32_t m_asyncCallbackStackTop = PS2_RAM_SIZE;
+ 
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
+index 1027a06..2261236 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
+@@ -89,7 +89,7 @@ static uint32_t rpcAllocPacketAddr(uint8_t *rdram)
+         return 0;
+ 
+     uint32_t slot = g_rpc_packet_index.fetch_add(1u, std::memory_order_relaxed) % kRpcPacketPoolCount;
+-    uint32_t addr = kRpcPacketPoolBase + (slot * kRpcPacketSize);
++    uint32_t addr = g_runtimeGuestPoolBase.load(std::memory_order_relaxed) + kRpcPacketPoolOffset + (slot * kRpcPacketSize);
+     rpcZeroRdram(rdram, addr, kRpcPacketSize);
+     return addr;
+ }
+@@ -100,7 +100,7 @@ static uint32_t rpcAllocServerAddr(uint8_t *rdram)
+         return 0;
+ 
+     uint32_t slot = g_rpc_server_index.fetch_add(1u, std::memory_order_relaxed) % kRpcServerPoolCount;
+-    uint32_t addr = kRpcServerPoolBase + (slot * kRpcServerStride);
++    uint32_t addr = g_runtimeGuestPoolBase.load(std::memory_order_relaxed) + kRpcServerPoolOffset + (slot * kRpcServerStride);
+     rpcZeroRdram(rdram, addr, kRpcServerStride);
+     return addr;
+ }
+@@ -332,7 +332,7 @@ static uint32_t allocTlsAddr(uint8_t *rdram)
+ 
+     std::lock_guard<std::mutex> lock(g_tls_mutex);
+     uint32_t slot = g_tls_index++ % kTlsPoolCount;
+-    uint32_t addr = kTlsPoolBase + (slot * kTlsBlockSize);
++    uint32_t addr = g_runtimeGuestPoolBase.load(std::memory_order_relaxed) + kTlsPoolOffset + (slot * kTlsBlockSize);
+     rpcZeroRdram(rdram, addr, kTlsBlockSize);
+     return addr;
+ }
+@@ -346,7 +346,7 @@ static uint32_t allocBootModeAddr(uint8_t *rdram, size_t bytes)
+     if (g_bootmode_pool_offset + aligned > kBootModePoolBytes)
+         return 0;
+ 
+-    uint32_t addr = kBootModePoolBase + g_bootmode_pool_offset;
++    uint32_t addr = g_runtimeGuestPoolBase.load(std::memory_order_relaxed) + kBootModePoolOffset + g_bootmode_pool_offset;
+     g_bootmode_pool_offset += static_cast<uint32_t>(aligned);
+     rpcZeroRdram(rdram, addr, aligned);
+     return addr;
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h
+index 0e6698b..a267b91 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/State.h
+@@ -246,20 +246,20 @@ inline std::filesystem::path g_cdrom_cwd;
+ inline std::string g_ps2_cwd_device = "host0";
+ 
+ static constexpr uint32_t kRpcPacketSize = 64;
+-static constexpr uint32_t kRpcPacketPoolBase = 0x01F00000;
++static constexpr uint32_t kRpcPacketPoolOffset = 0x00000000; // MKSM: from g_runtimeGuestPoolBase (was 0x01F00000)
+ static constexpr uint32_t kRpcPacketPoolBytes = 0x00010000;
+ static constexpr uint32_t kRpcPacketPoolCount = kRpcPacketPoolBytes / kRpcPacketSize;
+-static constexpr uint32_t kRpcServerPoolBase = 0x01F10000;
++static constexpr uint32_t kRpcServerPoolOffset = 0x00010000; // MKSM (was 0x01F10000)
+ static constexpr uint32_t kRpcServerPoolBytes = 0x00010000;
+ static constexpr uint32_t kRpcServerStride = 0x80;
+ static constexpr uint32_t kRpcServerPoolCount = kRpcServerPoolBytes / kRpcServerStride;
+ 
+-static constexpr uint32_t kTlsPoolBase = 0x01F20000;
++static constexpr uint32_t kTlsPoolOffset = 0x00020000; // MKSM (was 0x01F20000)
+ static constexpr uint32_t kTlsPoolBytes = 0x00010000;
+ static constexpr uint32_t kTlsBlockSize = 0x100;
+ static constexpr uint32_t kTlsPoolCount = kTlsPoolBytes / kTlsBlockSize;
+ 
+-static constexpr uint32_t kBootModePoolBase = 0x01F30000;
++static constexpr uint32_t kBootModePoolOffset = 0x00030000; // MKSM (was 0x01F30000)
+ static constexpr uint32_t kBootModePoolBytes = 0x00001000;
+ 
+ static constexpr uint32_t kSifRpcModeNowait = 0x01;
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+index fc31be2..efb80b8 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+@@ -539,6 +539,7 @@ namespace ps2_syscalls
+         }
+ 
+         scheduler.setupCurrentThread(initialStack, stackSize, getRegU32(ctx, 28));
++        runtime->recordMainStack(initialStack); // MKSM: the end of a heap that takes the rest of RAM
+         setReturnU32(ctx, sp);
+     }
+ 
+@@ -551,7 +552,8 @@ namespace ps2_syscalls
+         const uint32_t heapBase = (heapBaseRaw + 0xFu) & ~0xFu;
+ 
+         // Silent Hill and other games often pass -1 (0xFFFFFFFF) to mean "rest of RAM".
+-        static constexpr uint32_t kDefaultGuestHeapEnd = 0x01F00000u;
++        // MKSM: the rest of RAM ends at the main thread's stack, or below the runtime's guest area where that sits
++        const uint32_t kDefaultGuestHeapEnd = runtime ? runtime->defaultGameHeapEnd() : 0x01F00000u;
+         uint32_t heapLimit = kDefaultGuestHeapEnd;
+ 
+         if (heapSize != 0u && heapSize != 0xFFFFFFFFu)
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index e5b4c28..ecc1f73 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1328,6 +1328,7 @@ bool PS2Runtime::loadELF(const std::string &elfPath)
+             m_guestHeapLimit = hardLimit;
+         }
+     }
++    if (!m_runtimeGuestAreaMoved) // MKSM: a moved guest area (setRuntimeGuestArea) keeps its stacks
+     {
+         std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
+         const uint32_t hardLimit = std::min(kGuestHeapHardLimit, PS2_RAM_SIZE);
+@@ -2218,6 +2219,28 @@ void PS2Runtime::recordGameHeap(uint32_t base, uint32_t limit)
+     m_gameHeapLimit = limit;
+ }
+ 
++void PS2Runtime::setRuntimeGuestArea(uint32_t poolBase, uint32_t stackFloor, uint32_t stackTop)
++{
++    g_runtimeGuestPoolBase.store(poolBase, std::memory_order_relaxed);
++    std::lock_guard<std::mutex> lock(m_asyncCallbackStackMutex);
++    m_asyncCallbackStackFloor = stackFloor;
++    m_asyncCallbackStackTop = stackTop;
++    m_runtimeGuestAreaMoved = true;
++}
++
++void PS2Runtime::recordMainStack(uint32_t stackBase)
++{
++    std::lock_guard<std::mutex> lock(m_guestHeapMutex);
++    m_mainStackBase = stackBase;
++}
++
++uint32_t PS2Runtime::defaultGameHeapEnd() const
++{
++    std::lock_guard<std::mutex> lock(m_guestHeapMutex);
++    const uint32_t ceiling = m_runtimeGuestAreaMoved ? PS2_RAM_SIZE : kGuestHeapHardLimit;
++    return (m_mainStackBase != 0u && m_mainStackBase < ceiling) ? m_mainStackBase : ceiling;
++}
++
+ uint32_t PS2Runtime::gameHeapLimit() const
+ {
+     {
+diff --git a/ps2xTest/src/ps2_runtime_kernel_tests.cpp b/ps2xTest/src/ps2_runtime_kernel_tests.cpp
+index 33093af..a372b0c 100644
+--- a/ps2xTest/src/ps2_runtime_kernel_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_kernel_tests.cpp
+@@ -988,6 +988,46 @@ void register_ps2_runtime_kernel_tests()
+             env.runtime.guestFree(block);
+         });
+ 
++        // MKSM: with the runtime's guest area moved below the game, a heap that takes the rest of RAM ends at the main
++        // thread's stack as with the real kernel (Shaolin Monks: 0x1FF0000, not 0x1F00000; a cutscene's 434 KB
++        // stream buffer did not fit in the smaller heap and the room stayed black).
++        tc.Run("a moved runtime guest area gives the game its heap up to the main stack", [](TestCase &t)
++        {
++            {
++                TestEnv env;
++                setRegU32(env.ctx, 4, 0x005CA2F0u);
++                setRegU32(env.ctx, 5, 0x01FF0000u);
++                setRegU32(env.ctx, 6, 0x00010000u);
++                t.IsTrue(callSyscall(0x3Cu, env.rdram.data(), &env.ctx, &env.runtime), "SetupThread syscall should dispatch");
++                setRegU32(env.ctx, 4, 0x00780B98u);
++                setRegU32(env.ctx, 5, 0xFFFFFFFFu);
++                t.IsTrue(callSyscall(0x3Du, env.rdram.data(), &env.ctx, &env.runtime), "SetupHeap syscall should dispatch");
++                t.IsTrue(callSyscall(0x3Eu, env.rdram.data(), &env.ctx, &env.runtime), "EndOfHeap syscall should dispatch");
++                t.Equals(static_cast<uint32_t>(getRegS32(env.ctx, 2)), 0x01F00000u,
++                         "with the guest area in place the heap should stop below it");
++            }
++            {
++                TestEnv env;
++                env.runtime.setPrivateGuestHeap(0x000A0000u, 0x00100000u);
++                env.runtime.setRuntimeGuestArea(0x00010000u, 0x00050000u, 0x000A0000u);
++                setRegU32(env.ctx, 4, 0x005CA2F0u);
++                setRegU32(env.ctx, 5, 0x01FF0000u);
++                setRegU32(env.ctx, 6, 0x00010000u);
++                t.IsTrue(callSyscall(0x3Cu, env.rdram.data(), &env.ctx, &env.runtime), "SetupThread syscall should dispatch");
++                setRegU32(env.ctx, 4, 0x00780B98u);
++                setRegU32(env.ctx, 5, 0xFFFFFFFFu);
++                t.IsTrue(callSyscall(0x3Du, env.rdram.data(), &env.ctx, &env.runtime), "SetupHeap syscall should dispatch");
++                t.IsTrue(callSyscall(0x3Eu, env.rdram.data(), &env.ctx, &env.runtime), "EndOfHeap syscall should dispatch");
++                t.Equals(static_cast<uint32_t>(getRegS32(env.ctx, 2)), 0x01FF0000u,
++                         "with the guest area moved the heap should end at the main thread's stack");
++                const uint32_t stackTop = env.runtime.reserveAsyncCallbackStack(0x4000u, 16u);
++                t.IsTrue(stackTop > 0x00050000u && stackTop <= 0x000A0000u,
++                         "invocation stacks should come from the moved guest area");
++                t.Equals(g_runtimeGuestPoolBase.load(), 0x00010000u, "the guest pools should start at the moved base");
++            }
++            g_runtimeGuestPoolBase.store(0x01F00000u); // the default, for the tests that follow
++        });
++
+         tc.Run("setup heap and allocator primitives track end-of-heap", [](TestCase &t)
+         {
+             TestEnv env;

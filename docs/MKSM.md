@@ -1602,3 +1602,38 @@ changes, not cleanups, and cannot be checked without the game. The Linux-only FT
   console does the same when this room is entered by Map Select (the spawn point may lie in an exit trigger).
   For a check in PCSX2: a pnach with the same two words as `MKSM_DEBUG_MENU` (`patch=1,EE,004C72C8,word,0000019F` and
   `patch=1,EE,004C72CC,word,001AB150`, file `3D02E0BF.pnach`, the CRC of `SLES_535.24`).
+
+## 2026-12-08 (evening) - the in-game cutscenes that stay black: the game's heap is 960 KB short (patch 0071, not built yet)
+
+- **PCSX2 check (by the user, cheat file in the portable PCSX2):** Wasteland Map 10 (Raiden's staff) and Map 13
+  (Sub-Zero) play normally when entered by Map Select. So the gray or black screen of the recomp in Wasteland Map 10,
+  13 and 16 is a recomp bug. The same happens from a new game as Liu Kang (fully black, and Map Select is not reachable
+  afterwards), so neither the save nor the character matters. Room pass: Evil Monastery Map 6, 7, 8 and Wasteland Map
+  14, 15 load and play at 60 fps; Wasteland Map 16 ends on the same flat gray (15,15,15, the loading screen's
+  background).
+- **The cutscene table.** `0x4E7400` (registered by `sub_002B3250`, pointer at `0x6B35B0`) lists the in-game
+  cutscenes, 0x18 bytes each: name (`ws10_rdn`, `sub_intr`, `ws15_rdn`, `gor_intr`...), name hash, file index, a second
+  number, flags. `sub_00163338` starts a cutscene: it looks the name up (`sub_002B32B0`), sets the manager
+  (`0x6B3320`, +0x20 = 1) and calls `sub_002B2780` with the file index (`0x1B44` for Wasteland Map 10, a 2.7 MB file at
+  `GAMEDATA.WAE` 0xAFE1000). That queues a load in the game's loader (`0x755DB8`, state machine `sub_00378D08`, jump
+  table `0x592AE0`): the first 0x800 bytes with callback `0x2B1D08`, which queues the rest of the file as a stream in
+  0x6A000-byte pieces with callback `0x2B2710`.
+- **Why it stops.** The loader gives the stream request no buffer, so it allocates 0x6A000 bytes (434 KB) from the
+  game's heap; the allocation fails and CRI's file system refuses the read: `E9040818:'buf' is NULL.(adxf_ReadNw32)`
+  (caught by tracing `0x42D548`, CRI's error call). The loader stays in state 1 (polling a read that never started), no
+  disc read follows, the cutscene player's byte count (`0x6B3588`) stays 0 and the cutscene waits behind its full-screen
+  cover for ever. The game loop keeps running (`0x2F44C8` at 60 calls a second).
+- **Why the heap is short.** The game's startup (`0x11C1C8`) puts its main stack at 0x1FF0000-0x2000000 (SetupThread)
+  and asks SetupHeap for the rest of RAM from 0x780B98: on the console its heap ends at 0x1FF0000. The runtime ends it
+  at 0x1F00000, because its own guest pools (RPC packets and servers, TLS, boot mode, 0x1F00000-0x1F30FFF) and the
+  stacks of guest invocations (0x1F40000-0x1FE0000) live there: 960 KB less heap.
+- **Patch 0071 (written, test added, NOT built or run yet):** `PS2Runtime::setRuntimeGuestArea(poolBase, stackFloor,
+  stackTop)` moves that area (upstream's layout stays the default); SetupThread records the main stack and SetupHeap
+  with size -1 ends at it when the area has moved (`defaultGameHeapEnd`). The override moves the area to
+  0x10000-0xA0000, below the private heap at 0xA0000 (a scan of the game's code found no access below 0x100000).
+  Next: build with `-Tests`, then run Wasteland Map 10, 13 and 16 and the other cutscene rooms.
+- **`MKSM_HOST_PAD=0`** (override module): the game ignores the real controller and keyboard while a pad script still
+  presses (raylib reads the gamepad without focus, so a controller used in PCSX2 reached the test runs).
+- **Sound:** the user hears the menu music crunchy from the start, and crunchiness whenever the game drops below 60 fps;
+  the output itself reported no gap or starvation and 60 fps outside loads. Not yet measured: the frame times in the
+  boot menus.
