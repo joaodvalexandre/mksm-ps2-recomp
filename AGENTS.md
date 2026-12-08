@@ -98,7 +98,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    Sound (`patches/0040` to `0045`; runs in the game since 2026-12-05, see `docs/MKSM.md`): the IOP's sound
    unit plays through a 48 kHz stream of the default audio device, 60 ms buffered (`PS2X_AUDIO_LATENCY=<ms>`);
    `PS2X_AUDIO=0` turns the output off (the sound unit still runs, on the host clock). `MKSM_TRACE_AUDIO=1` logs the
-   output's state every 5 s (`[mksm-audio]`), `MKSM_AUDIO_WAV=<file>` records what the sound unit mixed,
+   output's state every 5 s (`[mksm-audio]`, with a `spu2:` line of blocks fetched and repeated, holds and the frame
+   rate), `MKSM_AUDIO_WAV=<file>` records what the sound unit mixed,
    `MKSM_TRACE_LIBSD=1` logs the sound drivers' libsd calls.
    The picture is drawn on the GPU (a Vulkan GPU is needed; `PS2X_GS_BACKEND=cpu` draws it on the CPU, much slower),
    one field per vertical blank, and the fields are woven into full height on the CPU as with the CPU backend.

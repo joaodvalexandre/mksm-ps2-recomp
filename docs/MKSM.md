@@ -1734,3 +1734,17 @@ all "inferred" items need a Windows trace.
   Not yet seen: `ESRB.SFD` (probably the US build only), `FINAL.SFD`, `END006.SFD`, `END011.SFD` (the endings).
 - **Movies play by default now**: `MKSM_SKIP_MOVIES=1` skips them (the override's wrap of the player step), for test
   runs whose pad scripts expect the boot without the Midway logo; the room pass script sets it.
+
+## 2026-12-09 - sound crackle: the mixed data is clean in the menu
+
+- `MKSM_TRACE_AUDIO=1` now also prints, every 5 s, the sound unit's data side (`[mksm-audio] spu2: fetched= repeated=
+  holds= hold_timeouts= interrupts=`, from the IOP's debug snapshot, the counters the F1 panel shows) with the frames
+  displayed in those seconds (override module, `spu2TraceLoop`).
+- Main menu, 4 minutes (Start at 32 s, up or down every 20 s so the attract movie does not start), with
+  `MKSM_AUDIO_WAV`: 60.0 frames a second throughout; 1875 blocks fetched and 937 interrupts every 5 s, **no repeated
+  block, no hold timeout**; the output ring full (1920-2880 of 2880), no gap, no missing frame. The recording has no
+  click-like jump (largest second difference under 5,000 against 15,000-28,000 in the movies' busy sound) in any
+  20 s window. During the boot the rate is 39, 53, 55 and 15 (the memory card check), with no music then.
+- So the top candidate of the research note (a late feed, repeated ADMA blocks) does not happen in the menu at 60, and
+  the data the SPU2 mixes is clean. If the menu still crackles live, the cause is after the recording (raylib's
+  stream, the device: candidate 5). A clip of the recording was sent to the owner to compare with the live sound.

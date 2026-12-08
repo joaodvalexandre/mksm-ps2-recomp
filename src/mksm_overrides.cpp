@@ -1242,6 +1242,57 @@ namespace
         std::thread(aspectLoop, &runtime).detach();
     }
 
+    // MKSM_TRACE_AUDIO=1 (with the runtime's own [mksm-audio] line about the output ring): every five seconds, how the
+    // sound unit's data side fared ([mksm-audio] spu2): blocks fetched from the drivers' ADMA rings, the blocks that
+    // repeated a non-silent block of the same slot (the driver had not refilled it), the holds of the paced IOP and
+    // the holds given up, with the frames displayed in those seconds. Repeated blocks with the crackle point at a late
+    // feed (docs/research/2026-12-08-sound-crackle.md).
+    void spu2TraceLoop(PS2Runtime *runtime)
+    {
+        static const char *const kNames[] = {"blocks_fetched", "repeated_blocks", "holds", "hold_timeouts",
+                                             "input_interrupts"};
+        constexpr size_t kCount = sizeof(kNames) / sizeof(kNames[0]);
+        uint64_t last[kCount] = {};
+        uint64_t lastFrames = ps2_frame_counter::displayedFrames();
+        bool primed = false;
+        for (;;)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(5));
+            uint64_t now[kCount] = {};
+            const ps2x::iop::DebugSnapshot snapshot = runtime->iopDebugSnapshot();
+            for (const ps2x::iop::DebugService &service : snapshot.services)
+            {
+                if (service.name != "spu2")
+                    continue;
+                for (const ps2x::iop::DebugMetric &metric : service.metrics)
+                    for (size_t i = 0; i < kCount; ++i)
+                        if (metric.name == kNames[i])
+                            now[i] = metric.value;
+            }
+            const uint64_t frames = ps2_frame_counter::displayedFrames();
+            if (primed)
+                std::fprintf(stderr,
+                             "[mksm-audio] spu2: fetched=%llu repeated=%llu holds=%llu hold_timeouts=%llu "
+                             "interrupts=%llu, %.1f frames a second\n",
+                             static_cast<unsigned long long>(now[0] - last[0]),
+                             static_cast<unsigned long long>(now[1] - last[1]),
+                             static_cast<unsigned long long>(now[2] - last[2]),
+                             static_cast<unsigned long long>(now[3] - last[3]),
+                             static_cast<unsigned long long>(now[4] - last[4]),
+                             static_cast<double>(frames - lastFrames) / 5.0);
+            std::memcpy(last, now, sizeof(last));
+            lastFrames = frames;
+            primed = true;
+        }
+    }
+
+    void installSpu2Trace(PS2Runtime &runtime)
+    {
+        const char *flag = std::getenv("MKSM_TRACE_AUDIO");
+        if (flag && *flag == '1')
+            std::thread(spu2TraceLoop, &runtime).detach();
+    }
+
     // MKSM_ISO=<path>: the disc image for the sector reads the game does outside the files extracted into game\
     // (the runtime serves sceCdRead from the registered files first, then from this image).
     void configureDiscImage()
@@ -1503,6 +1554,7 @@ namespace
         configureDebugMenu(runtime);
         replaceSbrk(runtime);
         installMovieSkip(runtime);
+        installSpu2Trace(runtime);
         installSyncVTrace(runtime);
         installThreadTrace(runtime);
         installNodeLoopGuard(runtime);
