@@ -1,16 +1,17 @@
-# Cloud notes (merged on Windows on 2026-12-08)
+# Cloud notes - 2026-12-08, task 11 (FMV research)
 
-All tasks of the 2026-12-07 queue were done in seven cloud runs, each on its own `cloud/2026-12-07-*` branch, and
-merged into `vu1-native` after a Windows build with every test and a game run (`docs/MKSM.md`, "2026-12-08").
-Patch 0067 was regenerated on Windows on top of 0064 and 0066 (its test registration lines collided with theirs).
+Branch `cloud/2026-12-08-fmv-research`, from `origin/vu1-native`. Research only, no code, no tests run.
+Tasks 9 and 10 were already done on `cloud/2026-12-08-guest-area-review` and `cloud/2026-12-08-sound-crackle`
+(not merged into vu1-native, so their ticks are only on those branches).
 
-| Task | Branch | Result |
-|---|---|---|
-| 2 IOP thread review | `iop-thread-audit` | `docs/research/2026-12-07-iop-thread-audit.md`; one race fixed (`patches/0063`) |
-| 3 heap jumps | `heap-jumps` | `docs/research/2026-12-07-heap-jumps.md`; diagnostic `PS2X_TRACE_GUEST_WRITES=1` (`patches/0064`) |
-| 4 IOP interpreter | `iop-interp-bench` | benchmark and a single fetch per step, +6 % on Linux (`patches/0065`) |
-| 5 `_NLG_Return2` | `nlg-return2` | `docs/research/2026-12-07-nlg-return2.md`; counters `PS2X_TRACE_EE_TRANSFERS=1` (`patches/0066`) |
-| 6 Discord presence | `discord-rpc` | client (`patches/0067`) and `src/z_discord_presence.cpp`, on with `MKSM_DISCORD_APP_ID=<id>` |
-| 8 cleanups | `ftoi-test-volatile`, `cleanups-review` | Linux FTOI test fixed (`patches/0068`); nothing else left without the game |
+## Done
+- `docs/research/2026-12-08-fmv.md`: no IPU emulation; sceMpeg stubs not covering the data path; the stubs write fixed
+  addresses of another game (0x1717BC, 0x171800-0x171820, 0x1209F8/0x120A08, IPU 0x1721E0/0x172230/0x126428); plan A (HLE) / B (IPU).
 
-The next queue goes into `docs/CLOUD_TASKS.md` when the owner asks for one.
+## Left
+- Step 0 trace on Windows, then option A (per-game address table, NODATA callback, bind sceMpegAddBs).
+
+## How to verify on Windows
+1. `set MKSM_SKIP_MOVIES=0`, run to the boot movie with the call tracer; list which sceMpeg*/sceIpu*/sceCdSt* run and the
+   4 sceMpegAddCallback arguments.
+2. Dump 0x1717BC..0x171820 before/after the first sceMpegCreate (PS2X_TRACE_GUEST_WRITES): writes there = the damage claim holds.
