@@ -111,3 +111,34 @@ a finding and no fix is a good result.
    `patches/0054`, images in `config/vu0_images.txt`.
 8. [x] **Small cleanups.** (2026-12-07, cloud: the Linux-only FTOI test failure fixed by `patches/0068`; the other
    leftovers need the game, see `docs/MKSM.md`.)
+
+Added on 2026-12-08 (the owner's order of work: in-game cutscenes, FMV movies, crackle-free sound, every map
+smooth, and only then the quality-of-life features; do not start QoL work before these are done):
+
+9. [ ] **Review patch 0071 (runtime guest area).** New on 2026-12-08, written on Windows but not built or run yet.
+   It makes the runtime's guest pools (`g_runtimeGuestPoolBase`, RPC packets and servers, TLS, boot mode) and the
+   invocation stacks movable (`PS2Runtime::setRuntimeGuestArea`), records the main stack in SetupThread and ends a
+   "rest of RAM" heap there (`defaultGameHeapEnd`); `src/mksm_overrides.cpp` moves the area to 0x10000-0xA0000 so
+   the game's heap reaches 0x1FF0000 as on the console (why: `docs/MKSM.md`, "2026-12-08 (evening)"). Build it on
+   Linux and run every test first. Then look for anything else in the runtime that assumes the area at 0x1F00000 or
+   the heap end at 0x1F00000 (guest pointer checks, the debug panel, the IOP host, GS/VIF code, tests), for state
+   that a second `PS2Runtime` in the same process would inherit from the global pool base (the tests), and for the
+   thread-safety of `m_runtimeGuestAreaMoved`. Fix what is clear, with a test; list the rest.
+10. [ ] **Sound crackle: how other native ports drive the sound.** The owner hears crackle whenever the game drops
+   below 60 fps, and in the menu music from the start, although the output reports no gap or starvation
+   (`MKSM_TRACE_AUDIO`). The sound path: the IOP's SPU2 (patches 0040-0045) on the IOP thread (0062) feeding a 48 kHz
+   ring (`ps2_spu2_output.h`) drained by raylib's audio stream. Research: (a) other native PS2 recompilation or
+   reimplementation projects on GitHub (forks of PS2Recomp and others) and how they time and buffer the SPU2 or the
+   game's sound; (b) PCSX2's approach (its SPU2 output, the TimeStretch/SoundTouch stage that absorbs speed changes);
+   (c) what in this path can produce crackle without an underrun (resampling, the ring's fill level swinging, IOP
+   catch-up bursts at the host clock, the menu's ADX music stream fed late by the EE). Write
+   `docs/research/<date>-sound-crackle.md` with the candidates ranked and what a Windows run should log to tell them
+   apart. If a fix is clear, an opt-in patch (for example `PS2X_AUDIO_STRETCH=1`, time-stretching in the output ring)
+   with a test that feeds the ring at a varying rate and checks for discontinuities.
+11. [ ] **FMV movies (CRI Sofdec).** The movies are skipped (`MKSM_SKIP_MOVIES`, `src/mksm_overrides.cpp`); played,
+   the player never gets a decodable picture and the game stalls at the boot movie. The game's player is CRI Sofdec
+   (`c:/Projects/Ps2/Cri/movie.cpp` in the game), which decodes MPEG-2 through the IPU. Research the runtime's IPU and
+   MPEG support (`ps2xRuntime`: the IPU registers and IPU DMA channels, `Kernel/Stubs/MPEG.cpp`, `sceCdStRead`) and
+   what a Sofdec player needs from them (IPU commands BDEC/IDEC/CSC, FIFO and DMA behaviour, the movie's audio as ADX
+   through the IOP). Write `docs/research/<date>-fmv.md`: what is implemented, what is missing, a plan. Fix only what
+   a test can show (IPU command tests with synthetic bitstreams); the owner will check the movies on Windows.
