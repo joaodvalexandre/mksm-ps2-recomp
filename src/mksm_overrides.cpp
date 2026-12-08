@@ -96,11 +96,10 @@ namespace
         setReturnU32(ctx, current);
     }
 
-    // MKSM_SKIP_MOVIES (default 1): the CRI Sofdec movies (c:/Projects/Ps2/Cri/movie.cpp in the game) do not play
-    // yet: the player never gets a decodable picture, so the game would stay on the first movie forever. The
-    // player's frame loop (0x270038) leaves when the word at offset 0x1EC of the player object is 1, then tears the
-    // movie down as on a normal stop; the per-frame step (0x26FEA8) is wrapped to set that word.
-    // MKSM_SKIP_MOVIES=0 plays the movies (for working on the playback).
+    // MKSM_SKIP_MOVIES=1 skips the CRI Sofdec movies (c:/Projects/Ps2/Cri/movie.cpp in the game), which play since
+    // patches 0072 and 0073: for test runs whose pad scripts expect the boot without the Midway logo. The player's
+    // frame loop (0x270038) leaves when the word at offset 0x1EC of the player object is 1, then tears the movie
+    // down as on a normal stop; the per-frame step (0x26FEA8) is wrapped to set that word.
     constexpr uint32_t kMovieStepAddress = 0x0026FEA8u;
     constexpr uint32_t kMovieStepFirstWord = 0x27BDFF20u; // addiu sp, sp, -0xe0
     constexpr uint32_t kMovieStopFlagOffset = 0x1ECu;
@@ -125,11 +124,8 @@ namespace
     void installMovieSkip(PS2Runtime &runtime)
     {
         const char *flag = std::getenv("MKSM_SKIP_MOVIES");
-        if (flag && *flag == '0')
-        {
-            std::fprintf(stderr, "[mksm] movies play (MKSM_SKIP_MOVIES=0)\n");
+        if (!flag || *flag != '1')
             return;
-        }
         const uint8_t *rdram = runtime.memory().getRDRAM();
         if (readU32(rdram, kMovieStepAddress) != kMovieStepFirstWord)
         {
@@ -142,7 +138,7 @@ namespace
             std::fprintf(stderr, "[mksm] movie skip could not be installed\n");
             return;
         }
-        std::fprintf(stderr, "[mksm] movies are skipped (MKSM_SKIP_MOVIES=0 plays them)\n");
+        std::fprintf(stderr, "[mksm] movies are skipped (MKSM_SKIP_MOVIES=1)\n");
     }
 
     void replaceSbrk(PS2Runtime &runtime)

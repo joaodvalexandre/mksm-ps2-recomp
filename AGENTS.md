@@ -67,7 +67,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    screen locked or the window covered, where a capture of the window comes out white.
    The window title shows the displayed frames and their rate (`patches/0003`); `F1` hides and shows upstream's
    runtime debug panel (registers, threads, IOP, RPC history, GS, logs), which starts hidden (`patches/0012`).
-   The game's movies do not play yet and are skipped by default (`MKSM_SKIP_MOVIES=0` plays them). Diagnostics
+   The game's movies (CRI Sofdec) play, decoded by FFmpeg (`patches/0072`, `0073`); `MKSM_SKIP_MOVIES=1` skips
+   them, as the pad scripts below expect. Diagnostics
    of the override module (`MKSM_TRACE_*`, `MKSM_PROFILE`, `MKSM_PAD_SCRIPT`) are described in `docs/MKSM.md`.
    The game runs in its own NTSC mode, 60 frames a second (`MKSM_VIDEO=pal` keeps the disc's PAL mode, 50 Hz).
    The VU1 microcode runs translated to C++ (`src/vu1_runtime.cpp`, `tools/vu1gen`): `MKSM_VU1=0` runs upstream's
@@ -84,9 +85,11 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `MKSM_DISCORD_APP_ID=<id>` shows the game in Discord's Rich Presence (`patches/0067`). Diagnostics from the cloud
    runs: `PS2X_TRACE_GUEST_WRITES=1` (what wrote near a bad branch target, `patches/0064`), `PS2X_TRACE_EE_TRANSFERS=1`
    (the EE's thread-switch unwinds a second, `patches/0066`).
-   To reach 3D without touching the keyboard:
+   To reach 3D without touching the keyboard (with `MKSM_SKIP_MOVIES=1`):
    `MKSM_PAD_SCRIPT=6:cross,9:cross,16.5:start,19.5:cross,22.5:cross,26:cross,29.5:cross` (seconds and buttons)
-   loads the first level at 30 s and starts its opening cutscene at 42 s. `MKSM_DEBUG_MENU=1` makes the first entry of the
+   loaded the first level at 30 s and started its opening cutscene at 42 s; on 2026-12-09 the title screen came
+   later than 16.5 s and the script missed it (the save-load script of 2026-12-07 in `docs/MKSM.md` presses Start
+   at 26 s). `MKSM_DEBUG_MENU=1` makes the first entry of the
    pause menu (Select in a level) open the game's own debug menu: Map Select loads any room, plus god mode, warp and
    reload. Run one instance of the game at a time and
    no build beside it when the frame rate is being read. `MKSM_GS_DUMP=<file>` with `MKSM_GS_DUMP_TICKS=<a>:<b>`

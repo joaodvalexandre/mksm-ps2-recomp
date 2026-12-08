@@ -1728,3 +1728,9 @@ all "inferred" items need a Windows trace.
   no-data callback and DMA channel 4". **Verified in the game** (`MKSM_SKIP_MOVIES=0`, boot): the Midway logo movie
   plays with the right picture and colors at about 30 pictures a second (146 `GetPicture`, 9 pulls), then the game
   goes on to the autosave notice. FFmpeg logged one "ac-tex damaged" in the movie. Sound of the movie not checked.
+- **The opening movie** (`OPENING.SFD`) plays too: left on the title screen, the game starts it as its attract loop
+  after about 50 s; letterboxed, the right picture, 300 pictures every 10 s for more than 2,300 pictures, with sound
+  (an `MKSM_AUDIO_WAV` recording has the movie's sound at the level of the title music; not yet checked by ear).
+  Not yet seen: `ESRB.SFD` (probably the US build only), `FINAL.SFD`, `END006.SFD`, `END011.SFD` (the endings).
+- **Movies play by default now**: `MKSM_SKIP_MOVIES=1` skips them (the override's wrap of the player step), for test
+  runs whose pad scripts expect the boot without the Midway logo; the room pass script sets it.
