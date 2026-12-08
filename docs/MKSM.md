@@ -1637,3 +1637,26 @@ changes, not cleanups, and cannot be checked without the game. The Linux-only FT
 - **Sound:** the user hears the menu music crunchy from the start, and crunchiness whenever the game drops below 60 fps;
   the output itself reported no gap or starvation and 60 fps outside loads. Not yet measured: the frame times in the
   boot menus.
+
+## 2026-12-08 (cloud) - review of patch 0071 (runtime guest area), built and tested on Linux
+
+- **Built and tested:** `scripts/linux-tests.sh` with 0071 applied: all tests passed (ps2x_tests 535/535, the three IOP suites).
+  Verified by tests only; nothing was run in the game.
+- **Found: the moved pools collided with the EE kernel's words.** `initializeEeKernelState` (and `SetSyscall`) mirror the
+  syscall table at physical `0x11F80 + 4 * n` and write probe words at `0x2F0` / `0x2F8` (`kGuestSyscallTablePhysBase`,
+  limit `0x80000`). The override put the RPC packet pool at `0x10000-0x1FFFF`, on top of `0x11F80`: a packet zeroed by
+  `rpcAllocPacketAddr` erases a mirrored handler, and a mirrored handler overwrites a packet in use. Fixed: the override
+  now uses pools at `0x20000-0x50FFF` and invocation stacks in `0x54000-0xA0000` (19 stacks of 16 KB, was 20), and
+  `setRuntimeGuestArea` returns false and changes nothing when the base is below `0x20000`, not 16-byte aligned, or the
+  stacks are not above the pools or are beyond RAM. The override logs `[mksm] the runtime guest area was refused`.
+- **Found: the runtime's own allocator was still clamped to `0x1F00000`** (`kGuestHeapHardLimit` in `clampGuestHeapBase/Limit`,
+  `loadELF`). Harmless with the private heap (the override's case), but a moved area without a private heap would have
+  kept the game's `SetupHeap` heap short in the runtime's allocator. Now `guestHeapHardLimit()` returns the end of RAM
+  once the area has moved.
+- **Found: process-wide state.** `g_runtimeGuestPoolBase` is a global; a second `PS2Runtime` (the tests) inherited a moved
+  base. The constructor now resets it to the default; the test checks it. `m_runtimeGuestAreaMoved` was written under
+  `m_asyncCallbackStackMutex` and read under `m_guestHeapMutex` or unlocked: now `std::atomic<bool>` (set after the
+  stacks are stored).
+- **Checked, no change:** no other use of `0x1F00000` / `0x1F` pool addresses in the runtime, IOP host (masks only), GS or
+  VIF code; `EndOfHeap` uses `gameHeapLimit()`. Left: `System.cpp` `SetupHeap` and `EndOfHeap` fall back to a literal
+  `0x01F00000` only when `runtime` is null (never in the game).

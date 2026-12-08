@@ -115,7 +115,7 @@ a finding and no fix is a good result.
 Added on 2026-12-08 (the owner's order of work: in-game cutscenes, FMV movies, crackle-free sound, every map
 smooth, and only then the quality-of-life features; do not start QoL work before these are done):
 
-9. [ ] **Review patch 0071 (runtime guest area).** New on 2026-12-08, written on Windows but not built or run yet.
+9. [x] **Review patch 0071 (runtime guest area).** (done 2026-12-08, cloud, branch `cloud/2026-12-08-guest-area-review`: all tests pass, one real conflict found and fixed, see `docs/cloud-notes.md`.) New on 2026-12-08, written on Windows but not built or run yet.
    It makes the runtime's guest pools (`g_runtimeGuestPoolBase`, RPC packets and servers, TLS, boot mode) and the
    invocation stacks movable (`PS2Runtime::setRuntimeGuestArea`), records the main stack in SetupThread and ends a
    "rest of RAM" heap there (`defaultGameHeapEnd`); `src/mksm_overrides.cpp` moves the area to 0x10000-0xA0000 so

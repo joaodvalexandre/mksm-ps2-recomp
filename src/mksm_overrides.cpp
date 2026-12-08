@@ -1495,8 +1495,10 @@ namespace
         // The runtime's guest pools (0x31000 bytes) and the stacks of guest invocations (20 of 16 KB) go below that
         // heap too (patches/0071): at 0x1F00000-0x1FE0000 they cut 960 KB off the heap the game asks for (up to its
         // main stack at 0x1FF0000), and a cutscene's 434 KB stream buffer did not fit (Wasteland Map 10 stayed black).
-        // Nothing of the game lives below 0x100000; the first 64 KB stay unused, for stray null pointer writes.
-        runtime.setRuntimeGuestArea(0x00010000u, 0x00050000u, 0x000A0000u);
+        // Nothing of the game lives below 0x100000; the first 128 KB stay unused: the runtime's EE kernel words are there
+        // (the syscall table mirror at 0x11F80, the probe words at 0x2F0) and a pool on top of them would clobber them.
+        if (!runtime.setRuntimeGuestArea(0x00020000u, 0x00054000u, 0x000A0000u))
+            std::fprintf(stderr, "[mksm] the runtime guest area was refused\n");
         configureDiscImage();
         configureDisplay(runtime);
         startWindowPlacement();
