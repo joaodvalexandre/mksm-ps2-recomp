@@ -209,6 +209,11 @@ entry_points = [
   # with jalr (an unregistered one stops the game thread: 0x38C730 after the character select), exception landing
   # pads (.gcc_except_table) and a few switch cases. Inside a decoded function an entry point becomes a resume
   # label of it, harmless where it is not needed.
+  # The analyzer starts a function at 0x16E360, the delay slot of sub_0016E310's call to sub_0016A6A0, so that call
+  # returns into the middle of another function: without a resume label at 0x16E364 the game thread stopped there
+  # (Wasteland Map 16, about a minute in: "missing-target ... op=EE scheduler"). tools/return_targets.py lists such
+  # return addresses; this was the only one.
+  "mksm_resume_16e364@0x0016E364",
   "mksm_ptr_100c20@0x00100C20",
   "mksm_ptr_100ca0@0x00100CA0",
   "mksm_ptr_101738@0x00101738",

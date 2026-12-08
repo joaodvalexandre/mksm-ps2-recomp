@@ -1680,3 +1680,20 @@ emulated (registers only); libmpeg is replaced by API-level stubs feeding FFmpeg
 stubs `sceMpegCreate`, `sceMpegClearRefBuff`, `sceIpuInit` contain fixed guest addresses of another game's ELF
 (0x1717BC, 0x171800.., 0x1209F8, 0x1721E0, 0x126428) that write into MKSM's memory. No code changed, no tests run;
 all "inferred" items need a Windows trace.
+
+## 2026-12-09 - patch 0071 verified in the game; a return address without a resume point (Wasteland Map 16)
+
+- Patch 0071 (runtime guest area, as revised by the cloud review) built on Windows, tests pass. In the game the
+  in-game cutscenes that stayed black or gray now play: Wasteland Map 10 (`ws10_rdn`, Raiden's staff) and Map 13
+  (`sub_intr`, the Sub-Zero fight), from the Scorpion save loaded through the debug Map Select. The theory that
+  the cutscenes failed because the save was started with Scorpion or Sub-Zero from the debug menu does not hold:
+  the Liu Kang new game failed the same way before the fix, and the same Scorpion save plays them after it. The
+  Kung Lao save was not run.
+- Wasteland Map 16 loaded and played, then the game thread stopped about a minute into the room (177 s into the
+  run) on a missing target `0x0016E364`. The analyzer starts a function at `0x16E360`, the delay slot of
+  `sub_0016E310`'s call to `sub_0016A6A0`, so that call returns into the middle of another function, where the
+  dispatcher had no resume label. New `tools/return_targets.py` scans the generated code for return addresses
+  (`SET_GPR_U32(ctx, 31, ...)`) that fall outside their function and are neither a function start nor a resume
+  label: of 13446 functions, this was the only one. `config/recomp.toml` now has an entry point
+  `mksm_resume_16e364@0x0016E364`; after the rebuild the scan finds none, and Map 16 ran to 236 s at 60 fps with no
+  missing target (the idle player lost to the boss, and the game reached its Game Over screen).
