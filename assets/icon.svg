@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Warrior Shrine icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a0f14"/>
+      <stop offset="1" stop-color="#0d0709"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6d27a"/>
+      <stop offset="1" stop-color="#c0862b"/>
+    </linearGradient>
+    <radialGradient id="moon" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffe9b0"/>
+      <stop offset="1" stop-color="#e2a24a"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="48" fill="url(#bg)"/>
+  <circle cx="128" cy="104" r="60" fill="url(#moon)" opacity="0.95"/>
+  <!-- distant hills -->
+  <path d="M0 196 C40 168 70 176 100 190 C130 166 170 164 200 184 C225 174 245 180 256 190 L256 256 L0 256 Z" fill="#1a0b0f"/>
+  <!-- shrine: two roofs, columns, steps -->
+  <g fill="url(#gold)">
+    <!-- top roof -->
+    <path d="M60 92 C86 90 108 84 128 66 C148 84 170 90 196 92 L188 102 L68 102 Z"/>
+    <rect x="76" y="102" width="104" height="8"/>
+    <!-- columns -->
+    <rect x="86" y="110" width="12" height="62"/>
+    <rect x="158" y="110" width="12" height="62"/>
+    <!-- lower beam -->
+    <rect x="70" y="134" width="116" height="9"/>
+    <!-- base steps -->
+    <rect x="72" y="172" width="112" height="9"/>
+    <rect x="62" y="181" width="132" height="9"/>
+    <rect x="52" y="190" width="152" height="10"/>
+  </g>
+  <!-- inner doorway -->
+  <rect x="106" y="143" width="44" height="29" fill="#0d0709"/>
+  <circle cx="128" cy="154" r="7" fill="#c0862b"/>
+</svg>

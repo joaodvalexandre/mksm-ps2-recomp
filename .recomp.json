@@ -25,6 +25,6 @@
       "url": "https://github.com/joaodvalexandre/warrior-shrine/blob/vu1-native/docs/MKSM.md"
     }
   ],
-  "tags": ["PAL"],
+  "tags": ["PAL", "PS2", "MKSM", "Vulkan"],
   "notes": "Restarted on 2026-11-03 on upstream PS2Recomp for the PAL release; the earlier NTSC attempt on a patched runtime is kept in the archive/ntsc-waffle-runtime branch."
 }

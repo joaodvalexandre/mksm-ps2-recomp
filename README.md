@@ -1,20 +1,44 @@
-# Warrior Shrine
+<p align="center">
+  <img src="assets/icon.svg" alt="Warrior Shrine icon" width="128" height="128">
+</p>
 
-Static recompilation of *MKSM* (PlayStation 2, PAL release `SLES-53524`) to run it natively on Windows: its MIPS
-executable is translated to C++ with [PS2Recomp](https://github.com/ran-j/PS2Recomp). An unofficial fan project, not
-affiliated with or endorsed by the game's publisher or developers.
+<h1 align="center">Warrior Shrine</h1>
 
-**Status: the front end runs at 60 fps and the first level is reached; 3D runs at 30 to 60 fps with the right
-picture, and the game has sound.** The project restarted on 2026-11-03 on upstream PS2Recomp. The PAL build boots,
-runs its menus at 60 frames a second in the game's own NTSC mode with the GS drawn on the GPU (2026-11-06), loads the
-first level and plays its opening cutscene and the gameplay after it (2026-11-11). The game's VU1 microcode runs
-translated to C++ ahead of time and checked against upstream's exact interpreter (`tools/vu1gen`), which took 3D from
-2-8 to 20-36 frames a second. The artifacts of the 3D environment are fixed (2026-12-04: a VU1 program now runs beside the
-VIF, `patches/0033`). On 2026-12-05 sound was merged (an SPU2 in the IOP and libsd, `patches/0040`-`0045`), the IOP is fed in
-batches (`patches/0046`) and the GS runs on its own thread (`patches/0047`): the scenes with characters went from 20 to
-30-34 fps. Open: 60 fps in 3D. Movies are skipped. The previous attempt (NTSC-U
-release on a heavily patched runtime) is kept in the branch `archive/ntsc-waffle-runtime`; what it taught about the
-game is summarized in the [research log](docs/MKSM.md).
+<p align="center"><b>A native PC recompilation of MKSM</b><br>PlayStation 2 &rarr; Windows, by static recompilation</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/game-MKSM-8b1a1a" alt="Game: MKSM">
+  <img src="https://img.shields.io/badge/console-PlayStation%202-003791" alt="Console: PlayStation 2">
+  <img src="https://img.shields.io/badge/region-PAL%20SLES--53524-555" alt="Region: PAL SLES-53524">
+  <img src="https://img.shields.io/badge/platform-Windows-0078d4" alt="Platform: Windows">
+  <img src="https://img.shields.io/badge/graphics-Vulkan-ac162c" alt="Graphics: Vulkan">
+  <img src="https://img.shields.io/badge/language-C%2B%2B20-00599c" alt="Language: C++20">
+  <img src="https://img.shields.io/badge/status-in%20development-d9a441" alt="Status: in development">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-green" alt="License: GPL-3.0">
+</p>
+
+Warrior Shrine runs *MKSM* (PlayStation 2, PAL release `SLES-53524`) natively on Windows: the game's MIPS executable is
+translated to C++ with [PS2Recomp](https://github.com/ran-j/PS2Recomp), and the PS2's hardware is rebuilt around it.
+It is an unofficial fan project, not affiliated with or endorsed by the game's publisher or developers.
+
+| | |
+|---|---|
+| **Game** | MKSM (PS2, PAL, `SLES-53524`) |
+| **Runs on** | Windows, with a Vulkan GPU |
+| **Method** | Static recompilation of the R5900 code, the VU1 and VU0 microcode translated ahead of time, an SPU2 in the IOP, the GS drawn by paraLLEl-GS |
+| **You need** | Your own copy of the game (no game files are in this repository) |
+| **Research log** | [docs/MKSM.md](docs/MKSM.md) |
+
+**Status (2026-12-09): the game is playable.** Every room of the game's debug Map Select has been through a pass and
+holds 60 fps outside the 2-4 s room loads, the in-game cutscenes and the movies play, and the sound is clean by ear
+(the sound unit mixes at 48 kHz on a thread of its own). What it took, in short: the game's VU1 and VU0 microcode runs
+translated to C++ ahead of time and checked against upstream's exact interpreter (`tools/vu1gen`); a VU1 program runs
+beside the VIF as on the console (`patches/0033`), which fixed the 3D artifacts; the GS (paraLLEl-GS, Vulkan), the VIF1
+and GIF DMA and the IOP each run on a thread of their own; an SPU2 in the IOP and libsd give the game its sound; the
+game's own cutscene and movie code runs (`patches/0071`-`0073`). Open: a few small things (see
+[docs/QOL.md](docs/QOL.md) for the to-do list) and a full playthrough. The project restarted on 2026-11-03 on
+upstream PS2Recomp. The previous attempt (NTSC-U release on a heavily patched runtime) is kept in the branch
+`archive/ntsc-waffle-runtime`; what it taught about the game is summarized in the [research log](docs/MKSM.md).
 
 You need your own copy of the game. No game files, and no code generated from them, are in this repository.
 
