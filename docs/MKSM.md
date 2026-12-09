@@ -1907,3 +1907,14 @@ all "inferred" items need a Windows trace.
 - **Room re-pass on the current build, first batch** (`roompass.py fullA 0:0-16 1:0-6`, from the save): the 17
   Tombs rooms and 7 Wasteland rooms load and draw correctly (contact sheet checked; one Game Over where the idle
   character died in a fight) and run at 60 frames a second outside the warps' loads.
+
+## 2026-12-09 (cloud) - save tool (`tools/save_tool.py`)
+
+- Wrote `tools/save_tool.py` (Python 3, standard library): `info`, `verify`, `fix-crc`, `delete <n>`, `backup`. CRC is
+  `~zlib.crc32(data[4:], 0xFFFFFFFF)`, checked in a test against a bitwise copy of the game's routine
+  (`saveDataCrc`). Every write makes `<file>.bak-<time>` first and renames a temporary file over the save; it refuses
+  files that are not 198,876 bytes, empty slots and slots outside 1-9. `delete` clears like the game (zeros, -1 at +0xD8).
+- Tests: `tools/tests/test_save_tool.py`, 12 tests on synthetic files, all pass on Linux. No real save was used.
+- Layout check: 0x1328 + 9 * 0x5430 + 4 = 198,876, so 4 bytes trail the last slot.
+- Inferred, not verified: `info` prints word +0xDC as the Progress percent (a guess); Player, Level and Time columns
+  are not decoded (offsets unknown). Experience, max health, fatality level and upgrades use the notes' offsets.

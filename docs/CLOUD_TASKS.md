@@ -148,7 +148,7 @@ gaussian interpolation); the owner asked for the first QoL features, done on Win
 reworded for the PC and Square deletes a saved game on the Load Game screen (`src/mksm_overrides.cpp`, see the
 2026-12-09 sections of `docs/MKSM.md`). Next on Windows: the room re-pass, then smoothness.
 
-12. [ ] **A save tool (`tools/save_tool.py`).** The save file `BESLES-53524` (in `game/mc0/BESLES-53524/`, the
+12. [x] **A save tool (cloud run 2026-12-09, `tools/save_tool.py`, 12 tests) (`tools/save_tool.py`).** The save file `BESLES-53524` (in `game/mc0/BESLES-53524/`, the
    owner's; none in the repository) is 198,876 bytes: a CRC-32 at offset 0 over bytes 4 to the end (reflected
    polynomial 0xEDB88320, initial value 0, NO final xor, i.e. `~zlib.crc32(data, 0xFFFFFFFF) & 0xFFFFFFFF`), 0x40
    bytes of header, the options (0x664 bytes), 0xC84 bytes, then 9 saved games of 0x5430 bytes from offset 0x1328.
