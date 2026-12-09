@@ -83,7 +83,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `MKSM_TRACE_NODE_LOOP=1` guards the two bone-parent walks against a looping list (`[mksm-nodeloop]`, see `docs/MKSM.md`).
    `MKSM_HOST_PAD=0` makes the game ignore the real controller and keyboard (a pad script still presses), for test runs beside another program.
    The game's text is reworded for a PC game where it names the PS2's hardware (memory card, MEMORY CARD slot, console,
-   DUALSHOCK 2); `MKSM_PC_TEXT=0` keeps the original. `MKSM_RAM_DUMP=<folder>` with `MKSM_RAM_DUMP_AT=<s>,<s>,...`
+   DUALSHOCK 2); `MKSM_PC_TEXT=0` keeps the original. Square on the Load Game screen deletes the highlighted saved game
+   (after a No/Yes dialog; the file in `game\mc0` is rewritten). `MKSM_RAM_DUMP=<folder>` with `MKSM_RAM_DUMP_AT=<s>,<s>,...`
    saves the EE RAM at those seconds (temporary diagnostic).
    `MKSM_DISCORD_APP_ID=<id>` shows the game in Discord's Rich Presence (`patches/0067`). Diagnostics from the cloud
    runs: `PS2X_TRACE_GUEST_WRITES=1` (what wrote near a bad branch target, `patches/0064`), `PS2X_TRACE_EE_TRANSFERS=1`

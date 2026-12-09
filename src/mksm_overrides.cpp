@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 #include <filesystem>
+#include <io.h>
 
 namespace ps2_stubs
 {
@@ -181,7 +182,7 @@ namespace
         {51, "No memory card (PS2) in MEMORY CARD slot", "No save data storage found."},
         {55, "No %s save data present on memory card (PS2)", "No %s save data found."},
         {59, "Load game from memory card (PS2)", "Load the saved game? The current game will be lost!"},
-        {63, "Insufficient free space on memory card (PS2)", "Insufficient disk space for save slot %d. At least %dKB of free space is needed. Do you want to continue?"},
+        {63, "Insufficient free space on memory card (PS2)", "Insufficient disk space for save slot %d. At least %d KB of free space is needed. Do you want to continue?"},
         {67, "memory card (PS2) in MEMORY CARD slot %d is unformatted.", "Save data storage is not set up."},
         {69, "No %s save data present on memory card (PS2)", "No %s save data found. Do you wish to create save data and save now?"},
         {77, "Data on the memory card (PS2) may be corrupt.", "The save data may be corrupt. Would you like to create new %s save data?"},
@@ -215,6 +216,8 @@ namespace
          std::size(kGameTextReplacements), "game text", nullptr},
     };
 
+    void claimSpareText(uint8_t *rdram, uint32_t table);
+
     void replaceLoadedText(uint8_t *rdram, const TextLoader &loader)
     {
         const uint32_t table = readU32(rdram, loader.tablePointer) & 0x1FFFFFFFu;
@@ -243,17 +246,27 @@ namespace
             ++replaced;
         }
         std::fprintf(stderr, "[mksm] %s: %u strings reworded for the PC\n", loader.name, replaced);
+        if (loader.tablePointer == 0x00513BFCu)
+            claimSpareText(rdram, table); // room for the save deletion's strings (below)
     }
 
+    uint32_t g_textLoaderReturn[2] = {}; // the caller's return address while a loader runs, 0 otherwise
+
+    // A loader can be suspended at a call inside it (a scheduler checkpoint leaves ctx->pc at the callee) and resumed
+    // later through its resume entries, which are wrapped too: the text is rewritten once the loader returns to the
+    // caller that started it.
     template <size_t Index>
     void wrappedTextLoader(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const TextLoader &loader = g_textLoaders[Index];
+        if (ctx->pc == loader.address)
+            g_textLoaderReturn[Index] = getRegU32(ctx, 31);
         loader.original(rdram, ctx, runtime);
-        // A loader can be suspended inside (the runtime resumes it later at the instruction after a call): rewrite
-        // only once it has returned to its caller.
-        if (ctx->pc < loader.address || ctx->pc >= loader.end)
+        if (g_textLoaderReturn[Index] != 0u && ctx->pc == g_textLoaderReturn[Index])
+        {
+            g_textLoaderReturn[Index] = 0u;
             replaceLoadedText(rdram, loader);
+        }
     }
 
     void installPcText(PS2Runtime &runtime)
@@ -273,8 +286,364 @@ namespace
             }
             loader.original = runtime.lookupFunction(loader.address);
             if (!loader.original || !runtime.replaceFunction(loader.address, wrappers[i]))
+            {
                 std::fprintf(stderr, "[mksm] %s loader could not be wrapped, text left as it is\n", loader.name);
+                continue;
+            }
+            // The resume entries inside the loader (the instruction after each call) run the same generated function.
+            for (uint32_t address = loader.address + 4u; address < loader.end; address += 4u)
+            {
+                if (runtime.lookupFunction(address) == loader.original)
+                    runtime.replaceFunction(address, wrappers[i]);
+            }
         }
+    }
+
+    // Deleting a saved game. On a PS2 the console's browser deleted saves; the port has none. The game keeps one save
+    // file, BESLES-53524 (198,876 bytes): the save buffer (*0x5D5750) as is, with a CRC-32 of bytes 4 to the end at
+    // offset 0 (reflected table, initial value 0, no final xor: the game's 0x20CC20), and 9 saved games of 0x5430
+    // bytes from offset 0x1328. An empty one is all zeros with -1 at +0xD8 (0x1A6680 builds them); +0x84 is 1 when used.
+    constexpr uint32_t kSaveBufferPointer = 0x005D5750u;
+    constexpr uint32_t kSaveFileSize = 0x308DCu;
+    constexpr uint32_t kSaveSlotsOffset = 0x1328u;
+    constexpr uint32_t kSaveSlotSize = 0x5430u;
+    constexpr uint32_t kSaveSlotCount = 9u;
+    constexpr uint32_t kSaveSlotUsedOffset = 0x84u;
+    constexpr uint32_t kSaveSlotEmptyMarkOffset = 0xD8u;
+    constexpr const char *kSaveDirectoryName = "BESLES-53524";
+
+    uint32_t saveDataCrc(const uint8_t *data, size_t size)
+    {
+        static const auto table = []() {
+            std::array<uint32_t, 256> entries{};
+            for (uint32_t i = 0; i < 256u; ++i)
+            {
+                uint32_t value = i;
+                for (int bit = 0; bit < 8; ++bit)
+                    value = (value & 1u) ? (value >> 1) ^ 0xEDB88320u : value >> 1;
+                entries[i] = value;
+            }
+            return entries;
+        }();
+        uint32_t crc = 0u;
+        for (size_t i = 0; i < size; ++i)
+            crc = (crc >> 8) ^ table[(crc ^ data[i]) & 0xFFu];
+        return crc;
+    }
+
+    void clearSaveSlot(uint8_t *record)
+    {
+        std::memset(record, 0, kSaveSlotSize);
+        const uint32_t emptyMark = 0xFFFFFFFFu;
+        std::memcpy(record + kSaveSlotEmptyMarkOffset, &emptyMark, sizeof(emptyMark));
+    }
+
+    // Clears saved game `slot` (0-based) in the game's save buffer and in the file on disk (the file keeps everything
+    // else as it is; its CRC is recomputed). Returns false and changes nothing if the slot is not in use.
+    bool deleteSavedGame(uint8_t *rdram, uint32_t slot)
+    {
+        const uint32_t buffer = readU32(rdram, kSaveBufferPointer) & 0x1FFFFFFFu;
+        if (slot >= kSaveSlotCount || buffer == 0u || buffer + kSaveFileSize > 0x02000000u)
+            return false;
+        uint8_t *record = rdram + buffer + kSaveSlotsOffset + slot * kSaveSlotSize;
+        if (readU32(record, kSaveSlotUsedOffset) != 1u)
+            return false;
+
+        const std::filesystem::path path = PS2Runtime::getIoPaths().mcRoot / kSaveDirectoryName / kSaveDirectoryName;
+        std::vector<uint8_t> file(kSaveFileSize);
+        bool fileWritten = false;
+        if (FILE *in = _wfopen(path.c_str(), L"rb"))
+        {
+            const size_t read = std::fread(file.data(), 1, file.size(), in);
+            const bool exact = read == file.size() && std::fgetc(in) == EOF;
+            std::fclose(in);
+            uint32_t storedCrc = 0u;
+            std::memcpy(&storedCrc, file.data(), sizeof(storedCrc));
+            if (exact && storedCrc == saveDataCrc(file.data() + 4, file.size() - 4u))
+            {
+                clearSaveSlot(file.data() + kSaveSlotsOffset + slot * kSaveSlotSize);
+                const uint32_t crc = saveDataCrc(file.data() + 4, file.size() - 4u);
+                std::memcpy(file.data(), &crc, sizeof(crc));
+                std::filesystem::path temporary = path;
+                temporary += L".tmp";
+                if (FILE *out = _wfopen(temporary.c_str(), L"wb"))
+                {
+                    bool complete = std::fwrite(file.data(), 1, file.size(), out) == file.size() &&
+                                    std::fflush(out) == 0 && _commit(_fileno(out)) == 0;
+                    complete = std::fclose(out) == 0 && complete;
+                    std::error_code error;
+                    if (complete)
+                        std::filesystem::rename(temporary, path, error);
+                    fileWritten = complete && !error;
+                    if (!fileWritten)
+                        std::filesystem::remove(temporary, error);
+                }
+            }
+        }
+        if (!fileWritten)
+        {
+            std::fprintf(stderr, "[mksm] saved game %u not deleted: %s could not be rewritten\n", slot + 1u,
+                         path.string().c_str());
+            return false;
+        }
+        clearSaveSlot(record);
+        std::fprintf(stderr, "[mksm] saved game %u deleted\n", slot + 1u);
+        return true;
+    }
+
+    // A wrapped game function with its resume entries: the runtime resumes a function suspended at a call through
+    // the entry of the instruction after the call, which runs the same generated function. `after` work is done once
+    // the call that entered at the start returns to its caller.
+    struct GuestHook
+    {
+        uint32_t address;
+        uint32_t end; // the next function
+        uint32_t firstWord;
+        const char *name;
+        PS2Runtime::RecompiledFunction original;
+        uint32_t pendingReturn;
+    };
+
+    bool installGuestHook(PS2Runtime &runtime, GuestHook &hook, PS2Runtime::RecompiledFunction wrapper)
+    {
+        if (readU32(runtime.memory().getRDRAM(), hook.address) != hook.firstWord)
+        {
+            std::fprintf(stderr, "[mksm] %s not found at 0x%08X\n", hook.name, hook.address);
+            return false;
+        }
+        hook.original = runtime.lookupFunction(hook.address);
+        if (!hook.original || !runtime.replaceFunction(hook.address, wrapper))
+        {
+            std::fprintf(stderr, "[mksm] %s could not be wrapped\n", hook.name);
+            return false;
+        }
+        for (uint32_t address = hook.address + 4u; address < hook.end; address += 4u)
+        {
+            if (runtime.lookupFunction(address) == hook.original)
+                runtime.replaceFunction(address, wrapper);
+        }
+        return true;
+    }
+
+    template <void (*Before)(uint8_t *, R5900Context *), void (*After)(uint8_t *, R5900Context *), GuestHook *Hook>
+    void hookedCall(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == Hook->address)
+        {
+            Hook->pendingReturn = getRegU32(ctx, 31);
+            Before(rdram, ctx);
+        }
+        Hook->original(rdram, ctx, runtime);
+        if (Hook->pendingReturn != 0u && ctx->pc == Hook->pendingReturn)
+        {
+            Hook->pendingReturn = 0u;
+            After(rdram, ctx);
+        }
+    }
+
+    // Square deletes the highlighted saved game on the Load Game screen, after the game's own No/Yes dialog. The front
+    // end's screens are C++ objects (virtual table at +0x38; +0x14 next screen, +0x18 transition: 0 idle, 1 back,
+    // 2 forward; +0x34 selected row; +0x3C entry delay, 0 when the input is live). Load Game is the object at
+    // 0x5CA388 (input handler 0x12F728, called with the screen and the front end's repeat and pressed button words);
+    // Cross on a used row opens the dialog 0x5CA3C8 (input 0x1306B0; +0x0C its option list, whose +0x0C is the choice:
+    // 0 No, 1 Yes) titled with game text 1438 ("Load Game"). Square is turned into that Cross press (with the row's
+    // +0x88 flag cleared, which picks another dialog), the title is swapped for "Delete saved game?" while the dialog
+    // is open, and the dialog's Cross and Triangle are answered here: Yes deletes (deleteSavedGame), then both go back
+    // to the list as the game's No does. The rows are rebuilt from the save buffer every frame. The footer (0x12E760)
+    // shows "Delete" beside "Select" (game text 1480). The new strings live in the allocation of system message 2,
+    // whose replacement is the same as message 1's: its table entry is pointed at message 1.
+    constexpr uint32_t kTextTablePointer = 0x005E3A68u;
+    constexpr uint32_t kTextCount = 0x004D7D94u;
+    constexpr uint32_t kTextDialogTitle = 1438u;
+    constexpr uint32_t kTextFooterSelect = 1480u;
+    constexpr uint32_t kLoadGameScreen = 0x005CA388u;
+    constexpr uint32_t kConfirmDialog = 0x005CA3C8u;
+    constexpr uint32_t kScreenNext = 0x14u;
+    constexpr uint32_t kScreenTransition = 0x18u;
+    constexpr uint32_t kScreenRow = 0x34u;
+    constexpr uint32_t kScreenEntryDelay = 0x3Cu;
+    constexpr uint32_t kDialogOptions = 0x0Cu;
+    constexpr uint32_t kOptionsChoice = 0x0Cu;
+    constexpr uint32_t kSaveSlotDialogFlagOffset = 0x88u;
+    constexpr uint32_t kButtonTriangle = 0x10u;
+    constexpr uint32_t kButtonCross = 0x40u;
+    constexpr uint32_t kButtonSquare = 0x80u;
+    constexpr const char *kDeleteTitle = "Delete saved game?";
+    constexpr const char *kDeleteFooterSuffix = "  * Delete"; // "*" is the font's Square glyph ("|" Circle)
+
+    uint32_t g_spareText = 0;     // 160 bytes for the new strings, 0 until the system messages are reworded
+    uint32_t g_deleteTitle = 0;   // "Delete saved game?" in that space
+    uint32_t g_deleteFooter = 0;  // "{ } Select" plus the Delete item, built on first use
+    int32_t g_deleteRow = -1;     // the row whose deletion the dialog asks about
+    uint32_t g_dialogTitleOriginal = 0;
+    struct
+    {
+        uint32_t pressedAddress, pressed, record, dialogFlag;
+        bool armed;
+    } g_squarePress{};
+    struct
+    {
+        uint32_t pressedAddress, pressed;
+        bool active;
+    } g_dialogPress{};
+    uint32_t g_footerOriginal = 0;
+
+    void claimSpareText(uint8_t *rdram, uint32_t table)
+    {
+        const uint32_t first = readU32(rdram, table + 4u) & 0x1FFFFFFFu;
+        const uint32_t second = readU32(rdram, table + 8u) & 0x1FFFFFFFu;
+        if (first == 0u || second == 0u || first == second || second + 160u > 0x02000000u ||
+            std::strcmp(reinterpret_cast<const char *>(rdram + first), reinterpret_cast<const char *>(rdram + second)) != 0)
+            return;
+        writeU32(rdram, table + 8u, first);
+        g_spareText = second;
+        g_deleteTitle = second;
+        std::memcpy(rdram + g_deleteTitle, kDeleteTitle, std::strlen(kDeleteTitle) + 1u);
+    }
+
+    uint32_t textEntry(uint8_t *rdram, uint32_t id)
+    {
+        const uint32_t table = readU32(rdram, kTextTablePointer) & 0x1FFFFFFFu;
+        if (table == 0u || id >= readU32(rdram, kTextCount))
+            return 0u;
+        return table + id * 4u;
+    }
+
+    void restoreDialogTitle(uint8_t *rdram)
+    {
+        if (g_dialogTitleOriginal != 0u)
+        {
+            if (const uint32_t entry = textEntry(rdram, kTextDialogTitle))
+                writeU32(rdram, entry, g_dialogTitleOriginal);
+            g_dialogTitleOriginal = 0u;
+        }
+        g_deleteRow = -1;
+    }
+
+    uint32_t saveSlotRecord(uint8_t *rdram, uint32_t row)
+    {
+        const uint32_t buffer = readU32(rdram, kSaveBufferPointer) & 0x1FFFFFFFu;
+        if (row >= kSaveSlotCount || buffer == 0u || buffer + kSaveFileSize > 0x02000000u)
+            return 0u;
+        return buffer + kSaveSlotsOffset + row * kSaveSlotSize;
+    }
+
+    void beforeLoadGameInput(uint8_t *rdram, R5900Context *ctx)
+    {
+        if (g_deleteRow >= 0)
+            restoreDialogTitle(rdram); // the list is live again: the dialog closed some other way
+        const uint32_t screen = getRegU32(ctx, 4);
+        const uint32_t pressedAddress = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        if (screen != kLoadGameScreen || g_deleteTitle == 0u || pressedAddress == 0u || pressedAddress >= 0x02000000u - 4u)
+            return;
+        const uint32_t pressed = readU32(rdram, pressedAddress);
+        if ((pressed & kButtonSquare) == 0u || (pressed & (kButtonCross | kButtonTriangle)) != 0u)
+            return;
+        const uint32_t row = readU32(rdram, screen + kScreenRow);
+        const uint32_t record = saveSlotRecord(rdram, row);
+        const uint32_t titleEntry = textEntry(rdram, kTextDialogTitle);
+        if (record == 0u || titleEntry == 0u || readU32(rdram, record + kSaveSlotUsedOffset) != 1u)
+            return;
+        g_squarePress = {pressedAddress, pressed, record, readU32(rdram, record + kSaveSlotDialogFlagOffset), true};
+        writeU32(rdram, pressedAddress, (pressed & ~kButtonSquare) | kButtonCross);
+        writeU32(rdram, record + kSaveSlotDialogFlagOffset, 0u);
+        g_dialogTitleOriginal = readU32(rdram, titleEntry);
+        writeU32(rdram, titleEntry, g_deleteTitle);
+        g_deleteRow = static_cast<int32_t>(row);
+    }
+
+    void afterLoadGameInput(uint8_t *rdram, R5900Context *)
+    {
+        if (!g_squarePress.armed)
+            return;
+        g_squarePress.armed = false;
+        writeU32(rdram, g_squarePress.pressedAddress, g_squarePress.pressed);
+        writeU32(rdram, g_squarePress.record + kSaveSlotDialogFlagOffset, g_squarePress.dialogFlag);
+        if (readU32(rdram, kLoadGameScreen + kScreenNext) != kConfirmDialog ||
+            readU32(rdram, kLoadGameScreen + kScreenTransition) != 2u)
+            restoreDialogTitle(rdram); // the game did not open the dialog
+    }
+
+    void beforeConfirmDialogInput(uint8_t *rdram, R5900Context *ctx)
+    {
+        g_dialogPress.active = false;
+        const uint32_t pressedAddress = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        if (g_deleteRow < 0 || getRegU32(ctx, 4) != kConfirmDialog || pressedAddress == 0u ||
+            pressedAddress >= 0x02000000u - 4u)
+            return;
+        const uint32_t pressed = readU32(rdram, pressedAddress);
+        g_dialogPress = {pressedAddress, pressed, true};
+        // The dialog still moves between No and Yes and draws; its Cross and Triangle are answered after it.
+        writeU32(rdram, pressedAddress, pressed & ~(kButtonCross | kButtonTriangle));
+    }
+
+    void afterConfirmDialogInput(uint8_t *rdram, R5900Context *)
+    {
+        if (!g_dialogPress.active)
+            return;
+        g_dialogPress.active = false;
+        writeU32(rdram, g_dialogPress.pressedAddress, g_dialogPress.pressed);
+        const uint32_t pressed = g_dialogPress.pressed;
+        if ((pressed & (kButtonCross | kButtonTriangle)) == 0u)
+            return;
+        if ((pressed & kButtonCross) != 0u)
+        {
+            const uint32_t options = readU32(rdram, kConfirmDialog + kDialogOptions) & 0x1FFFFFFFu;
+            if (options != 0u && options < 0x02000000u - 0x10u && readU32(rdram, options + kOptionsChoice) == 1u)
+                deleteSavedGame(rdram, static_cast<uint32_t>(g_deleteRow));
+        }
+        // Back to the list, as the game's No: func_377FD8(dialog, list, 1) and the list's entry delay of 1.
+        writeU32(rdram, kConfirmDialog + kScreenNext, kLoadGameScreen);
+        writeU32(rdram, kConfirmDialog + kScreenTransition, 1u);
+        writeU32(rdram, kLoadGameScreen + kScreenTransition, 0u);
+        writeU32(rdram, kLoadGameScreen + kScreenEntryDelay, 1u);
+        restoreDialogTitle(rdram);
+    }
+
+    void beforeLoadGameFooter(uint8_t *rdram, R5900Context *)
+    {
+        g_footerOriginal = 0u;
+        const uint32_t entry = textEntry(rdram, kTextFooterSelect);
+        if (entry == 0u || g_spareText == 0u)
+            return;
+        const uint32_t original = readU32(rdram, entry);
+        if (g_deleteFooter == 0u)
+        {
+            const char *select = reinterpret_cast<const char *>(rdram + (original & 0x1FFFFFFFu));
+            const uint32_t footer = g_spareText + 0x20u;
+            if (std::strlen(select) + std::strlen(kDeleteFooterSuffix) + 1u > 160u - 0x20u)
+                return;
+            std::string text = std::string(select) + kDeleteFooterSuffix;
+            std::memcpy(rdram + footer, text.c_str(), text.size() + 1u);
+            g_deleteFooter = footer;
+        }
+        g_footerOriginal = original;
+        writeU32(rdram, entry, g_deleteFooter);
+    }
+
+    void afterLoadGameFooter(uint8_t *rdram, R5900Context *)
+    {
+        if (g_footerOriginal == 0u)
+            return;
+        if (const uint32_t entry = textEntry(rdram, kTextFooterSelect))
+            writeU32(rdram, entry, g_footerOriginal);
+        g_footerOriginal = 0u;
+    }
+
+    GuestHook g_loadGameInputHook{0x0012F728u, 0x0012F9D0u, 0x27BDFFA0u, "Load Game input", nullptr, 0u};
+    GuestHook g_confirmDialogInputHook{0x001306B0u, 0x00130F70u, 0x27BDFF30u, "Load Game dialog input", nullptr, 0u};
+    GuestHook g_loadGameFooterHook{0x0012E760u, 0x0012E970u, 0x3C02004Eu, "Load Game footer", nullptr, 0u};
+
+    void installSaveDeletion(PS2Runtime &runtime)
+    {
+        if (const char *flag = std::getenv("MKSM_PC_TEXT"); flag && *flag == '0')
+            return; // the new strings live in the space the rewording frees
+        installGuestHook(runtime, g_loadGameInputHook,
+                         hookedCall<beforeLoadGameInput, afterLoadGameInput, &g_loadGameInputHook>);
+        installGuestHook(runtime, g_confirmDialogInputHook,
+                         hookedCall<beforeConfirmDialogInput, afterConfirmDialogInput, &g_confirmDialogInputHook>);
+        installGuestHook(runtime, g_loadGameFooterHook,
+                         hookedCall<beforeLoadGameFooter, afterLoadGameFooter, &g_loadGameFooterHook>);
     }
 
     void replaceSbrk(PS2Runtime &runtime)
@@ -1721,6 +2090,7 @@ namespace
         replaceSbrk(runtime);
         installMovieSkip(runtime);
         installPcText(runtime);
+        installSaveDeletion(runtime);
         installSpu2Trace(runtime);
         installSyncVTrace(runtime);
         installThreadTrace(runtime);

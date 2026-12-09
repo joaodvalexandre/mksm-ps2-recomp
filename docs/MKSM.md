@@ -1849,10 +1849,35 @@ all "inferred" items need a Windows trace.
   missing or full card, the controller prompts, the options prompt ("Save option settings?").
 - **`MKSM_RAM_DUMP=<folder>` with `MKSM_RAM_DUMP_AT=<s>,<s>,...`** (override module, temporary) saves the 32 MB of EE
   RAM at those seconds (`ram-<s>.bin`, `[mksm-ramdump]`); used to find the text tables and the save screens' state.
-- **Save data layout** (for the delete feature, in progress): `BESLES-53524` (198,876 bytes) is the save buffer
+- **Save data layout**: `BESLES-53524` (198,876 bytes) is the save buffer
   (`*0x5D5750`) as is: a CRC-32 at 0 (reflected table at `0x4EEA90`, initial value 0, no final xor, over bytes 4 to
   the end; the game's `0x20CC20`, called through `0x1A7B28`), 0x40 bytes of header, the options (0x664 bytes, kept
   live at `0x5D4AC4`), 0xC84 bytes, then 9 save slots of 0x5430 bytes from offset 0x1328. Slot `i` (1-based) is
   `0x1DA850(i)`; word +0x84 is 1 when used; an empty slot is all zeros with -1 at +0xD8 (`0x1A6680` builds them).
   The Load Game screen's selected row (0-based) is `0x5CA3BC`; its Accept action is `0x130470` (loads slot row + 1
   with `0x1DAA18`).
+- **Deleting a saved game** (override module): on a PS2 the console's browser deleted saves. Now Square on the Load
+  Game screen deletes the highlighted saved game after the game's own No/Yes dialog, titled "Delete saved game?",
+  and the footer reads "Cancel / Select / [Square] Delete / Accept". How the front end works (found by reading the
+  code): each screen is a C++ object (virtual table at +0x38; +0x14 next screen, +0x18 transition, +0x34 row, +0x3C
+  entry delay); the screen stack is at `0x755C98`; the top screen's input handler is called with the front end's
+  repeat and pressed words (`0x5C3F60`, `0x5C3F64`; active-high, Square 0x80, Cross 0x40, Triangle 0x10; the pad
+  manager at `0x6B4630` keeps held/pressed/released/repeat words per port). Load Game is `0x5CA388` (input
+  `0x12F728`, rows `0x12EC00` rebuilt from the save buffer every frame, footer `0x12E760`); Cross on a used row
+  opens the dialog `0x5CA3C8` (input `0x1306B0`, option list at +0x0C whose +0x0C is 0 No / 1 Yes) titled with game
+  text 1438. The wrappers turn Square into that Cross (with the row's +0x88 flag cleared, which would pick another
+  dialog), swap text 1438 for the title while the dialog is open, answer the dialog's Cross/Triangle themselves (Yes
+  deletes, both return to the list as the game's No does), and swap text 1480 ("{ } Select") for "{ } Select  * Delete"
+  while the footer draws ("*" is the font's Square glyph, "|" Circle). The new strings use the allocation of system
+  message 2, whose reworded text is the same as message 1's (its entry now points at message 1). The deletion
+  clears the slot (zeros, -1 at +0xD8) in the save buffer and in `mc0/BESLES-53524/BESLES-53524`, recomputing the
+  CRC, through a temporary file flushed to disk and renamed over the save; the rest of the file is kept as it is.
+  Wrapped functions are wrapped at their resume entries too (a suspended call resumes there), and the work after a
+  call is done when it returns to its caller. **Verified in the game** (on a copy of the save, restored afterwards):
+  Square on Scorpion's row opens "Delete saved game?"; Yes empties the row at once and logs "saved game 1 deleted";
+  the file stays 198,876 bytes with a valid CRC, slot 1 empty (zeros and the -1), slot 2 (Kung Lao) untouched;
+  Square then Triangle, and Square then Cross on No, leave Kung Lao. Not tried: deleting the last saved game, then
+  starting a new game and saving.
+- **Room re-pass on the current build, first batch** (`roompass.py fullA 0:0-16 1:0-6`, from the save): the 17
+  Tombs rooms and 7 Wasteland rooms load and draw correctly (contact sheet checked; one Game Over where the idle
+  character died in a fight) and run at 60 frames a second outside the warps' loads.
