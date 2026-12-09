@@ -110,6 +110,13 @@ keeps the choices; the environment variables stay as overrides for testing.
   detect the release from `SYSTEM.CNF` / the ELF name. Known help: MKSMHook (ermaccer) has US addresses, and the PAL
   code sits 0x2D0 higher in places. To decide: one runner per release, or one runner with all three compiled in.
   `tools/mc_import.py --as` already converts a US save.
+- [ ] **Every PS2 version of the game, if possible** (the user's request) - new, research first. Beyond the three
+  regions: reprints (Greatest Hits, Platinum), other European or Australian discs, and demo discs (magazine demos
+  of the first level), each a different ELF. The port would identify the ELF by a hash rather than its name, say
+  plainly when a version is not supported yet, and share everything that is the same code at other addresses
+  (reprints are often the same build: then they need nothing new). Step one: a list of the known PS2 releases with
+  their serials and ELF builds (cloud task 17 starts it). The Xbox version is a different platform, out of scope
+  (OpenShao covers it).
 
 ## 7. Distribution
 
