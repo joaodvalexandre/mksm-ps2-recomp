@@ -111,7 +111,9 @@ keeps the choices; the environment variables stay as overrides for testing.
 - [ ] **Disc languages** - part: the PAL disc has English, French, Italian, German and Spanish text, picked by the
   system language; `MKSM_LANGUAGE=fr|it|de|es` shows one. The PC wording (no memory card or PS2 text) covers
   English only: the other four need their own (as text packs over their base).
-- [ ] **Portuguese translation, pt-PT** - new. A text pack `Packs/lang/pt-PT.txt` over the English text
+- [ ] **Portuguese translation, pt-PT** - new. A **new language added to the game**, not a replacement of
+  English: English stays, and Portuguese appears as one more choice beside the disc's languages (the language list of the
+  settings menu and the launcher). Built as a text pack `Packs/lang/pt-PT.txt` that uses the English text as its base
   (European Portuguese spelling and terms: "guardar", "ecrã", "comando"). What a glyph test showed (2026-12-09):
   - the font has á à â ç é ê í ó ô ú (and ñ ü ß ¿ ¡), but **not ã and õ** (nor « » º ª): they draw as a plain "A".
     Needs the two letters added to the font (an A and an O with the tilde of its Ñ), or a texture pack;
