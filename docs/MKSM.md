@@ -1906,9 +1906,9 @@ all "inferred" items need a Windows trace.
   Tombs rooms and 7 Wasteland rooms load and draw correctly (contact sheet checked; one Game Over where the idle
   character died in a fight) and run at 60 frames a second outside the warps' loads.
 
-## 2026-12-09 - the project is called Warrior Shrine
+## 2026-12-09 - the project is called Wu Shi Recomp
 
-- The repository is `joaodvalexandre/warrior-shrine` (was `mksm-ps2-recomp`; GitHub redirects the old address). The game is
+- The repository is `joaodvalexandre/wushi-recomp` (was `warrior-shrine` for a few hours and `mksm-ps2-recomp` before; GitHub redirects the old addresses). "Wu Shi" is the name of the game's first area and means warrior. The game is
   called MKSM in the README, the docs, the window title and the Discord presence text, so the project name carries no
   trademark of the game. The `MKSM_*` environment variables, the `mksm-*` log tags and the `patches/` files keep their
   names (renaming them would break scripts and the patch series). The disc image file name in the log and the override

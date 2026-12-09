@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Warrior Shrine logo" width="200" height="200">
+  <img src="assets/logo.png" alt="Wu Shi Recomp logo" width="200" height="200">
 </p>
 
-<h1 align="center">Warrior Shrine</h1>
+<h1 align="center">Wu Shi Recomp</h1>
 
 <p align="center"><b>A native PC recompilation of MKSM</b><br>PlayStation 2 &rarr; Windows, by static recompilation</p>
 
@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/license-GPL--3.0-green" alt="License: GPL-3.0">
 </p>
 
-Warrior Shrine runs *MKSM* (PlayStation 2, PAL release `SLES-53524`) natively on Windows: the game's MIPS executable is
+Wu Shi Recomp runs *MKSM* (PlayStation 2, PAL release `SLES-53524`) natively on Windows: the game's MIPS executable is
 translated to C++ with [PS2Recomp](https://github.com/ran-j/PS2Recomp), and the PS2's hardware is rebuilt around it.
 It is an unofficial fan project, not affiliated with or endorsed by the game's publisher or developers.
 
