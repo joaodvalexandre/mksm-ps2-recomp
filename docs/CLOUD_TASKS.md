@@ -223,8 +223,8 @@ names).
 
 18. [ ] **The game's full title out of the patches.** Some `patches/*.patch` still spell the game's full title in
    comments and in test strings (`0015`, `0016`, `0017`, `0019`, `0020`, `0021`, `0023` (the window title test),
-   `0024`, `0025`, `0027`, `0067` (the Discord text and its tests), `0071`); `git grep -i -E "shaolin|mortal kombat"
-   -- patches` lists them. Replace it with "MKSM" (or "the game") in the added lines only, so that each patch still
+   `0024`, `0025`, `0027`, `0067` (the Discord text and its tests), `0071`); a case-insensitive `git grep` of the
+   title's words over `patches/` lists them. Replace it with "MKSM" (or "the game") in the added lines only, so that each patch still
    applies on the pinned tree and on the patches before it; for `0067` keep the runtime text the override module
    sets (`src/z_discord_presence.cpp` already says "Playing MKSM"). Regenerate each changed patch the way AGENTS.md
    says (apply the earlier ones, edit, `git diff`), keep CRLF where the sources have it, and run all the Linux tests.
