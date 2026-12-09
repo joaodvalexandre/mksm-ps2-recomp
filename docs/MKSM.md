@@ -1907,3 +1907,18 @@ all "inferred" items need a Windows trace.
 - **Room re-pass on the current build, first batch** (`roompass.py fullA 0:0-16 1:0-6`, from the save): the 17
   Tombs rooms and 7 Wasteland rooms load and draw correctly (contact sheet checked; one Game Over where the idle
   character died in a fight) and run at 60 frames a second outside the warps' loads.
+
+## 2026-12-09 (cloud) - release support research (task 17)
+
+- Research only, no code, nothing run: `docs/research/2026-12-10-release-support.md`. It lists every PAL-specific
+  address and expected word in `src/mksm_overrides.cpp` by feature, the ELF name/entry registration, the build
+  scripts, `config/recomp.toml` (1,661 addresses), and the VU image files, and proposes a per-release address table
+  (one runner per release, release picked by an ELF hash, config per release directory).
+- Findings from the code: the PAL-minus-US offset is `0x2D0` for the debug handler's code (`0x1AB150` vs `0x1AAE80`)
+  but `0x2F0` for the pause-menu table (`0x4C72C8` vs `0x4C6FD8`): it is not one constant. The VU image hashes cover
+  the 16 KB sent, i.e. the program plus whatever follows it in the ELF, so they differ per release even for
+  identical microcode.
+- Public sources: US `SLUS-21087` (+ Greatest Hits `SLUS-21087GH`), PAL `SLES-53524`, German `SLES-53525`; no Japanese
+  release and no demo disc found; Australian release assumed to be the PAL disc. Release dates disagree between
+  sources. Redump, MobyGames and GameFAQs pages could not be read from the cloud. Whether the Greatest Hits and
+  German ELFs equal the others is unknown: it needs a hash of the discs.

@@ -204,7 +204,7 @@ is in the repository; never add any.
    batches do not shift) with a standalone test that builds on Linux (`tools/tests/`, plain C++17 and CMake or a
    one-line compiler call), do it, keeping the behavior byte for byte; otherwise write the findings to
    `docs/research/2026-12-10-text-pack-review.md`. Mark anything that needs a Windows run.
-17. [ ] **What is PAL-specific in the port (research for "any release").** The owner wants the US (`SLUS-21087`),
+17. [x] **What is PAL-specific (done 2026-12-09, cloud, branch `cloud/2026-12-09-release-support`: `docs/research/2026-12-10-release-support.md`, research only) in the port (research for "any release").** The owner wants the US (`SLUS-21087`),
    PAL (`SLES-53524`) and, if it exists, Japanese releases to work (`docs/QOL.md` section 6). List everything tied to
    the PAL ELF: in `src/mksm_overrides.cpp` every address and expected word (group them by feature: movies, text,
    save deletion, sbrk, threads, aspect, NTSC mode, debug menu, room trace...), `src/vu0_runtime.cpp` /
