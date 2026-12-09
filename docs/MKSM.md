@@ -1907,3 +1907,16 @@ all "inferred" items need a Windows trace.
 - **Room re-pass on the current build, first batch** (`roompass.py fullA 0:0-16 1:0-6`, from the save): the 17
   Tombs rooms and 7 Wasteland rooms load and draw correctly (contact sheet checked; one Game Over where the idle
   character died in a fight) and run at 60 frames a second outside the warps' loads.
+
+## 2026-12-09 (cloud): wrapping a function with its resume entries, `patches/0075`
+
+- Cause of the late "after" code (found by the review): the generated function table has a slot for every
+  instruction; a function suspended at a call is resumed through the slot of the instruction after the call, which
+  still holds the original generated function. `replaceFunction(start, ...)` replaces one slot only.
+- Added `PS2Runtime::replaceFunctionWithResumes(start, end, wrapper, &original)`: replaces the slot at `start` and
+  every slot in `(start, end)` that holds the same function, returns the number of slots replaced (0 when nothing
+  was done), and reports the original without `lookupFunction`'s dispatch-history side effect and its error log.
+  It is the same logic as `installGuestHook` in `src/mksm_overrides.cpp`.
+- Test (`ps2xTest`, PS2RuntimeInterrupt): a function suspends in a VSync wait with `pc` at its resume entry; after
+  the call the wrapper runs at the start and again at the resume, and its after code runs once; the next function
+  is untouched. ps2x_tests 538/538, the three IOP suites pass on Linux. `src/` is not changed (needs the game).

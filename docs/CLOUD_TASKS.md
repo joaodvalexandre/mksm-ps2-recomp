@@ -158,7 +158,7 @@ reworded for the PC and Square deletes a saved game on the Load Game screen (`sr
    the layout notes, say what is inferred), `verify`, `fix-crc`, `delete <n>` (same clearing as the game) and
    `backup`; it never writes without a backup next to the file. Tests in `tools/tests/` on synthetic files built by
    the test itself (never a real save in the repository). Document it in `AGENTS.md`'s layout table.
-13. [ ] **Wrapping a recompiled function together with its resume entries, upstream.** `src/mksm_overrides.cpp` has
+13. [x] **(cloud run 2026-12-09, `patches/0075`, branch `cloud/2026-12-09-resume-wrap`) Wrapping a recompiled function together with its resume entries, upstream.** `src/mksm_overrides.cpp` has
    `GuestHook` / `installGuestHook` / `hookedCall`: a recompiled function that is suspended at a call (a scheduler
    checkpoint returns from it with `ctx->pc` at the callee) is resumed later through the table entry of the
    instruction after the call, which still points at the original generated function, so a wrapper installed with
