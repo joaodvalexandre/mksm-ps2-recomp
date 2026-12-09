@@ -1836,7 +1836,7 @@ all "inferred" items need a Windows trace.
   one run with a crackle in the intro had the boot at 39 frames a second for its first 5 s with the output ring
   emptying (`level=0-2880`): a boot slowdown under the Midway logo, not a decoding fault.
 - **The text names the PS2's hardware** ("memory card (PS2) in MEMORY CARD slot %d", "reset/switch off the console",
-  "DUALSHOCK(R)2 analog controller"). The disc is English only and keeps its text in two tables, loaded at boot:
+  "DUALSHOCK(R)2 analog controller"). The English text is in two tables, loaded at boot:
   the system messages (89, loader `0x1CFFA8`, pointer table at `*0x513BFC`, count at `0x4D7D98`: memory card and
   controller prompts) and the game text (1751, loader `0x1CFDD8`, `*0x5E3A68`, `0x4D7D94`; `0x1E7158(id)` returns
   string `id`). Each loader allocates the pointer table and copies every string into an allocation of its own size.
@@ -1847,6 +1847,14 @@ all "inferred" items need a Windows trace.
   log reads "system messages: 30 strings reworded", "game text: 3 strings reworded", and the boot shows the autosave
   notice, "Checking save data" and "Loading data" in the new wording. Not yet seen on screen: the prompts that need a
   missing or full card, the controller prompts, the options prompt ("Save option settings?").
+  **Coverage check** (a dump of all 1840 English strings): every string naming a memory card, a slot, the console,
+  the PS2 or the DUALSHOCK 2 is in the replacement lists; the rest ("Load failed. Data may be corrupted.", "Turn
+  save off", "Left Analog Stick") is platform-neutral. Correction to the above: the disc holds five text sets, picked
+  by `0x1CFB98` from the language at `0x4E5C08` (cases 0-4), which comes from the system language
+  (`sceScfGetLanguage`, through `0x227378`). Upstream's runtime always reports English (`ensureOsdConfigInitialized`)
+  and the game has no language option, so only the English set is ever shown; the replacements check the English
+  prefix and leave the other sets alone. The ELF's own strings that name the PS2 are library version strings, debug
+  source paths and log formats, never drawn. Not checked: text inside pictures (textures).
 - **`MKSM_RAM_DUMP=<folder>` with `MKSM_RAM_DUMP_AT=<s>,<s>,...`** (override module, temporary, removed at the end of
   the day) saved the 32 MB of EE RAM at those seconds; used to find the text tables and the save screens' state.
 - **Save data layout**: `BESLES-53524` (198,876 bytes) is the save buffer
