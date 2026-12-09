@@ -1924,3 +1924,15 @@ all "inferred" items need a Windows trace.
 - Layout check: 0x1328 + 9 * 0x5430 + 4 = 198,876, so 4 bytes trail the last slot.
 - Inferred, not verified: `info` prints word +0xDC as the Progress percent (a guess); Player, Level and Time columns
   are not decoded (offsets unknown). Experience, max health, fatality level and upgrades use the notes' offsets.
+
+## 2026-12-09 (cloud): text pack checker, task 15
+
+`tools/text_pack.py` (`check <pack> [--base <template>] [--strict]`, `diff <old> <new>`), Python 3 standard library
+only, with 27 tests in `tools/tests/test_text_pack.py` on synthetic packs (all pass on Linux, Python 3). Its parser
+mirrors `loadTextPack` / `decodePackValue` by reading the source, quirks included: a 3-byte UTF-8 sequence cut at the
+end of a value is read as a 2-byte one, a truncated lead byte stays a Latin-1 byte, continuation bytes are not
+validated, `\x` with fewer than two hex digits and unknown escapes stay literal. Findings for task 16 on the way
+(not changed): the game's loader never rejects an unknown `[port]` key (the checker warns), a number is accepted up
+to 65535 even past the base's count, and a duplicate id silently keeps the last one. Not verified: that the checker
+and the game agree on a real pack (no game text here); the missing-glyph list is from the notes above, the
+length-warning thresholds (1.5x + 16 characters) are a guess.
