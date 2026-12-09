@@ -169,7 +169,7 @@ reworded for the PC and Square deletes a saved game on the Load Game screen (`sr
    lookup) as a small patch with a test in `ps2xTest` that suspends a wrapped function and checks that the resume
    goes through the wrapper. If the patch lands, note how the override module would switch to it (do not change
    `src/` in this task: it cannot be built without the game).
-14. [ ] **No sound with the window on the second monitor (research).** In four runs of 2026-12-09 night with
+14. [x] **(research done 2026-12-09, cloud, `docs/research/2026-12-09-second-monitor-sound.md`; no fix, needs Windows runs) No sound with the window on the second monitor (research).** In four runs of 2026-12-09 night with
    `MKSM_VOLUME=10 MKSM_MONITOR=2` the mixed sound went silent after the Midway logo and the SPU2 hold counter read
    469 every 5 s instead of 938 (`MKSM_TRACE_AUDIO=1`, the `spu2:` line); the owner heard nothing even when the mix
    had music. On the primary monitor (no `MKSM_MONITOR`) every run since played with sound and 935-940 holds. Read

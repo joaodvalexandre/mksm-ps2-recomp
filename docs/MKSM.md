@@ -1907,3 +1907,14 @@ all "inferred" items need a Windows trace.
 - **Room re-pass on the current build, first batch** (`roompass.py fullA 0:0-16 1:0-6`, from the save): the 17
   Tombs rooms and 7 Wasteland rooms load and draw correctly (contact sheet checked; one Game Over where the idle
   character died in a fight) and run at 60 frames a second outside the warps' loads.
+
+## 2026-12-09 - cloud: second-monitor silence, research only
+
+Task 14. Read `placeWindowLoop`, `startVolume`, `InitAudioDevice`, the SPU2 output ring and the IOP thread's clock in
+the patched tree; nothing run (no device, no monitor). Certain from the code: `MKSM_MONITOR` only calls `SetWindowPos`;
+`MKSM_VOLUME=10` is a -20 dB master gain after the ring; the device is the default one chosen at `InitAudioDevice()`;
+the SPU2 and IOP clocks never read a refresh rate; a dead device gives full-rate mixing on the host clock, not halved
+holds. 469 holds is exactly half of 938 (one block interrupt per 256 frames), so either half the frames or half the
+interrupts. Best candidate: the movie/menu streams starve because the game thread is slower with the window on the
+second monitor; then the quiet or sleeping monitor endpoint, then the volume, then a confound with that night's build.
+A four-run table (monitor x volume) and the logs to read are in `docs/research/2026-12-09-second-monitor-sound.md`.
