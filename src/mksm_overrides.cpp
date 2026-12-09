@@ -2030,36 +2030,6 @@ namespace
         std::fprintf(stderr, "[mksm-threads] watching the threads every %s s\n", every);
     }
 
-    // MKSM_RAM_DUMP=<folder> with MKSM_RAM_DUMP_AT=<s>,<s>,...: saves the 32 MB of EE RAM at those seconds after the
-    // start (ram-<s>.bin), to find the game's text and save-screen state (temporary, [mksm-ramdump]).
-    void startRamDump(PS2Runtime &runtime)
-    {
-        const char *folder = std::getenv("MKSM_RAM_DUMP");
-        const char *at = std::getenv("MKSM_RAM_DUMP_AT");
-        if (!folder || !*folder || !at || !*at)
-            return;
-        std::thread([&runtime, dir = std::string(folder), list = std::string(at)]() {
-            const auto start = std::chrono::steady_clock::now();
-            const char *cursor = list.c_str();
-            while (*cursor)
-            {
-                char *end = nullptr;
-                const double seconds = std::strtod(cursor, &end);
-                if (end == cursor)
-                    break;
-                cursor = (*end == ',') ? end + 1 : end;
-                std::this_thread::sleep_until(start + std::chrono::milliseconds(static_cast<long long>(seconds * 1000.0)));
-                const std::string path = dir + "/ram-" + std::to_string(static_cast<int>(seconds)) + ".bin";
-                if (FILE *file = std::fopen(path.c_str(), "wb"))
-                {
-                    std::fwrite(runtime.memory().getRDRAM(), 1, 0x02000000u, file);
-                    std::fclose(file);
-                    std::fprintf(stderr, "[mksm-ramdump] %s\n", path.c_str());
-                }
-            }
-        }).detach();
-    }
-
     void applyMksmOverrides(PS2Runtime &runtime)
     {
         // The VU1 programs translated ahead of time (vu1_runtime.cpp, MKSM_VU1).
@@ -2102,7 +2072,6 @@ namespace
         startDisplayTrace(runtime);
         startRoomTrace(runtime);
         startThreadWatch(runtime);
-        startRamDump(runtime);
         std::fprintf(stderr, "[mksm] overrides applied: Mortal Kombat: Shaolin Monks (SLES-53524)\n");
     }
 }

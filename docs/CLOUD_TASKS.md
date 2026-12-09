@@ -142,3 +142,41 @@ smooth, and only then the quality-of-life features; do not start QoL work before
    what a Sofdec player needs from them (IPU commands BDEC/IDEC/CSC, FIFO and DMA behaviour, the movie's audio as ADX
    through the IOP). Write `docs/research/<date>-fmv.md`: what is implemented, what is missing, a plan. Fix only what
    a test can show (IPU command tests with synthetic bitstreams); the owner will check the movies on Windows.
+
+Added on 2026-12-09. State: in-game cutscenes and the FMV movies play; the menu crackle is gone by ear (patch 0074,
+gaussian interpolation); the owner asked for the first QoL features, done on Windows: the game's PS2 hardware text is
+reworded for the PC and Square deletes a saved game on the Load Game screen (`src/mksm_overrides.cpp`, see the
+2026-12-09 sections of `docs/MKSM.md`). Next on Windows: the room re-pass, then smoothness.
+
+12. [ ] **A save tool (`tools/save_tool.py`).** The save file `BESLES-53524` (in `game/mc0/BESLES-53524/`, the
+   owner's; none in the repository) is 198,876 bytes: a CRC-32 at offset 0 over bytes 4 to the end (reflected
+   polynomial 0xEDB88320, initial value 0, NO final xor, i.e. `~zlib.crc32(data, 0xFFFFFFFF) & 0xFFFFFFFF`), 0x40
+   bytes of header, the options (0x664 bytes), 0xC84 bytes, then 9 saved games of 0x5430 bytes from offset 0x1328.
+   In a saved game, word +0x84 is 1 when used; an empty one is all zeros with 0xFFFFFFFF at +0xD8. Write a Python 3
+   tool (standard library only) with `info` (CRC check, the used slots and what can be read of them: compare with the
+   Load Game screen columns Player/Level/Progress/Time; the progress percent is the word at +0xDC... verify against
+   the layout notes, say what is inferred), `verify`, `fix-crc`, `delete <n>` (same clearing as the game) and
+   `backup`; it never writes without a backup next to the file. Tests in `tools/tests/` on synthetic files built by
+   the test itself (never a real save in the repository). Document it in `AGENTS.md`'s layout table.
+13. [ ] **Wrapping a recompiled function together with its resume entries, upstream.** `src/mksm_overrides.cpp` has
+   `GuestHook` / `installGuestHook` / `hookedCall`: a recompiled function that is suspended at a call (a scheduler
+   checkpoint returns from it with `ctx->pc` at the callee) is resumed later through the table entry of the
+   instruction after the call, which still points at the original generated function, so a wrapper installed with
+   `replaceFunction(address, ...)` alone is skipped after a resume and its "after" code runs too early (found by the
+   2026-12-09 review). Study `PS2Runtime::replaceFunction`, `lookupFunction`, the function table and how resume
+   entries are registered (`register_functions.cpp` in the generated runner, the recompiler in `ps2xRecomp`), and
+   propose a runtime API (for example `replaceFunctionWithResumes(start, end, wrapper)` or a per-function "owner"
+   lookup) as a small patch with a test in `ps2xTest` that suspends a wrapped function and checks that the resume
+   goes through the wrapper. If the patch lands, note how the override module would switch to it (do not change
+   `src/` in this task: it cannot be built without the game).
+14. [ ] **No sound with the window on the second monitor (research).** In four runs of 2026-12-09 night with
+   `MKSM_VOLUME=10 MKSM_MONITOR=2` the mixed sound went silent after the Midway logo and the SPU2 hold counter read
+   469 every 5 s instead of 938 (`MKSM_TRACE_AUDIO=1`, the `spu2:` line); the owner heard nothing even when the mix
+   had music. On the primary monitor (no `MKSM_MONITOR`) every run since played with sound and 935-940 holds. Read
+   how `MKSM_MONITOR` places the window (`startWindowPlacement` / `placeWindowLoop` in `src/mksm_overrides.cpp`),
+   how `MKSM_VOLUME` sets raylib's master volume (`startVolume`), how the frame pacing and vsync relate to the
+   monitor's refresh rate (raylib, the runtime's present path, `patches/0003`, `0047`), and how the SPU2 holds are
+   paced (`servicePaced`, `kHoldCycles` in `ps2xIOP/src/emulator/core/iop_libsd.cpp`, the IOP thread of `0062`).
+   Write `docs/research/2026-12-09-second-monitor-sound.md` with the candidates ranked (a 30 Hz or 120 Hz monitor
+   halving or doubling something, a volume of 10 applied twice, the window placement thread racing raylib's audio
+   init...) and what a Windows run should log to tell them apart. A fix only if a test can show it.

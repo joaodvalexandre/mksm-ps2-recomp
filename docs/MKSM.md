@@ -1847,8 +1847,8 @@ all "inferred" items need a Windows trace.
   log reads "system messages: 30 strings reworded", "game text: 3 strings reworded", and the boot shows the autosave
   notice, "Checking save data" and "Loading data" in the new wording. Not yet seen on screen: the prompts that need a
   missing or full card, the controller prompts, the options prompt ("Save option settings?").
-- **`MKSM_RAM_DUMP=<folder>` with `MKSM_RAM_DUMP_AT=<s>,<s>,...`** (override module, temporary) saves the 32 MB of EE
-  RAM at those seconds (`ram-<s>.bin`, `[mksm-ramdump]`); used to find the text tables and the save screens' state.
+- **`MKSM_RAM_DUMP=<folder>` with `MKSM_RAM_DUMP_AT=<s>,<s>,...`** (override module, temporary, removed at the end of
+  the day) saved the 32 MB of EE RAM at those seconds; used to find the text tables and the save screens' state.
 - **Save data layout**: `BESLES-53524` (198,876 bytes) is the save buffer
   (`*0x5D5750`) as is: a CRC-32 at 0 (reflected table at `0x4EEA90`, initial value 0, no final xor, over bytes 4 to
   the end; the game's `0x20CC20`, called through `0x1A7B28`), 0x40 bytes of header, the options (0x664 bytes, kept
@@ -1876,8 +1876,14 @@ all "inferred" items need a Windows trace.
   call is done when it returns to its caller. **Verified in the game** (on a copy of the save, restored afterwards):
   Square on Scorpion's row opens "Delete saved game?"; Yes empties the row at once and logs "saved game 1 deleted";
   the file stays 198,876 bytes with a valid CRC, slot 1 empty (zeros and the -1), slot 2 (Kung Lao) untouched;
-  Square then Triangle, and Square then Cross on No, leave Kung Lao. Not tried: deleting the last saved game, then
-  starting a new game and saving.
+  Square then Triangle, and Square then Cross on No, leave Kung Lao. Deleting both saved games in turn (the last
+  one included) logs "saved game 1 deleted" and "saved game 2 deleted", leaves the Load Game list empty (all nine
+  rows Empty) and the file 198,876 bytes with a valid CRC and no slot in use. With no save folder at all, the boot
+  shows the reworded "No MKSM save data found. Do you wish to create save data and save now?". Not tried: starting
+  a new game and saving after deleting everything; the "Save option settings?" prompt (leaving Options without a
+  change does not ask).
+- **Room re-pass, second batch** (`fullB 2:0-9 3:0-11`) was stopped before the end to free the machine for the
+  runs above; fullB and fullC are still to run.
 - **Room re-pass on the current build, first batch** (`roompass.py fullA 0:0-16 1:0-6`, from the save): the 17
   Tombs rooms and 7 Wasteland rooms load and draw correctly (contact sheet checked; one Game Over where the idle
   character died in a fight) and run at 60 frames a second outside the warps' loads.
