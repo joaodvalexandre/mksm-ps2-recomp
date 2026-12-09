@@ -1,7 +1,6 @@
 # Quality-of-life and enhancement to-do list
 
-Features to add once the room-by-room pass is done, modelled on the list of the Xbox recompilation
-[OpenShao](https://github.com/OAleex/OpenShao) and on the user's own requests. The user fine-tunes the order and the
+Features to add once the room-by-room pass is done, built from the user's own requests. The user fine-tunes the order and the
 scope; nothing here is started yet unless the status says so. Movies come last (they are skipped for testing).
 
 Status: **have** = exists (often only as an environment variable), **part** = a piece exists, **new** = nothing yet.
@@ -11,7 +10,7 @@ Status: **have** = exists (often only as an environment variable), **part** = a 
 Inside the game's own Options menu: resolution, quality, HD textures on or off. One settings file next to the game
 keeps the choices; the environment variables stay as overrides for testing.
 
-- [ ] **Settings menu in the game** (OpenShao: "Konfigure Recompilation", also from the Select pause menu) - new.
+- [ ] **Settings menu in the game** (also reachable from the Select pause menu) - new.
   The game's menus are tables of {text id, handler} (the pause menu at 0x4C72C8, the debug menu at 0x4C7520): an
   entry can be added or repointed from the override module. New entries need new strings (the game's text table) or
   a menu drawn by the port. To decide: the game's own menu style, or an overlay (the runtime already has an ImGui
@@ -75,17 +74,17 @@ keeps the choices; the environment variables stay as overrides for testing.
   checksums of RAM per frame, and a spectator-free first version limited to friends. Step one: measure whether two
   instances fed identical inputs stay identical for minutes (determinism test), which decides between (a) and (b).
 - [ ] **Eight-fighter campaign selection** (single player and Ko-op, from the unlocks) - new; the character select
-  table (MKSMHook's select.c has the US side). OpenShao's rules: unlocking Sub-Zero in the campaign adds Baraka and
+  table (MKSMHook's select.c has the US side). Suggested rules: unlocking Sub-Zero in the campaign adds Baraka and
   Kitana, unlocking Scorpion adds Johnny Cage and Reptile; red koins unlock single Versus fighters; on a locked
   fighter, the accept button tells how to unlock it. The pause menu's Moves page lists each extra fighter's basic
   attacks, specials, throws, combos and Fatality (reference only: no XP upgrades or video previews; long text scaled
   to fit). With every player on an extra fighter, the Multality and Brutality coins grow the Fatality meter and
   clearing the encounter opens the gate; in mixed Ko-op the story fighter does the finisher first.
 - [ ] **Nine-level Survival Mode** (single player or Ko-op, shared difficulty) - new; the survival maps exist in the
-  room table (area 5: Survival 2 to 32). OpenShao: Game Mode > Survival Mode, single player or Ko-op, a fighter from
+  room table (area 5: Survival 2 to 32). Game Mode > Survival Mode, single player or Ko-op, a fighter from
   the unlocked Versus ones, then the difficulty; the framed rules are confirmed inside Level 1. It starts locked: a
   secret found in Story Mode and a save unlock it for every save.
-- [ ] **Difficulties Easy, Normal, Hard and Monk** - part (the game's own levels; Monk is OpenShao's), always offered
+- [ ] **Difficulties Easy, Normal, Hard and Monk** - part (the game's own levels; Monk is new), always offered
   when starting a campaign or Survival.
 - [ ] **Enhancements menu** (main menu, and in the Select pause menu just below the settings): dialogue restoration,
   cinematic bars, Enhanced Camera - new.
@@ -141,8 +140,7 @@ keeps the choices; the environment variables stay as overrides for testing.
   of the first level), each a different ELF. The port would identify the ELF by a hash rather than its name, say
   plainly when a version is not supported yet, and share everything that is the same code at other addresses
   (reprints are often the same build: then they need nothing new). Step one: a list of the known PS2 releases with
-  their serials and ELF builds (cloud task 17 starts it). The Xbox version is a different platform, out of scope
-  (OpenShao covers it).
+  their serials and ELF builds (cloud task 17 starts it). The Xbox version is a different platform, out of scope.
 
 ## 7. Distribution
 
@@ -166,5 +164,5 @@ keeps the choices; the environment variables stay as overrides for testing.
   layout (the game should start in Big Picture without the console window). The tool could also live as a script
   first (`tools/add_to_steam.py`, testable on synthetic VDF files on Linux).
 - [ ] **Launcher** (languages, mods, automatic updates) - new; last. Mods start with the texture packs; a
-  settings-recovery path (OpenShao's "Files > Video > Restore") is worth copying.
+  settings-recovery path ("Restore defaults" for the video settings) is worth having.
 - [ ] Movies - last (`MKSM_SKIP_MOVIES=0` plays them, not working yet).
