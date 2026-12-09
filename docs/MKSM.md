@@ -1855,6 +1855,18 @@ all "inferred" items need a Windows trace.
   and the game has no language option, so only the English set is ever shown; the replacements check the English
   prefix and leave the other sets alone. The ELF's own strings that name the PS2 are library version strings, debug
   source paths and log formats, never drawn. Not checked: text inside pictures (textures).
+- **Text packs** (override module, `docs/TRANSLATING.md`). Both loaders read an asset (data pointer at object+8: a
+  count, then key, length with the zero, bytes; the system loader skips the key). The wrappers now point that data at
+  a copy rebuilt in the runtime's private guest heap (freed when the loader returns) with the pack's strings, the PC
+  wording on the English set and the port's own strings appended to the game text (the delete dialog title and the
+  Load Game footer, ids 1751-1752), so the game allocates every string itself at any length; the borrowed space of
+  system message 2 is gone. `MKSM_LANGUAGE=<code>` reads `Packs/lang/<code>.txt` (or picks a disc set by replacing
+  `0x227378`), `MKSM_TEXT_EXPORT` writes the loaded text as a template. **Verified in the game**: the English export
+  has all 1840 strings plus the port's, with the PC wording ("30 reworded", "3 reworded"); a test pack replaced the
+  autosave notice with a Portuguese text twice as long (the dialog wraps it into six lines), the Load Game footer
+  and the delete title ("Apagar o jogo guardado?"; Square opens it, Triangle returns, the save untouched). Glyphs: the
+  font has á à â ç é ê í ó ô ú ñ ü ß ¿ ¡, not ã õ « » º ª (drawn as "A"). The main menu and Kontent labels are not
+  in the text (pictures). `MKSM_LANGUAGE=fr|it|de|es` was not run yet. Follow-ups in `docs/QOL.md` section 5.
 - **`MKSM_RAM_DUMP=<folder>` with `MKSM_RAM_DUMP_AT=<s>,<s>,...`** (override module, temporary, removed at the end of
   the day) saved the 32 MB of EE RAM at those seconds; used to find the text tables and the save screens' state.
 - **Save data layout**: `BESLES-53524` (198,876 bytes) is the save buffer

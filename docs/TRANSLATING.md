@@ -1,0 +1,74 @@
+# Translating the game
+
+The PC port reads the game's text from a **text pack**: one UTF-8 text file per language in `Packs/lang/`, next to
+the `game` folder. Every string you give replaces the disc's. Strings you leave out keep the disc's text.
+A string can be any length.
+
+The disc already has five languages: English, French, Italian, German and Spanish. `MKSM_LANGUAGE=fr` (or `en`, `it`,
+`de`, `es`) shows one of them without a pack. The port's PC wording replaces the PS2 hardware text (memory card,
+console, DUALSHOCK 2) in English only.
+
+Text packs are not part of the repository (`Packs/` is ignored): the game's script is not ours to publish.
+
+## Starting a translation
+
+1. Export the text the game loads, as a template:
+
+   ```
+   set MKSM_TEXT_EXPORT=%CD%\Packs\lang\pt-PT.txt
+   scripts\run.cmd 40
+   ```
+
+   Run it from the repository folder: the path must be absolute. The file is written at boot, before the title
+   screen. It holds every string: 89 system messages (`[system]`), 1751 game strings (`[text]`) and the port's own
+   strings (`[port]`). Add `MKSM_LANGUAGE=fr` to start from the French text instead of the English.
+2. Translate the text after each `=`, and set `language` at the top of the file to the pack's name. Delete the lines
+   you do not change if you like.
+3. Run with the pack:
+
+   ```
+   set MKSM_LANGUAGE=pt-PT
+   scripts\run.cmd
+   ```
+
+   The log (`logs\run_err.log`) shows `[mksm] text pack pt-PT: <n> strings over the English text`. Problems in the
+   file are listed as `[mksm-text]` lines, with the line number.
+
+## The format
+
+```
+# A comment.
+language = pt-PT
+base = en
+
+[system]
+48 = A verificar os dados guardados. Não feche o jogo.
+
+[text]
+1436 = Um Jogador
+1472 = Guardar as opções?
+
+[port]
+delete_title = Apagar o jogo guardado?
+delete_label = * Apagar
+```
+
+- `base` is the disc language the pack goes over: `en`, `fr`, `it`, `de` or `es`. The game then loads that
+  language's text, and the pack's strings replace it.
+- `<number> = <text>`: the number is the string's place in its table. Keep the numbers as exported.
+- Escapes: `\n` is a new line (the original's line breaks are written this way: keep lines about as long), `\s` a
+  space at either end of the text (spaces at the ends are otherwise removed), `\\` a backslash, `\xHH` a raw byte of
+  the game's encoding.
+- Keep `%d` and `%s` as in the original, in the same order: the game fills them in (a slot number, the game's name, a
+  size).
+- Button glyphs: the font draws `=` as Cross, `~` Triangle, `*` Square and `|` Circle; `{}`, `]`, `$` and `^` are
+  other button and direction symbols. Keep them where they are.
+- Characters: the game uses one byte a character (Latin-1). Accented letters are written normally, in UTF-8. Curly
+  quotes, dashes and `…` become `'`, `"`, `-` and `...`. Other characters become `?`, and the log says where.
+- `[port]` strings are the port's own additions, such as the Load Game footer, which is game string 1480 followed
+  by `delete_label`.
+
+## Checking
+
+Look at each screen in the game: a letter the font does not have shows as a gap or a wrong glyph. Which accented
+letters the font has is recorded in `docs/MKSM.md` (text packs).

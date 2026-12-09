@@ -34,6 +34,8 @@
 #include <vector>
 #include <filesystem>
 #include <io.h>
+#include <cctype>
+#include <memory>
 
 namespace ps2_stubs
 {
@@ -142,14 +144,23 @@ namespace
         std::fprintf(stderr, "[mksm] movies are skipped (MKSM_SKIP_MOVIES=1)\n");
     }
 
-    // The game's text names the PS2's hardware: "memory card (PS2) in MEMORY CARD slot %d", "reset/switch off the
-    // console", "DUALSHOCK(R)2 analog controller". The disc (English only) keeps its text in two tables, loaded at boot
-    // by two loaders that read a count, allocate a pointer table and copy each string into an allocation of its own
-    // size: the system messages (0x1CFFA8; table pointer 0x513BFC, count 0x4D7D98: memory card and controller
-    // messages) and the game text (0x1CFDD8; 0x5E3A68, 0x4D7D94). The loaders are wrapped to rewrite those strings in
-    // place for a PC game. A replacement is never longer than the original and keeps its format arguments in order
-    // (it only drops trailing ones); it applies only when the string still begins with the expected words.
-    // MKSM_PC_TEXT=0 keeps the original text.
+    // The game's text. The disc holds five sets (0 English, 1 French, 2 Italian, 3 German, 4 Spanish), picked by
+    // 0x227378 from the system language (sceScfGetLanguage) into 0x4E5C08; upstream's runtime always reports English.
+    // A set is two assets loaded at boot, the game text first: the game text (loader 0x1CFDD8; pointer table at
+    // *0x5E3A68, count 0x4D7D94; 1751 strings, 0x1E7158(id) returns one) and the system messages (0x1CFFA8; *0x513BFC,
+    // 0x4D7D98; 89: the memory card and controller messages). An asset (its data pointer at object+8) is a count,
+    // then for each string a key, a length (with the terminating zero) and the bytes; the loader copies each string
+    // into an allocation of its own length, then frees the asset. The loaders are wrapped: on entry the data pointer
+    // is pointed at a copy rebuilt here (in the runtime's private guest heap, freed when the loader returns) with
+    //   - the strings of a text pack: MKSM_LANGUAGE=<code> reads Packs/lang/<code>.txt (docs/TRANSLATING.md);
+    //     MKSM_LANGUAGE=en|fr|it|de|es only picks one of the disc's sets;
+    //   - on the English set, for the strings the pack does not give, the PC wording below: the strings that name the
+    //     PS2's hardware ("memory card (PS2) in MEMORY CARD slot %d", "reset/switch off the console", "DUALSHOCK(R)2
+    //     analog controller"), applied when the string still begins with the expected words; MKSM_PC_TEXT=0 keeps the
+    //     original;
+    //   - the port's own strings (kPortStrings) appended to the game text, after the disc's strings.
+    // So the game allocates every string itself, whatever its length. MKSM_TEXT_EXPORT=<file> writes the text as
+    // loaded, in the text pack format: the template of a translation.
     struct TextReplacement
     {
         uint32_t index;
@@ -196,6 +207,33 @@ namespace
         {1472, "Save option setting\nto memory card (PS2)?", "Save option settings?"},
     };
 
+    // The port's own strings, appended to the game text in this order (their ids follow the disc's strings). The
+    // Load Game footer is game text 1480 ("{ } Select") followed by two spaces and delete_label. In the font, "=" is
+    // the Cross glyph, "~" Triangle, "*" Square and "|" Circle.
+    struct PortString
+    {
+        const char *key;
+        const char *text;
+    };
+    constexpr PortString kPortStrings[] = {
+        {"delete_title", "Delete saved game?"},
+        {"delete_label", "* Delete"},
+    };
+    constexpr uint32_t kTextFooterSelectId = 1480u;
+    constexpr uint32_t kPortKey = 0xFFFFFFFFu; // the key of the appended strings (the disc's keys are hashes)
+    enum : uint32_t
+    {
+        kPortDeleteTitle,
+        kPortDeleteFooter,
+        kPortTextCount
+    };
+
+    constexpr uint32_t kLanguageAddress = 0x004E5C08u;   // the disc set in use
+    constexpr uint32_t kPickLanguageAddress = 0x00227378u; // returns the disc set from the system language
+    constexpr uint32_t kPickLanguageFirstWords[2] = {0x27BDFFF0u, 0xFFBF0000u};
+    constexpr const char *kDiscLanguages[] = {"en", "fr", "it", "de", "es"};
+    constexpr const char *kDiscLanguageNames[] = {"English", "French", "Italian", "German", "Spanish"};
+
     struct TextLoader
     {
         uint32_t address;
@@ -206,74 +244,503 @@ namespace
         const TextReplacement *replacements;
         size_t replacementCount;
         const char *name;
+        const char *section; // in a text pack
         PS2Runtime::RecompiledFunction original;
+    };
+
+    enum : size_t
+    {
+        kSystemLoader,
+        kGameTextLoader
     };
 
     TextLoader g_textLoaders[] = {
         {0x001CFFA8u, {0x27BDFF50u, 0x3C02004Du}, 0x001D0120u, 0x00513BFCu, 0x004D7D98u, kSystemTextReplacements,
-         std::size(kSystemTextReplacements), "system messages", nullptr},
+         std::size(kSystemTextReplacements), "system messages", "system", nullptr},
         {0x001CFDD8u, {0x27BDFF50u, 0x24060001u}, 0x001CFFA8u, 0x005E3A68u, 0x004D7D94u, kGameTextReplacements,
-         std::size(kGameTextReplacements), "game text", nullptr},
+         std::size(kGameTextReplacements), "game text", "text", nullptr},
     };
 
-    void claimSpareText(uint8_t *rdram, uint32_t table);
-
-    void replaceLoadedText(uint8_t *rdram, const TextLoader &loader)
+    // A text pack, read from MKSM_LANGUAGE's file. Strings are kept in the game's encoding (one byte a character,
+    // Latin-1).
+    struct TextPack
     {
-        const uint32_t table = readU32(rdram, loader.tablePointer) & 0x1FFFFFFFu;
-        const uint32_t count = readU32(rdram, loader.count);
-        if (table == 0u || count > 0x10000u || table + count * 4u > 0x02000000u)
-            return;
-        unsigned replaced = 0;
-        for (size_t i = 0; i < loader.replacementCount; ++i)
-        {
-            const TextReplacement &entry = loader.replacements[i];
-            if (entry.index >= count)
-                continue;
-            const uint32_t address = readU32(rdram, table + entry.index * 4u) & 0x1FFFFFFFu;
-            if (address == 0u || address >= 0x02000000u - 0x400u)
-                continue;
-            char *text = reinterpret_cast<char *>(rdram + address);
-            const size_t length = strnlen(text, 0x400u);
-            const size_t expectedLength = std::strlen(entry.expected);
-            const size_t newLength = std::strlen(entry.text);
-            if (std::strncmp(text, entry.expected, expectedLength) != 0 || newLength > length)
-            {
-                std::fprintf(stderr, "[mksm] %s %u: unexpected text, left as it is\n", loader.name, entry.index);
-                continue;
-            }
-            std::memcpy(text, entry.text, newLength + 1u);
-            ++replaced;
-        }
-        std::fprintf(stderr, "[mksm] %s: %u strings reworded for the PC\n", loader.name, replaced);
-        if (loader.tablePointer == 0x00513BFCu)
-            claimSpareText(rdram, table); // room for the save deletion's strings (below)
+        std::string code;
+        std::filesystem::path path;
+        int base = 0; // the disc set under it
+        std::map<uint32_t, std::string> strings[2]; // by loader
+        std::map<std::string, std::string> port;
+    };
+    std::unique_ptr<TextPack> g_textPack;
+    int g_forcedLanguage = -1; // the disc set MKSM_LANGUAGE picks, -1 for the game's own choice
+    bool g_pcWording = true;
+    std::filesystem::path g_textExportPath;
+    std::string g_textExport[2];  // the exported sections, by loader
+    std::string g_portValues[std::size(kPortStrings)];
+    uint32_t g_portTextBase = 0;  // the id of the first port string, 0 until the game text is loaded
+    uint32_t g_deleteTitle = 0;   // the strings the save deletion shows, 0 until the game text is loaded
+    uint32_t g_deleteFooter = 0;
+
+    int discLanguageIndex(const std::string &code)
+    {
+        std::string lower;
+        for (char c : code)
+            lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (size_t i = 0; i < std::size(kDiscLanguages); ++i)
+            if (lower == kDiscLanguages[i])
+                return static_cast<int>(i);
+        return -1;
     }
 
-    uint32_t g_textLoaderReturn[2] = {}; // the caller's return address while a loader runs, 0 otherwise
+    // A value of a text pack line: UTF-8 with the escapes \n (new line), \t, \s (a space, for the first and last
+    // ones), \\ and \xHH (a byte of the game's encoding), into the game's Latin-1. Typographic quotes, dashes and the
+    // ellipsis become their ASCII forms; anything else outside Latin-1 becomes "?".
+    std::string decodePackValue(const std::string &value, const std::string &where)
+    {
+        std::string out;
+        bool warned = false;
+        for (size_t i = 0; i < value.size();)
+        {
+            const unsigned char c = static_cast<unsigned char>(value[i]);
+            if (c == '\\' && i + 1 < value.size())
+            {
+                const char e = value[i + 1];
+                i += 2;
+                if (e == 'n')
+                    out += '\n';
+                else if (e == 't')
+                    out += '\t';
+                else if (e == 's')
+                    out += ' ';
+                else if (e == '\\')
+                    out += '\\';
+                else if (e == 'x' && i + 2 <= value.size() && std::isxdigit(static_cast<unsigned char>(value[i])) &&
+                         std::isxdigit(static_cast<unsigned char>(value[i + 1])))
+                {
+                    out += static_cast<char>(std::stoul(value.substr(i, 2), nullptr, 16));
+                    i += 2;
+                }
+                else
+                {
+                    out += '\\';
+                    out += e;
+                }
+                continue;
+            }
+            uint32_t codePoint = c;
+            size_t length = 1;
+            if (c >= 0xF0u && i + 3 < value.size())
+                codePoint = ((c & 0x07u) << 18) | ((value[i + 1] & 0x3Fu) << 12) | ((value[i + 2] & 0x3Fu) << 6) |
+                            (value[i + 3] & 0x3Fu), length = 4;
+            else if (c >= 0xE0u && i + 2 < value.size())
+                codePoint = ((c & 0x0Fu) << 12) | ((value[i + 1] & 0x3Fu) << 6) | (value[i + 2] & 0x3Fu), length = 3;
+            else if (c >= 0xC0u && i + 1 < value.size())
+                codePoint = ((c & 0x1Fu) << 6) | (value[i + 1] & 0x3Fu), length = 2;
+            i += length;
+            if (codePoint == 0x2018u || codePoint == 0x2019u)
+                out += '\'';
+            else if (codePoint == 0x201Cu || codePoint == 0x201Du)
+                out += '"';
+            else if (codePoint == 0x2013u || codePoint == 0x2014u)
+                out += '-';
+            else if (codePoint == 0x2026u)
+                out += "...";
+            else if (codePoint <= 0xFFu && codePoint != 0u)
+                out += static_cast<char>(codePoint);
+            else
+            {
+                out += '?';
+                if (!warned)
+                    std::fprintf(stderr, "[mksm-text] %s: a character outside Latin-1 became \"?\"\n", where.c_str());
+                warned = true;
+            }
+        }
+        return out;
+    }
+
+    std::string encodePackValue(const std::string &text)
+    {
+        std::string out;
+        for (size_t i = 0; i < text.size(); ++i)
+        {
+            const unsigned char c = static_cast<unsigned char>(text[i]);
+            if (c == '\n')
+                out += "\\n";
+            else if (c == '\t')
+                out += "\\t";
+            else if (c == '\\')
+                out += "\\\\";
+            else if (c == ' ' && (i == 0 || i + 1 == text.size()))
+                out += "\\s";
+            else if (c < 0x20u)
+            {
+                char hex[8];
+                std::snprintf(hex, sizeof(hex), "\\x%02X", c);
+                out += hex;
+            }
+            else if (c < 0x80u)
+                out += static_cast<char>(c);
+            else
+            {
+                out += static_cast<char>(0xC0u | (c >> 6));
+                out += static_cast<char>(0x80u | (c & 0x3Fu));
+            }
+        }
+        return out;
+    }
+
+    std::string trimmed(const std::string &s)
+    {
+        const size_t first = s.find_first_not_of(" \t\r");
+        if (first == std::string::npos)
+            return {};
+        return s.substr(first, s.find_last_not_of(" \t\r") - first + 1u);
+    }
+
+    bool loadTextPack(const std::filesystem::path &path, const std::string &code)
+    {
+        FILE *file = _wfopen(path.wstring().c_str(), L"rb");
+        if (!file)
+            return false;
+        std::string content;
+        char buffer[4096];
+        for (size_t n; (n = std::fread(buffer, 1, sizeof(buffer), file)) > 0;)
+            content.append(buffer, n);
+        std::fclose(file);
+        if (content.compare(0, 3, "\xEF\xBB\xBF") == 0)
+            content.erase(0, 3);
+
+        auto pack = std::make_unique<TextPack>();
+        pack->code = code;
+        pack->path = path;
+        int section = -1; // -1 the header, 0 system, 1 text, 2 port
+        unsigned lineNumber = 0, strings = 0;
+        for (size_t start = 0; start < content.size();)
+        {
+            size_t end = content.find('\n', start);
+            if (end == std::string::npos)
+                end = content.size();
+            const std::string line = trimmed(content.substr(start, end - start));
+            start = end + 1u;
+            ++lineNumber;
+            if (line.empty() || line[0] == '#')
+                continue;
+            const std::string where = path.filename().string() + ":" + std::to_string(lineNumber);
+            if (line[0] == '[')
+            {
+                section = line == "[system]" ? 0 : line == "[text]" ? 1 : line == "[port]" ? 2 : -2;
+                if (section == -2)
+                    std::fprintf(stderr, "[mksm-text] %s: unknown section %s, skipped\n", where.c_str(), line.c_str());
+                continue;
+            }
+            const size_t equals = line.find('=');
+            if (equals == std::string::npos)
+            {
+                std::fprintf(stderr, "[mksm-text] %s: no \"=\", line skipped\n", where.c_str());
+                continue;
+            }
+            const std::string key = trimmed(line.substr(0, equals));
+            const std::string value = decodePackValue(trimmed(line.substr(equals + 1u)), where);
+            if (section == -1)
+            {
+                if (key == "base")
+                {
+                    pack->base = discLanguageIndex(value);
+                    if (pack->base < 0)
+                    {
+                        std::fprintf(stderr, "[mksm-text] %s: base \"%s\" is not en, fr, it, de or es; en used\n",
+                                     where.c_str(), value.c_str());
+                        pack->base = 0;
+                    }
+                }
+                continue; // language, name, author...: for the reader
+            }
+            if (section == 2)
+            {
+                pack->port[key] = value;
+                ++strings;
+                continue;
+            }
+            if (section < 0)
+                continue;
+            char *after = nullptr;
+            const unsigned long id = std::strtoul(key.c_str(), &after, 10);
+            if (key.empty() || *after != '\0' || id > 0xFFFFu)
+            {
+                std::fprintf(stderr, "[mksm-text] %s: \"%s\" is not a string number, skipped\n", where.c_str(), key.c_str());
+                continue;
+            }
+            pack->strings[section == 0 ? kSystemLoader : kGameTextLoader][static_cast<uint32_t>(id)] = value;
+            ++strings;
+        }
+        std::fprintf(stderr, "[mksm] text pack %s: %u strings over the %s text (%s)\n", code.c_str(), strings,
+                     kDiscLanguageNames[pack->base], path.string().c_str());
+        g_textPack = std::move(pack);
+        return true;
+    }
+
+    std::filesystem::path textPackDirectory()
+    {
+        if (const char *dir = std::getenv("MKSM_LANG_DIR"); dir && *dir)
+            return std::filesystem::path(dir);
+        const std::filesystem::path game = PS2Runtime::getIoPaths().elfDirectory;
+        std::error_code error;
+        for (const std::filesystem::path &candidate : {game / "Packs" / "lang", game.parent_path() / "Packs" / "lang"})
+            if (std::filesystem::is_directory(candidate, error))
+                return candidate;
+        return game.parent_path() / "Packs" / "lang";
+    }
+
+    void pickLanguage(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        (void)rdram;
+        (void)runtime;
+        ctx->pc = getRegU32(ctx, 31);
+        setReturnU32(ctx, static_cast<uint32_t>(g_forcedLanguage));
+    }
+
+    // Applies the pack, the PC wording and the port's strings to the strings of one loader's asset.
+    void editTextStrings(size_t index, uint32_t language, std::vector<std::pair<uint32_t, std::string>> &entries)
+    {
+        const TextLoader &loader = g_textLoaders[index];
+        const std::map<uint32_t, std::string> *pack = g_textPack ? &g_textPack->strings[index] : nullptr;
+        unsigned fromPack = 0, reworded = 0;
+        for (uint32_t id = 0; id < entries.size(); ++id)
+        {
+            if (pack)
+            {
+                if (auto it = pack->find(id); it != pack->end())
+                {
+                    entries[id].second = it->second;
+                    ++fromPack;
+                    continue;
+                }
+            }
+            if (!g_pcWording || language != 0u)
+                continue;
+            for (size_t i = 0; i < loader.replacementCount; ++i)
+            {
+                const TextReplacement &entry = loader.replacements[i];
+                if (entry.index != id)
+                    continue;
+                if (entries[id].second.compare(0, std::strlen(entry.expected), entry.expected) != 0)
+                    std::fprintf(stderr, "[mksm] %s %u: unexpected text, left as it is\n", loader.name, id);
+                else
+                    entries[id].second = entry.text, ++reworded;
+            }
+        }
+        if (pack)
+            for (const auto &[id, text] : *pack)
+                if (id >= entries.size())
+                    std::fprintf(stderr, "[mksm-text] %s %u: no such string (the %s has %zu), skipped\n", loader.name, id,
+                                 loader.name, entries.size());
+        std::fprintf(stderr, "[mksm] %s: %u strings from the text pack, %u reworded for the PC\n", loader.name, fromPack,
+                     reworded);
+
+        if (index != kGameTextLoader)
+            return;
+        for (size_t i = 0; i < std::size(kPortStrings); ++i)
+        {
+            g_portValues[i] = kPortStrings[i].text;
+            if (g_textPack)
+                if (auto it = g_textPack->port.find(kPortStrings[i].key); it != g_textPack->port.end())
+                    g_portValues[i] = it->second;
+        }
+        g_portTextBase = static_cast<uint32_t>(entries.size());
+        const std::string select = kTextFooterSelectId < entries.size() ? entries[kTextFooterSelectId].second : "";
+        entries.emplace_back(kPortKey, g_portValues[0]);                       // kPortDeleteTitle
+        entries.emplace_back(kPortKey, select + "  " + g_portValues[1]);       // kPortDeleteFooter
+    }
+
+    struct RebuiltAsset
+    {
+        uint32_t copy;    // the rebuilt data in the private guest heap, 0 when the asset is the disc's
+        uint32_t ret;     // the caller's return address while the loader runs, 0 otherwise
+    };
+    RebuiltAsset g_rebuiltAssets[2] = {};
+
+    void rebuildTextAsset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, size_t index)
+    {
+        const TextLoader &loader = g_textLoaders[index];
+        const uint32_t object = getRegU32(ctx, 4) & 0x1FFFFFFFu;
+        if (object == 0u || object + 0x14u > PS2_RAM_SIZE)
+            return;
+        const uint32_t data = readU32(rdram, object + 8u) & 0x1FFFFFFFu;
+        const uint32_t count = data != 0u && data + 4u <= PS2_RAM_SIZE ? readU32(rdram, data) : 0u;
+        if (count == 0u || count > 0x10000u)
+        {
+            std::fprintf(stderr, "[mksm] %s: unexpected asset, text left as it is\n", loader.name);
+            return;
+        }
+        std::vector<std::pair<uint32_t, std::string>> entries;
+        entries.reserve(count + kPortTextCount);
+        uint32_t p = data + 4u;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            if (p + 8u > PS2_RAM_SIZE)
+                return;
+            const uint32_t key = readU32(rdram, p), length = readU32(rdram, p + 4u);
+            p += 8u;
+            if (length == 0u || length > 0x10000u || p + length > PS2_RAM_SIZE)
+            {
+                std::fprintf(stderr, "[mksm] %s: unexpected string %u in the asset, text left as it is\n", loader.name, i);
+                return;
+            }
+            const char *text = reinterpret_cast<const char *>(rdram + p);
+            entries.emplace_back(key, std::string(text, strnlen(text, length)));
+            p += length;
+        }
+
+        editTextStrings(index, readU32(rdram, kLanguageAddress), entries);
+
+        size_t size = 4u;
+        for (const auto &entry : entries)
+            size += 8u + entry.second.size() + 1u;
+        const uint32_t copy = runtime->guestMalloc(static_cast<uint32_t>(size), 16u);
+        if (copy == 0u || copy + size > PS2_RAM_SIZE)
+        {
+            std::fprintf(stderr, "[mksm] %s: no guest memory for the rebuilt text (%zu bytes), text left as it is\n",
+                         loader.name, size);
+            if (index == kGameTextLoader)
+                g_portTextBase = 0u;
+            return;
+        }
+        uint32_t q = copy;
+        writeU32(rdram, q, static_cast<uint32_t>(entries.size()));
+        q += 4u;
+        for (const auto &[key, text] : entries)
+        {
+            writeU32(rdram, q, key);
+            writeU32(rdram, q + 4u, static_cast<uint32_t>(text.size() + 1u));
+            std::memcpy(rdram + q + 8u, text.c_str(), text.size() + 1u);
+            q += 8u + static_cast<uint32_t>(text.size()) + 1u;
+        }
+        writeU32(rdram, object + 8u, copy); // the loader frees the asset through object+4 and +0x10, not this
+        g_rebuiltAssets[index].copy = copy;
+    }
+
+    // The text pack format; the game text comes first, the port's strings at the end.
+    void exportLoadedText(uint8_t *rdram, size_t index)
+    {
+        const TextLoader &loader = g_textLoaders[index];
+        const uint32_t table = readU32(rdram, loader.tablePointer) & 0x1FFFFFFFu;
+        uint32_t count = readU32(rdram, loader.count);
+        if (index == kGameTextLoader && g_portTextBase != 0u)
+            count = std::min(count, g_portTextBase);
+        if (table == 0u || count > 0x10000u || table + count * 4u > PS2_RAM_SIZE)
+            return;
+        std::string section = std::string("[") + loader.section + "]\n";
+        for (uint32_t id = 0; id < count; ++id)
+        {
+            const uint32_t address = readU32(rdram, table + id * 4u) & 0x1FFFFFFFu;
+            const char *text = address != 0u && address < PS2_RAM_SIZE ? reinterpret_cast<const char *>(rdram + address) : "";
+            section += std::to_string(id) + " = " + encodePackValue(std::string(text, strnlen(text, PS2_RAM_SIZE - address))) + "\n";
+        }
+        if (index == kGameTextLoader)
+        {
+            section += "\n[port]\n";
+            for (size_t i = 0; i < std::size(kPortStrings); ++i)
+                section += std::string(kPortStrings[i].key) + " = " + encodePackValue(g_portValues[i]) + "\n";
+        }
+        g_textExport[index] = section;
+
+        const uint32_t language = std::min<uint32_t>(readU32(rdram, kLanguageAddress), 4u);
+        std::error_code error;
+        if (g_textExportPath.has_parent_path())
+            std::filesystem::create_directories(g_textExportPath.parent_path(), error);
+        FILE *file = _wfopen(g_textExportPath.wstring().c_str(), L"wb");
+        if (!file)
+        {
+            std::fprintf(stderr, "[mksm] text export: cannot write %s\n", g_textExportPath.string().c_str());
+            return;
+        }
+        std::fprintf(file,
+                     "# Mortal Kombat: Shaolin Monks, PC port: text pack (UTF-8). See docs/TRANSLATING.md.\n"
+                     "# Exported from the %s text%s. One string a line: <number> = <text>; \\n is a new line, \\s a space\n"
+                     "# at either end. In the font \"=\" is the Cross button, \"~\" Triangle, \"*\" Square, \"|\" Circle.\n"
+                     "language = %s\n"
+                     "base = %s\n\n",
+                     kDiscLanguageNames[language], g_textPack ? (" with the pack " + g_textPack->code).c_str() : "",
+                     g_textPack ? g_textPack->code.c_str() : kDiscLanguages[language], kDiscLanguages[language]);
+        for (size_t i : {kSystemLoader, kGameTextLoader})
+            if (!g_textExport[i].empty())
+                std::fprintf(file, "%s\n", g_textExport[i].c_str());
+        std::fclose(file);
+        std::fprintf(stderr, "[mksm] %s exported to %s\n", loader.name, g_textExportPath.string().c_str());
+    }
+
+    void textLoaded(uint8_t *rdram, PS2Runtime *runtime, size_t index)
+    {
+        RebuiltAsset &rebuilt = g_rebuiltAssets[index];
+        if (rebuilt.copy != 0u)
+        {
+            runtime->guestFree(rebuilt.copy);
+            rebuilt.copy = 0u;
+        }
+        const TextLoader &loader = g_textLoaders[index];
+        const uint32_t table = readU32(rdram, loader.tablePointer) & 0x1FFFFFFFu;
+        if (index == kGameTextLoader && g_portTextBase != 0u && table != 0u &&
+            readU32(rdram, loader.count) == g_portTextBase + kPortTextCount)
+        {
+            g_deleteTitle = readU32(rdram, table + (g_portTextBase + kPortDeleteTitle) * 4u) & 0x1FFFFFFFu;
+            g_deleteFooter = readU32(rdram, table + (g_portTextBase + kPortDeleteFooter) * 4u) & 0x1FFFFFFFu;
+        }
+        if (!g_textExportPath.empty())
+            exportLoadedText(rdram, index);
+    }
 
     // A loader can be suspended at a call inside it (a scheduler checkpoint leaves ctx->pc at the callee) and resumed
-    // later through its resume entries, which are wrapped too: the text is rewritten once the loader returns to the
-    // caller that started it.
+    // later through its resume entries, which are wrapped too: the work after it is done once the loader returns to
+    // the caller that started it.
     template <size_t Index>
     void wrappedTextLoader(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        const TextLoader &loader = g_textLoaders[Index];
+        TextLoader &loader = g_textLoaders[Index];
+        RebuiltAsset &rebuilt = g_rebuiltAssets[Index];
         if (ctx->pc == loader.address)
-            g_textLoaderReturn[Index] = getRegU32(ctx, 31);
-        loader.original(rdram, ctx, runtime);
-        if (g_textLoaderReturn[Index] != 0u && ctx->pc == g_textLoaderReturn[Index])
         {
-            g_textLoaderReturn[Index] = 0u;
-            replaceLoadedText(rdram, loader);
+            rebuilt.ret = getRegU32(ctx, 31);
+            rebuildTextAsset(rdram, ctx, runtime, Index);
+        }
+        loader.original(rdram, ctx, runtime);
+        if (rebuilt.ret != 0u && ctx->pc == rebuilt.ret)
+        {
+            rebuilt.ret = 0u;
+            textLoaded(rdram, runtime, Index);
         }
     }
 
-    void installPcText(PS2Runtime &runtime)
+    void installGameText(PS2Runtime &runtime)
     {
         if (const char *flag = std::getenv("MKSM_PC_TEXT"); flag && *flag == '0')
-            return;
-        const uint8_t *rdram = runtime.memory().getRDRAM();
+            g_pcWording = false;
+        if (const char *path = std::getenv("MKSM_TEXT_EXPORT"); path && *path)
+            g_textExportPath = std::filesystem::path(path);
+        if (const char *code = std::getenv("MKSM_LANGUAGE"); code && *code)
+        {
+            g_forcedLanguage = discLanguageIndex(code);
+            if (g_forcedLanguage < 0)
+            {
+                const std::filesystem::path path = textPackDirectory() / (std::string(code) + ".txt");
+                if (loadTextPack(path, code))
+                    g_forcedLanguage = g_textPack->base;
+                else
+                    std::fprintf(stderr, "[mksm] MKSM_LANGUAGE=%s: no disc language and no text pack %s; the game's text is used\n",
+                                 code, path.string().c_str());
+            }
+        }
+
+        uint8_t *rdram = runtime.memory().getRDRAM();
+        if (g_forcedLanguage >= 0)
+        {
+            if (readU32(rdram, kPickLanguageAddress) == kPickLanguageFirstWords[0] &&
+                readU32(rdram, kPickLanguageAddress + 4u) == kPickLanguageFirstWords[1] &&
+                runtime.replaceFunction(kPickLanguageAddress, pickLanguage))
+                std::fprintf(stderr, "[mksm] the %s text set is used\n", kDiscLanguageNames[g_forcedLanguage]);
+            else
+                std::fprintf(stderr, "[mksm] the language picker was not found at 0x%08X\n", kPickLanguageAddress);
+        }
+
         const PS2Runtime::RecompiledFunction wrappers[] = {wrappedTextLoader<0>, wrappedTextLoader<1>};
         for (size_t i = 0; i < std::size(g_textLoaders); ++i)
         {
@@ -288,6 +755,7 @@ namespace
             if (!loader.original || !runtime.replaceFunction(loader.address, wrappers[i]))
             {
                 std::fprintf(stderr, "[mksm] %s loader could not be wrapped, text left as it is\n", loader.name);
+                loader.original = nullptr;
                 continue;
             }
             // The resume entries inside the loader (the instruction after each call) run the same generated function.
@@ -450,8 +918,8 @@ namespace
     // +0x88 flag cleared, which picks another dialog), the title is swapped for "Delete saved game?" while the dialog
     // is open, and the dialog's Cross and Triangle are answered here: Yes deletes (deleteSavedGame), then both go back
     // to the list as the game's No does. The rows are rebuilt from the save buffer every frame. The footer (0x12E760)
-    // shows "Delete" beside "Select" (game text 1480). The new strings live in the allocation of system message 2,
-    // whose replacement is the same as message 1's: its table entry is pointed at message 1.
+    // shows "Delete" beside "Select" (game text 1480). The title and the footer are port strings appended to the game
+    // text (kPortStrings), so a text pack translates them.
     constexpr uint32_t kTextTablePointer = 0x005E3A68u;
     constexpr uint32_t kTextCount = 0x004D7D94u;
     constexpr uint32_t kTextDialogTitle = 1438u;
@@ -468,12 +936,6 @@ namespace
     constexpr uint32_t kButtonTriangle = 0x10u;
     constexpr uint32_t kButtonCross = 0x40u;
     constexpr uint32_t kButtonSquare = 0x80u;
-    constexpr const char *kDeleteTitle = "Delete saved game?";
-    constexpr const char *kDeleteFooterSuffix = "  * Delete"; // "*" is the font's Square glyph ("|" Circle)
-
-    uint32_t g_spareText = 0;     // 160 bytes for the new strings, 0 until the system messages are reworded
-    uint32_t g_deleteTitle = 0;   // "Delete saved game?" in that space
-    uint32_t g_deleteFooter = 0;  // "{ } Select" plus the Delete item, built on first use
     int32_t g_deleteRow = -1;     // the row whose deletion the dialog asks about
     uint32_t g_dialogTitleOriginal = 0;
     struct
@@ -487,19 +949,6 @@ namespace
         bool active;
     } g_dialogPress{};
     uint32_t g_footerOriginal = 0;
-
-    void claimSpareText(uint8_t *rdram, uint32_t table)
-    {
-        const uint32_t first = readU32(rdram, table + 4u) & 0x1FFFFFFFu;
-        const uint32_t second = readU32(rdram, table + 8u) & 0x1FFFFFFFu;
-        if (first == 0u || second == 0u || first == second || second + 160u > 0x02000000u ||
-            std::strcmp(reinterpret_cast<const char *>(rdram + first), reinterpret_cast<const char *>(rdram + second)) != 0)
-            return;
-        writeU32(rdram, table + 8u, first);
-        g_spareText = second;
-        g_deleteTitle = second;
-        std::memcpy(rdram + g_deleteTitle, kDeleteTitle, std::strlen(kDeleteTitle) + 1u);
-    }
 
     uint32_t textEntry(uint8_t *rdram, uint32_t id)
     {
@@ -604,20 +1053,9 @@ namespace
     {
         g_footerOriginal = 0u;
         const uint32_t entry = textEntry(rdram, kTextFooterSelect);
-        if (entry == 0u || g_spareText == 0u)
+        if (entry == 0u || g_deleteFooter == 0u)
             return;
-        const uint32_t original = readU32(rdram, entry);
-        if (g_deleteFooter == 0u)
-        {
-            const char *select = reinterpret_cast<const char *>(rdram + (original & 0x1FFFFFFFu));
-            const uint32_t footer = g_spareText + 0x20u;
-            if (std::strlen(select) + std::strlen(kDeleteFooterSuffix) + 1u > 160u - 0x20u)
-                return;
-            std::string text = std::string(select) + kDeleteFooterSuffix;
-            std::memcpy(rdram + footer, text.c_str(), text.size() + 1u);
-            g_deleteFooter = footer;
-        }
-        g_footerOriginal = original;
+        g_footerOriginal = readU32(rdram, entry);
         writeU32(rdram, entry, g_deleteFooter);
     }
 
@@ -636,8 +1074,6 @@ namespace
 
     void installSaveDeletion(PS2Runtime &runtime)
     {
-        if (const char *flag = std::getenv("MKSM_PC_TEXT"); flag && *flag == '0')
-            return; // the new strings live in the space the rewording frees
         installGuestHook(runtime, g_loadGameInputHook,
                          hookedCall<beforeLoadGameInput, afterLoadGameInput, &g_loadGameInputHook>);
         installGuestHook(runtime, g_confirmDialogInputHook,
@@ -2059,7 +2495,7 @@ namespace
         configureDebugMenu(runtime);
         replaceSbrk(runtime);
         installMovieSkip(runtime);
-        installPcText(runtime);
+        installGameText(runtime);
         installSaveDeletion(runtime);
         installSpu2Trace(runtime);
         installSyncVTrace(runtime);

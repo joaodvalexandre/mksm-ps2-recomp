@@ -79,10 +79,39 @@ keeps the choices; the environment variables stay as overrides for testing.
 
 - [ ] **Mono, stereo and discrete 5.1** - part (stereo 48 kHz). 5.1 would decode the game's matrix surround, if it
   has one.
-- [ ] **Separate text and voice languages** - new; the PAL disc has several languages; a fan translation as a
-  language pack would follow the mods system.
+- [x] **Text packs (translations)** - have (2026-12-09). `MKSM_LANGUAGE=<code>` reads `Packs/lang/<code>.txt`, a
+  UTF-8 file of `<number> = <text>` lines over one of the disc's sets; strings can be any length; `MKSM_TEXT_EXPORT`
+  writes the complete template. How-to for translators: [`docs/TRANSLATING.md`](TRANSLATING.md). Into the settings
+  menu and the launcher later (a language list).
+- [ ] **Disc languages** - part: the PAL disc has English, French, Italian, German and Spanish text, picked by the
+  system language; `MKSM_LANGUAGE=fr|it|de|es` shows one. The PC wording (no memory card or PS2 text) covers
+  English only: the other four need their own (as text packs over their base).
+- [ ] **Portuguese (Portugal) translation, pt-PT** - new. A text pack `Packs/lang/pt-PT.txt` over the English text
+  (European Portuguese spelling and terms: "guardar", "ecrã", "comando"). What a glyph test showed (2026-12-09):
+  - the font has á à â ç é ê í ó ô ú (and ñ ü ß ¿ ¡), but **not ã and õ** (nor « » º ª): they draw as a plain "A".
+    Needs the two letters added to the font (an A and an O with the tilde of its Ñ), or a texture pack;
+  - long strings are fine (the dialogs wrap them), but the Load Game footer has fixed places: a longer "Select"
+    runs into "Accept";
+  - **the main menu and the Kontent menu labels are pictures**, not text ("Versus Mode", "Concept Art",
+    "Suffering Z Demo" are in neither text table nor the ELF): translating them needs texture replacement (section 1).
+- [ ] **Text packs for the other disc languages** - the PC wording (no memory card or PS2 text) in French, Italian,
+  German and Spanish, as packs over their own base.
+- [ ] **Language choice in the settings menu** - a list of the disc languages and the packs found in `Packs/lang`.
+- [ ] **Separate text and voice languages** - new; voice language from the disc's sets, independent of the text.
 
-## 6. Distribution
+## 6. Game versions
+
+- [ ] **Any release of the game: US, EU (PAL) and Japanese** (the user's request) - new. The port is built for the
+  PAL disc (`SLES-53524`); the US release (`SLUS-21087`) and the Japanese one (to check first that a Japanese PS2
+  release exists, and its serial) would each need their own recompiler
+  configuration (`config/recomp.toml`: function list, entry points, stubs), their own addresses in the override
+  module (every hook checks the words it expects, so a table per release), their own VU program images
+  (`config/vu1_images.txt`, `vu0_images.txt`), and their save name (`BESLES-53524` for the PAL one). The build would
+  detect the release from `SYSTEM.CNF` / the ELF name. Known help: MKSMHook (ermaccer) has US addresses, and the PAL
+  code sits 0x2D0 higher in places. To decide: one runner per release, or one runner with all three compiled in.
+  `tools/mc_import.py --as` already converts a US save.
+
+## 7. Distribution
 
 - [ ] **Discord Rich Presence** - new, in two steps. Talks to the local Discord client over its IPC pipe (no network
   of its own, nothing happens when Discord is not running), from a host thread, never from the game thread. Needs a
