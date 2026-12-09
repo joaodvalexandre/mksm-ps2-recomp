@@ -12,47 +12,27 @@
       <stop offset="0" stop-color="#ffe9b0"/>
       <stop offset="1" stop-color="#e2a24a"/>
     </radialGradient>
-    <clipPath id="tile"><rect width="256" height="256" rx="48"/></clipPath>
   </defs>
   <rect width="256" height="256" rx="48" fill="url(#bg)"/>
-  <g clip-path="url(#tile)">
-    <circle cx="128" cy="108" r="58" fill="url(#moon)" opacity="0.95"/>
-    <!-- the dragon: a body that coils across the sky behind the shrine -->
-    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M-10 118 C28 70 58 62 92 84 C126 106 150 40 192 34" stroke="#7a1d1d" stroke-width="22"/>
-      <path d="M192 34 C214 31 232 44 252 40" stroke="#7a1d1d" stroke-width="14"/>
-      <path d="M252 40 C262 38 270 44 278 40" stroke="#7a1d1d" stroke-width="8"/>
-      <path d="M-10 118 C28 70 58 62 92 84 C126 106 150 40 192 34" stroke="#b83a2a" stroke-width="14"/>
-      <path d="M192 34 C214 31 232 44 252 40" stroke="#b83a2a" stroke-width="8"/>
-      <!-- belly line and scales -->
-      <path d="M-10 124 C26 78 56 70 90 91 C124 113 152 49 192 42" stroke="#e7a34a" stroke-width="2.5" opacity="0.8" stroke-dasharray="3 6"/>
-    </g>
-    <!-- head, at the left, facing the moon -->
-    <g>
-      <path d="M-8 96 C6 80 28 78 40 92 C46 99 44 112 30 116 C14 120 -2 114 -8 108 Z" fill="#b83a2a" stroke="#7a1d1d" stroke-width="3"/>
-      <path d="M26 84 L38 66 L40 86 Z" fill="#e7a34a"/>
-      <path d="M16 82 L22 60 L30 82 Z" fill="#e7a34a"/>
-      <circle cx="24" cy="97" r="4" fill="#ffe9b0"/>
-      <circle cx="25" cy="97" r="1.8" fill="#2a0f14"/>
-      <path d="M40 104 C58 100 70 108 84 104" fill="none" stroke="#e7a34a" stroke-width="2.5" stroke-linecap="round"/>
-      <path d="M38 109 C54 112 62 122 78 120" fill="none" stroke="#e7a34a" stroke-width="2.5" stroke-linecap="round"/>
-    </g>
-    <!-- a claw reaching over the hills at the right -->
-    <path d="M200 38 l10 -14 m-4 18 l12 -10 m-6 16 l12 -6" stroke="#e7a34a" stroke-width="3" stroke-linecap="round" fill="none"/>
-    <!-- distant hills -->
-    <path d="M0 196 C40 168 70 176 100 190 C130 166 170 164 200 184 C225 174 245 180 256 190 L256 256 L0 256 Z" fill="#1a0b0f"/>
-    <!-- shrine: two roofs, columns, steps -->
-    <g fill="url(#gold)">
-      <path d="M60 106 C86 104 108 98 128 80 C148 98 170 104 196 106 L188 116 L68 116 Z"/>
-      <rect x="76" y="116" width="104" height="8"/>
-      <rect x="86" y="124" width="12" height="48"/>
-      <rect x="158" y="124" width="12" height="48"/>
-      <rect x="70" y="144" width="116" height="9"/>
-      <rect x="72" y="172" width="112" height="9"/>
-      <rect x="62" y="181" width="132" height="9"/>
-      <rect x="52" y="190" width="152" height="10"/>
-    </g>
-    <rect x="106" y="153" width="44" height="19" fill="#0d0709"/>
-    <circle cx="128" cy="163" r="6" fill="#c0862b"/>
+  <circle cx="128" cy="104" r="60" fill="url(#moon)" opacity="0.95"/>
+  <!-- distant hills -->
+  <path d="M0 196 C40 168 70 176 100 190 C130 166 170 164 200 184 C225 174 245 180 256 190 L256 256 L0 256 Z" fill="#1a0b0f"/>
+  <!-- shrine: two roofs, columns, steps -->
+  <g fill="url(#gold)">
+    <!-- top roof -->
+    <path d="M60 92 C86 90 108 84 128 66 C148 84 170 90 196 92 L188 102 L68 102 Z"/>
+    <rect x="76" y="102" width="104" height="8"/>
+    <!-- columns -->
+    <rect x="86" y="110" width="12" height="62"/>
+    <rect x="158" y="110" width="12" height="62"/>
+    <!-- lower beam -->
+    <rect x="70" y="134" width="116" height="9"/>
+    <!-- base steps -->
+    <rect x="72" y="172" width="112" height="9"/>
+    <rect x="62" y="181" width="132" height="9"/>
+    <rect x="52" y="190" width="152" height="10"/>
   </g>
+  <!-- inner doorway -->
+  <rect x="106" y="143" width="44" height="29" fill="#0d0709"/>
+  <circle cx="128" cy="154" r="7" fill="#c0862b"/>
 </svg>
