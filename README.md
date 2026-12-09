@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Wu Shi Recomp logo" width="200" height="200">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-white.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-black.png">
+    <img src="assets/logo-black.png" alt="Wu Shi Recomp logo" width="200" height="200">
+  </picture>
 </p>
 
 <h1 align="center">Wu Shi Recomp</h1>
