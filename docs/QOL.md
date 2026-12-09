@@ -39,6 +39,22 @@ keeps the choices; the environment variables stay as overrides for testing.
 
 - [ ] **Remappable controller, keyboard and mouse** (primary and alternate key per action) - new; the keyboard
   mapping is upstream's fixed one. A controls page in the settings menu and the settings file.
+- [ ] **Mouse in the game's menus** (added 2026-12-09, the user's request) - new. Pointer hover highlights an entry,
+  left click accepts, right click goes back, wheel scrolls lists (Load Game, Kontent). The menus are tables of
+  {text id, handler} driven by pad state, so the simplest route is to map the pointer to the same inputs the pad
+  gives: find each menu's entry rectangles (from the draw calls or the tables), move the cursor index on hover and
+  inject cross/circle on click. Needs the window-to-game coordinate mapping (aspect, letterbox, `MKSM_ASPECT`), a
+  visible pointer only while the mouse moves, and care that the mouse never fights the pad or keyboard.
+- [ ] **Controller prompts that follow the controller in use** (added 2026-12-09, the user's request) - new. The
+  game draws PlayStation button icons (cross, circle, square, triangle, L1/R1...) in its HUD, menus and tutorials.
+  Detect the active device (raylib/GLFW gamepad name or SDL mapping: DualShock/DualSense, Xbox, Nintendo Switch,
+  generic, keyboard) and switch the icon set as the player changes device, as modern games do. Needs: the icons
+  found in the game's textures (a texture replacement at upload in the GS backend, section 1, keyed by hash, or the
+  game's own font/sprite sheet), art for each family (drawn by us, never copied from a vendor), and the text
+  prompts ("Press X") that are in the text tables (a text pack per family, or placeholders expanded at draw time).
+  Beware the Nintendo layout: the A/B and X/Y positions are swapped relative to Xbox, so the prompt must follow
+  the physical position of the button the game reads, not the letter. The mapping of the pad to PS2 buttons stays
+  as in the remapping item above.
 - [ ] **Enhanced Camera** (solo play): angle hold, camera speed, smoothed tracking; **recenter** on L3 or the key
   below Esc, rebindable as "Recenter Camera" - new.
 - [ ] **Mouse camera** - new; needs the game's camera (MKSMHook's free camera knows it on the US release; PAL
@@ -48,6 +64,16 @@ keeps the choices; the environment variables stay as overrides for testing.
 
 ## 4. Game modes and content
 
+- [ ] **Online mode** (added 2026-12-09, the user's request) - new, research first, large. The PS2 game has no
+  online play, so everything is new. Ko-op (two players, same campaign) is the natural first target, Versus
+  second. Two designs to weigh: (a) **input-sync / rollback**: both machines run the whole game and exchange only
+  pad inputs (as PCSX2-based netplay and GGPO do); needs a deterministic simulation (the game's fixed step per
+  frame helps; the RNG, the threads of the runtime, the IOP thread and the GS/VIF worker threads must not change
+  the result) and savestates of the EE, VU and IOP RAM for the rollback; (b) **host-client**: one machine runs the
+  game and streams the picture and sound (latency, bandwidth, no determinism needed). Also needed: NAT traversal
+  or relays, lobby and invite codes (a Steam or Discord integration could carry them), desync detection with
+  checksums of RAM per frame, and a spectator-free first version limited to friends. Step one: measure whether two
+  instances fed identical inputs stay identical for minutes (determinism test), which decides between (a) and (b).
 - [ ] **Eight-fighter campaign selection** (single player and Ko-op, from the unlocks) - new; the character select
   table (MKSMHook's select.c has the US side). OpenShao's rules: unlocking Sub-Zero in the campaign adds Baraka and
   Kitana, unlocking Scorpion adds Johnny Cage and Reptile; red koins unlock single Versus fighters; on a locked
@@ -128,6 +154,17 @@ keeps the choices; the environment variables stay as overrides for testing.
   - [ ] **Later, detailed:** the area and room being played (the room manager at 0x5E32C0 holds the current map; the
     room table at 0x4E1260 has its name, as Map Select shows it), the fighter, the mode (Story, Ko-op, Versus,
     Survival); updated a few times a minute at most; a switch in the settings menu.
+- [ ] **Launcher with "Add to Steam"** (added 2026-12-09, the user's request) - new. A small launcher window (or a
+  first-run page) with a button that adds the game to the player's Steam library as a non-Steam game, complete
+  with artwork. How: write the entry into Steam's per-user `userdata/<id>/config/shortcuts.vdf` (a binary VDF:
+  app name, exe, start dir, launch options, tags; the app id is a CRC of exe and name), ask the user to close or
+  restart Steam since it rewrites the file, and copy the images into `userdata/<id>/config/grid/` named by app id:
+  `<id>p.png` (portrait capsule 600x900), `<id>.png` (wide capsule/banner 920x430), `<id>_hero.png` (1920x620),
+  `<id>_logo.png` (transparent logo), `<id>_icon.png`. The artwork must be our own (a banner and logo made for the
+  port; never extracted from the game or copied from the publisher). Back up `shortcuts.vdf` before writing, work
+  from the Steam folder found in the registry, handle several Steam users, and offer the Steam Deck / controller
+  layout (the game should start in Big Picture without the console window). The tool could also live as a script
+  first (`tools/add_to_steam.py`, testable on synthetic VDF files on Linux).
 - [ ] **Launcher** (languages, mods, automatic updates) - new; last. Mods start with the texture packs; a
   settings-recovery path (OpenShao's "Files > Video > Restore") is worth copying.
 - [ ] Movies - last (`MKSM_SKIP_MOVIES=0` plays them, not working yet).
