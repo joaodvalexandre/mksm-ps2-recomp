@@ -150,17 +150,33 @@ if (-not $Reset -and $head.StartsWith($PS2RecompCommit) -and $recorded -eq ($wan
     # place (the sync below removes what a regeneration no longer produces).
     Run 'git' @('-C', $rec, 'clean', '-fdq', '-e', 'out', '-e', 'ps2xRuntime/src/runner', '-e', 'ps2xRuntime/include/ps2_recompiled_functions.h', '-e', 'ps2xRuntime/include/ps2_recompiled_stubs.h')
     Run 'git' @('-C', $rec, 'submodule', 'update', '--init', '--recursive', '--quiet')
+    # The patches go to the index first, then each patched file is written once, with retries: another program that
+    # opens a file just written (a virus scanner, an editor's indexer) made a plain apply fail half way.
     foreach ($patch in $patches) {
         Write-Host ("  applying {0}" -f $patch.Name)
-        Run 'git' @('-C', $rec, 'apply', '--ignore-whitespace', $patch.FullName)
+        Run 'git' @('-C', $rec, 'apply', '--cached', '--ignore-whitespace', $patch.FullName)
     }
+    foreach ($relative in @(git -C $rec diff --cached --name-only --diff-filter=D)) {
+        Remove-Item -LiteralPath (Join-Path $rec $relative) -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($relative in @(git -C $rec diff --cached --name-only --diff-filter=d)) {
+        for ($try = 1; ; $try++) {
+            & git -C $rec checkout-index -f -q -- $relative
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -ge 20) { throw "could not write $relative in $rec" }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    Run 'git' @('-C', $rec, 'reset', '-q')
     $kept = 0
     foreach ($relative in $before.Keys) {
         $path = Join-Path $rec $relative
         if ((Test-Path -LiteralPath $path -PathType Leaf) -and
             (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $before[$relative][0]) {
-            (Get-Item -LiteralPath $path).LastWriteTimeUtc = $before[$relative][1]
-            $kept++
+            for ($try = 1; $try -le 20; $try++) {
+                try { (Get-Item -LiteralPath $path).LastWriteTimeUtc = $before[$relative][1]; $kept++; break }
+                catch { Start-Sleep -Milliseconds 500 } # held for a moment by another program, as above
+            }
         }
     }
     Write-Host ("  {0} patched file(s) unchanged by the reset kept their time stamps" -f $kept)
