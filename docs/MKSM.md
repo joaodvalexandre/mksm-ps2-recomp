@@ -1907,3 +1907,14 @@ all "inferred" items need a Windows trace.
 - **Room re-pass on the current build, first batch** (`roompass.py fullA 0:0-16 1:0-6`, from the save): the 17
   Tombs rooms and 7 Wasteland rooms load and draw correctly (contact sheet checked; one Game Over where the idle
   character died in a fight) and run at 60 frames a second outside the warps' loads.
+
+## 2026-12-09 (cloud): text pack review and `src/text_pack.h`
+
+Cloud task 16. The text pack parsing (`decodePackValue`, `encodePackValue`, `trimmed`, `discLanguageIndex`, and the
+parser half of `loadTextPack`) moved byte for byte into `src/text_pack.h` (`namespace mksm_text`, messages through a
+callback, same texts); `loadTextPack` keeps the file read and the log line. `tools/tests/text_pack_test.cpp`, 51
+checks, passes on Linux (g++ 13, `-Wall -Wextra` clean). Findings (UTF-8 not validated, `\x00`, backslash before a
+non-ASCII character, unknown `[port]` keys and duplicate ids unreported, UTF-16 and CR-only files) are pinned as
+QUIRK tests and written up in `docs/research/2026-12-09-text-pack-review.md`; no behavior changed. Bounds of the
+asset rebuild and of the export were checked and are sound. Not built on Windows: `mksm_overrides.cpp` with the new
+include is untested there.

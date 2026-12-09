@@ -196,7 +196,7 @@ is in the repository; never add any.
    (a warning). `diff <old template> <new template>`: the ids whose text changed (for updating a translation).
    Tests in `tools/tests/` on small synthetic packs written by the test (never game text). Document it in
    `AGENTS.md`'s layout table and in `docs/TRANSLATING.md` ("Checking").
-16. [ ] **Text pack code review and tests.** Review the text pack code in `src/mksm_overrides.cpp` (the functions
+16. [x] **Text pack code review and tests.** Review the text pack code in `src/mksm_overrides.cpp` (the functions
    above, `editTextStrings`, `textLoaded`, `wrappedTextLoader`, `installGameText`, `pickLanguage`) for parsing bugs
    (UTF-8 truncated at the end of a line, `\x` at the end, a BOM, CRLF files, empty values, a `[port]` key that is
    not known), guest-memory bounds and the order of the export. If the parsing functions can move into a header
@@ -204,6 +204,7 @@ is in the repository; never add any.
    batches do not shift) with a standalone test that builds on Linux (`tools/tests/`, plain C++17 and CMake or a
    one-line compiler call), do it, keeping the behavior byte for byte; otherwise write the findings to
    `docs/research/2026-12-10-text-pack-review.md`. Mark anything that needs a Windows run.
+   (done 2026-12-09, cloud, branch `cloud/2026-12-09-text-pack-review`: `src/text_pack.h`, `tools/tests/text_pack_test.cpp`, `docs/research/2026-12-09-text-pack-review.md`.)
 17. [ ] **What is PAL-specific in the port (research for "any release").** The owner wants the US (`SLUS-21087`),
    PAL (`SLES-53524`) and, if it exists, Japanese releases to work (`docs/QOL.md` section 6). List everything tied to
    the PAL ELF: in `src/mksm_overrides.cpp` every address and expected word (group them by feature: movies, text,

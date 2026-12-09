@@ -19,6 +19,7 @@
 #include "runtime/gs/gs_types.h"
 #include "ps2_host_aspect.h"
 #include "ps2_frame_counter.h"
+#include "text_pack.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -231,8 +232,12 @@ namespace
     constexpr uint32_t kLanguageAddress = 0x004E5C08u;   // the disc set in use
     constexpr uint32_t kPickLanguageAddress = 0x00227378u; // returns the disc set from the system language
     constexpr uint32_t kPickLanguageFirstWords[2] = {0x27BDFFF0u, 0xFFBF0000u};
-    constexpr const char *kDiscLanguages[] = {"en", "fr", "it", "de", "es"};
-    constexpr const char *kDiscLanguageNames[] = {"English", "French", "Italian", "German", "Spanish"};
+    using mksm_text::decodePackValue;
+    using mksm_text::discLanguageIndex;
+    using mksm_text::encodePackValue;
+    using mksm_text::kDiscLanguageNames;
+    using mksm_text::kDiscLanguages;
+    using mksm_text::TextPack;
 
     struct TextLoader
     {
@@ -261,16 +266,6 @@ namespace
          std::size(kGameTextReplacements), "game text", "text", nullptr},
     };
 
-    // A text pack, read from MKSM_LANGUAGE's file. Strings are kept in the game's encoding (one byte a character,
-    // Latin-1).
-    struct TextPack
-    {
-        std::string code;
-        std::filesystem::path path;
-        int base = 0; // the disc set under it
-        std::map<uint32_t, std::string> strings[2]; // by loader
-        std::map<std::string, std::string> port;
-    };
     std::unique_ptr<TextPack> g_textPack;
     int g_forcedLanguage = -1; // the disc set MKSM_LANGUAGE picks, -1 for the game's own choice
     bool g_pcWording = true;
@@ -280,122 +275,6 @@ namespace
     uint32_t g_portTextBase = 0;  // the id of the first port string, 0 until the game text is loaded
     uint32_t g_deleteTitle = 0;   // the strings the save deletion shows, 0 until the game text is loaded
     uint32_t g_deleteFooter = 0;
-
-    int discLanguageIndex(const std::string &code)
-    {
-        std::string lower;
-        for (char c : code)
-            lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        for (size_t i = 0; i < std::size(kDiscLanguages); ++i)
-            if (lower == kDiscLanguages[i])
-                return static_cast<int>(i);
-        return -1;
-    }
-
-    // A value of a text pack line: UTF-8 with the escapes \n (new line), \t, \s (a space, for the first and last
-    // ones), \\ and \xHH (a byte of the game's encoding), into the game's Latin-1. Typographic quotes, dashes and the
-    // ellipsis become their ASCII forms; anything else outside Latin-1 becomes "?".
-    std::string decodePackValue(const std::string &value, const std::string &where)
-    {
-        std::string out;
-        bool warned = false;
-        for (size_t i = 0; i < value.size();)
-        {
-            const unsigned char c = static_cast<unsigned char>(value[i]);
-            if (c == '\\' && i + 1 < value.size())
-            {
-                const char e = value[i + 1];
-                i += 2;
-                if (e == 'n')
-                    out += '\n';
-                else if (e == 't')
-                    out += '\t';
-                else if (e == 's')
-                    out += ' ';
-                else if (e == '\\')
-                    out += '\\';
-                else if (e == 'x' && i + 2 <= value.size() && std::isxdigit(static_cast<unsigned char>(value[i])) &&
-                         std::isxdigit(static_cast<unsigned char>(value[i + 1])))
-                {
-                    out += static_cast<char>(std::stoul(value.substr(i, 2), nullptr, 16));
-                    i += 2;
-                }
-                else
-                {
-                    out += '\\';
-                    out += e;
-                }
-                continue;
-            }
-            uint32_t codePoint = c;
-            size_t length = 1;
-            if (c >= 0xF0u && i + 3 < value.size())
-                codePoint = ((c & 0x07u) << 18) | ((value[i + 1] & 0x3Fu) << 12) | ((value[i + 2] & 0x3Fu) << 6) |
-                            (value[i + 3] & 0x3Fu), length = 4;
-            else if (c >= 0xE0u && i + 2 < value.size())
-                codePoint = ((c & 0x0Fu) << 12) | ((value[i + 1] & 0x3Fu) << 6) | (value[i + 2] & 0x3Fu), length = 3;
-            else if (c >= 0xC0u && i + 1 < value.size())
-                codePoint = ((c & 0x1Fu) << 6) | (value[i + 1] & 0x3Fu), length = 2;
-            i += length;
-            if (codePoint == 0x2018u || codePoint == 0x2019u)
-                out += '\'';
-            else if (codePoint == 0x201Cu || codePoint == 0x201Du)
-                out += '"';
-            else if (codePoint == 0x2013u || codePoint == 0x2014u)
-                out += '-';
-            else if (codePoint == 0x2026u)
-                out += "...";
-            else if (codePoint <= 0xFFu && codePoint != 0u)
-                out += static_cast<char>(codePoint);
-            else
-            {
-                out += '?';
-                if (!warned)
-                    std::fprintf(stderr, "[mksm-text] %s: a character outside Latin-1 became \"?\"\n", where.c_str());
-                warned = true;
-            }
-        }
-        return out;
-    }
-
-    std::string encodePackValue(const std::string &text)
-    {
-        std::string out;
-        for (size_t i = 0; i < text.size(); ++i)
-        {
-            const unsigned char c = static_cast<unsigned char>(text[i]);
-            if (c == '\n')
-                out += "\\n";
-            else if (c == '\t')
-                out += "\\t";
-            else if (c == '\\')
-                out += "\\\\";
-            else if (c == ' ' && (i == 0 || i + 1 == text.size()))
-                out += "\\s";
-            else if (c < 0x20u)
-            {
-                char hex[8];
-                std::snprintf(hex, sizeof(hex), "\\x%02X", c);
-                out += hex;
-            }
-            else if (c < 0x80u)
-                out += static_cast<char>(c);
-            else
-            {
-                out += static_cast<char>(0xC0u | (c >> 6));
-                out += static_cast<char>(0x80u | (c & 0x3Fu));
-            }
-        }
-        return out;
-    }
-
-    std::string trimmed(const std::string &s)
-    {
-        const size_t first = s.find_first_not_of(" \t\r");
-        if (first == std::string::npos)
-            return {};
-        return s.substr(first, s.find_last_not_of(" \t\r") - first + 1u);
-    }
 
     bool loadTextPack(const std::filesystem::path &path, const std::string &code)
     {
@@ -407,73 +286,11 @@ namespace
         for (size_t n; (n = std::fread(buffer, 1, sizeof(buffer), file)) > 0;)
             content.append(buffer, n);
         std::fclose(file);
-        if (content.compare(0, 3, "\xEF\xBB\xBF") == 0)
-            content.erase(0, 3);
 
-        auto pack = std::make_unique<TextPack>();
-        pack->code = code;
-        pack->path = path;
-        int section = -1; // -1 the header, 0 system, 1 text, 2 port
-        unsigned lineNumber = 0, strings = 0;
-        for (size_t start = 0; start < content.size();)
-        {
-            size_t end = content.find('\n', start);
-            if (end == std::string::npos)
-                end = content.size();
-            const std::string line = trimmed(content.substr(start, end - start));
-            start = end + 1u;
-            ++lineNumber;
-            if (line.empty() || line[0] == '#')
-                continue;
-            const std::string where = path.filename().string() + ":" + std::to_string(lineNumber);
-            if (line[0] == '[')
-            {
-                section = line == "[system]" ? 0 : line == "[text]" ? 1 : line == "[port]" ? 2 : -2;
-                if (section == -2)
-                    std::fprintf(stderr, "[mksm-text] %s: unknown section %s, skipped\n", where.c_str(), line.c_str());
-                continue;
-            }
-            const size_t equals = line.find('=');
-            if (equals == std::string::npos)
-            {
-                std::fprintf(stderr, "[mksm-text] %s: no \"=\", line skipped\n", where.c_str());
-                continue;
-            }
-            const std::string key = trimmed(line.substr(0, equals));
-            const std::string value = decodePackValue(trimmed(line.substr(equals + 1u)), where);
-            if (section == -1)
-            {
-                if (key == "base")
-                {
-                    pack->base = discLanguageIndex(value);
-                    if (pack->base < 0)
-                    {
-                        std::fprintf(stderr, "[mksm-text] %s: base \"%s\" is not en, fr, it, de or es; en used\n",
-                                     where.c_str(), value.c_str());
-                        pack->base = 0;
-                    }
-                }
-                continue; // language, name, author...: for the reader
-            }
-            if (section == 2)
-            {
-                pack->port[key] = value;
-                ++strings;
-                continue;
-            }
-            if (section < 0)
-                continue;
-            char *after = nullptr;
-            const unsigned long id = std::strtoul(key.c_str(), &after, 10);
-            if (key.empty() || *after != '\0' || id > 0xFFFFu)
-            {
-                std::fprintf(stderr, "[mksm-text] %s: \"%s\" is not a string number, skipped\n", where.c_str(), key.c_str());
-                continue;
-            }
-            pack->strings[section == 0 ? kSystemLoader : kGameTextLoader][static_cast<uint32_t>(id)] = value;
-            ++strings;
-        }
-        std::fprintf(stderr, "[mksm] text pack %s: %u strings over the %s text (%s)\n", code.c_str(), strings,
+        auto pack = std::make_unique<TextPack>(mksm_text::parseTextPack(
+            std::move(content), path.filename().string(), code,
+            [](const std::string &message) { std::fprintf(stderr, "%s\n", message.c_str()); }));
+        std::fprintf(stderr, "[mksm] text pack %s: %u strings over the %s text (%s)\n", code.c_str(), pack->count,
                      kDiscLanguageNames[pack->base], path.string().c_str());
         g_textPack = std::move(pack);
         return true;
