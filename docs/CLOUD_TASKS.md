@@ -187,7 +187,7 @@ in `src/mksm_overrides.cpp` (`loadTextPack`, `decodePackValue`, `encodePackValue
 list of features for later is `docs/QOL.md` (a pt-PT translation, any release US/EU/JPN). No pack and no game text
 is in the repository; never add any.
 
-15. [ ] **A text pack checker (`tools/text_pack.py`).** Python 3, standard library only. `check <pack> [--base
+15. [x] **A text pack checker (`tools/text_pack.py`).** Python 3, standard library only. `check <pack> [--base
    <exported template>]`: parse a pack exactly as `loadTextPack` / `decodePackValue` do (sections `[system]`,
    `[text]`, `[port]`, header `language` / `base`, escapes `\n \t \s \\ \xHH`, UTF-8 to Latin-1 with the same
    typographic replacements); report lines without `=`, unknown sections, bad numbers, ids past the base's count,

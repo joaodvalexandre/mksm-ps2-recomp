@@ -72,3 +72,20 @@ delete_label = * Apagar
 
 Look at each screen in the game: a letter the font does not have shows as a gap or a wrong glyph. Which accented
 letters the font has is recorded in `docs/MKSM.md` (text packs).
+
+Before running the game, check the pack with the tool (Python 3, nothing to install):
+
+```
+python tools\text_pack.py check Packs\lang\pt-PT.txt --base Packs\lang\en-export.txt
+```
+
+`--base` is the template exported from the same disc language (step 1). It reports, with the line number:
+
+- errors (exit code 1): a line without `=`, an unknown section, a string number that is not 0-65535 or is not in the
+  base, a character that becomes `?`, an unknown `base`, a `%d` / `%s` sequence that differs from the base's;
+- warnings: a letter the font lacks (ã õ Ã Õ « » º ª), an unknown `[port]` key, an id defined twice, a string much
+  longer than the base's (it may not fit its box). `--strict` makes warnings fail too.
+
+To update a translation after the game text changed, export a new template and run
+`python tools\text_pack.py diff old-template.txt new-template.txt`: it lists the ids that were added, removed or
+changed.
