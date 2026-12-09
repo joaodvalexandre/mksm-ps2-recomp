@@ -1,0 +1,154 @@
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+index 9b89217..e053f9f 100644
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -350,6 +350,14 @@ public:
+     // TODO remove this later need to update all tests
+     bool registerFunction(uint32_t address, RecompiledFunction func);
+     RecompiledFunction lookupFunction(uint32_t address);
++    // MKSM: wraps the generated function at `start` together with its resume entries. A function suspended at a call
++    // is resumed through the table slot of the instruction after the call, which holds the same generated function, so
++    // replaceFunction(start, ...) alone would skip the wrapper after a resume. Replaces the slot at `start` and every
++    // slot in (start, end) that holds the same function, and stores that function in *original when given (no
++    // dispatch side effects). Returns the number of slots replaced, 0 when nothing was done (no function at `start`,
++    // `start` outside the table, a null wrapper or end <= start).
++    size_t replaceFunctionWithResumes(uint32_t start, uint32_t end, RecompiledFunction wrapper,
++                                      RecompiledFunction *original = nullptr);
+     bool hasFunction(uint32_t address) const;
+     bool dispatchGuestBranch(uint8_t *rdram,
+                              R5900Context *ctx,
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index a2a52b7..c04c47d 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1470,6 +1470,41 @@ bool PS2Runtime::replaceFunction(uint32_t address, RecompiledFunction func)
+     return true;
+ }
+ 
++// MKSM: see the declaration in ps2_runtime.h
++size_t PS2Runtime::replaceFunctionWithResumes(uint32_t start, uint32_t end, RecompiledFunction wrapper,
++                                              RecompiledFunction *original)
++{
++    uint32_t first = 0u;
++    if (wrapper == nullptr || end <= start || !generatedFunctionTableSlot(start, first))
++    {
++        return 0u;
++    }
++    const RecompiledFunction owner = g_ps2RecompiledFunctionTable[first];
++    if (owner == nullptr)
++    {
++        return 0u;
++    }
++    if (original != nullptr)
++    {
++        *original = owner;
++    }
++    size_t replaced = 0u;
++    for (uint64_t address = start; address < end; address += 4u)
++    {
++        uint32_t slot = 0u;
++        if (!generatedFunctionTableSlot(static_cast<uint32_t>(address), slot))
++        {
++            break;
++        }
++        if (g_ps2RecompiledFunctionTable[slot] == owner)
++        {
++            g_ps2RecompiledFunctionTable[slot] = wrapper;
++            ++replaced;
++        }
++    }
++    return replaced;
++}
++
+ bool PS2Runtime::registerFunction(uint32_t address, RecompiledFunction func)
+ {
+     return replaceFunction(address, func);
+diff --git a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
+index 0b881bc..9831aea 100644
+--- a/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
++++ b/ps2xTest/src/ps2_runtime_interrupt_tests.cpp
+@@ -196,6 +196,45 @@ namespace
+         runtime->requestStop();
+     }
+ 
++    // MKSM: a wrapped function that suspends at a call and is resumed through its resume entry
++    constexpr uint32_t kWrapStartPc = 0x00160600u;
++    constexpr uint32_t kWrapResumePc = 0x00160610u;
++    constexpr uint32_t kWrapEndPc = 0x00160620u;
++    PS2Runtime::RecompiledFunction g_wrapOriginal = nullptr;
++    int g_wrapOriginalStarts = 0;
++    int g_wrapOriginalResumes = 0;
++    int g_wrapperCalls = 0;
++    int g_wrapperAfter = 0;
++
++    void wrapOriginalFunction(uint8_t *, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        if (ctx->pc == kWrapStartPc)
++        {
++            ++g_wrapOriginalStarts;
++            ctx->pc = kWrapResumePc;
++            EeScheduler &scheduler = runtime->eeScheduler();
++            scheduler.waitVSync(scheduler.currentVSyncTick());
++            return;
++        }
++        ++g_wrapOriginalResumes;
++        ctx->pc = 0u;
++        runtime->requestStop();
++    }
++
++    void wrapNeighborFunction(uint8_t *, R5900Context *, PS2Runtime *)
++    {
++    }
++
++    void wrapperFunction(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        ++g_wrapperCalls;
++        g_wrapOriginal(rdram, ctx, runtime);
++        if (ctx->pc == 0u)
++        {
++            ++g_wrapperAfter;
++        }
++    }
++
+     constexpr uint32_t kSpinningGuestPc = 0x00160300u;
+     std::atomic<bool> g_spinSawVSync{false};
+     std::chrono::steady_clock::time_point g_spinStart{};
+@@ -707,6 +746,38 @@ void register_ps2_runtime_interrupt_tests()
+         // cycles per checkpoint, so the VBlank deadline would be reached minutes of host time late and a game
+         // waiting for its vsync callback (which wakes its worker threads) would wait forever. The EE clock catches
+         // up with the host clock at checkpoints.
++        tc.Run("replaceFunctionWithResumes wraps a suspended function's resume entry too", [](TestCase &t)
++        {
++            TestEnv env;
++            t.IsTrue(env.runtime.memory().initialize(), "runtime memory initialize should succeed");
++            env.runtime.registerFunction(kWrapStartPc, wrapOriginalFunction);
++            env.runtime.registerFunction(kWrapResumePc, wrapOriginalFunction);
++            env.runtime.registerFunction(kWrapEndPc, wrapNeighborFunction);
++
++            PS2Runtime::RecompiledFunction original = nullptr;
++            t.Equals(env.runtime.replaceFunctionWithResumes(kWrapStartPc, kWrapEndPc, wrapperFunction, &original),
++                     static_cast<size_t>(2), "the start and the resume entry are replaced");
++            g_wrapOriginal = original;
++            t.IsTrue(original == wrapOriginalFunction, "the original function is reported");
++            t.IsTrue(env.runtime.lookupFunction(kWrapResumePc) == wrapperFunction, "the resume entry is wrapped");
++            t.IsTrue(env.runtime.lookupFunction(kWrapEndPc) == wrapNeighborFunction, "the next function is untouched");
++            t.Equals(env.runtime.replaceFunctionWithResumes(0x00170000u, 0x00170010u, wrapperFunction),
++                     static_cast<size_t>(0), "no function, nothing replaced");
++            t.Equals(env.runtime.replaceFunctionWithResumes(kWrapStartPc, kWrapStartPc, wrapperFunction),
++                     static_cast<size_t>(0), "an empty range replaces nothing");
++
++            g_wrapOriginalStarts = g_wrapOriginalResumes = g_wrapperCalls = g_wrapperAfter = 0;
++            R5900Context mainContext{};
++            mainContext.pc = kWrapStartPc;
++            env.runtime.eeScheduler().reset(env.rdram.data(), mainContext);
++            env.runtime.eeScheduler().run();
++
++            t.Equals(g_wrapOriginalStarts, 1, "the original ran once from its start");
++            t.Equals(g_wrapOriginalResumes, 1, "the original was resumed once");
++            t.Equals(g_wrapperCalls, 2, "the wrapper ran at the start and again at the resume");
++            t.Equals(g_wrapperAfter, 1, "the wrapper's after code ran once, when the function finished");
++        });
++
+         tc.Run("a guest loop that spends host time still receives the VBlank", [](TestCase &t)
+         {
+             TestEnv env;

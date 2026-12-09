@@ -1962,3 +1962,16 @@ A four-run table (monitor x volume) and the logs to read are in `docs/research/2
   release and no demo disc found; Australian release assumed to be the PAL disc. Release dates disagree between
   sources. Redump, MobyGames and GameFAQs pages could not be read from the cloud. Whether the Greatest Hits and
   German ELFs equal the others is unknown: it needs a hash of the discs.
+
+## 2026-12-09 (cloud): wrapping a function with its resume entries, `patches/0075`
+
+- Cause of the late "after" code (found by the review): the generated function table has a slot for every
+  instruction; a function suspended at a call is resumed through the slot of the instruction after the call, which
+  still holds the original generated function. `replaceFunction(start, ...)` replaces one slot only.
+- Added `PS2Runtime::replaceFunctionWithResumes(start, end, wrapper, &original)`: replaces the slot at `start` and
+  every slot in `(start, end)` that holds the same function, returns the number of slots replaced (0 when nothing
+  was done), and reports the original without `lookupFunction`'s dispatch-history side effect and its error log.
+  It is the same logic as `installGuestHook` in `src/mksm_overrides.cpp`.
+- Test (`ps2xTest`, PS2RuntimeInterrupt): a function suspends in a VSync wait with `pc` at its resume entry; after
+  the call the wrapper runs at the start and again at the resume, and its after code runs once; the next function
+  is untouched. ps2x_tests 538/538, the three IOP suites pass on Linux. `src/` is not changed (needs the game).
