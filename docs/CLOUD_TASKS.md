@@ -211,6 +211,8 @@ is in the repository; never add any.
    `vu1_runtime.cpp` and `config/vu1_images.txt` / `vu0_images.txt`, `config/recomp.toml`, the save name, the
    scripts. Propose a design: a per-release address table (a struct of addresses per release, picked at start by
    the ELF name or a hash), how `scripts/build.ps1` would pick the configuration, and what the US release needs that
-   the notes already know (MKSMHook's US addresses, the PAL code 0x2D0 higher in places: `docs/MKSM.md`). Check
-   from public sources whether a Japanese PS2 release exists (title, serial) and say how sure that is. Write
+   the notes already know (MKSMHook's US addresses, the PAL code 0x2D0 higher in places: `docs/MKSM.md`). From
+   public sources, list every PS2 release of the game (regions, reprints such as Greatest Hits or Platinum, demo
+   discs) with its serial and, where known, whether it is the same build as another; check whether a Japanese
+   release exists; say how sure each entry is (`docs/QOL.md` section 6, "every PS2 version"). Write
    `docs/research/2026-12-10-release-support.md`. No code change in `src/` (it cannot be tested without the game).
