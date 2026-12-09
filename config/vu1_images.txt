@@ -1,4 +1,4 @@
-# The VU1 programs of SLES_535.24 (Mortal Kombat: Shaolin Monks, PAL) for tools/vu1gen: addresses only, no game data.
+# The VU1 programs of SLES_535.24 (MKSM, PAL) for tools/vu1gen: addresses only, no game data.
 #
 # The game uploads VU1 code with one routine (EE 0x23E0A0) that always sends 16 KB (2048 pairs) from the address it is
 # given to micro address 0. An image is therefore a program's own code followed by whatever comes next in the ELF, and

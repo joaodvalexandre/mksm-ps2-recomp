@@ -1,4 +1,4 @@
-# The VU0 programs of SLES_535.24 (Mortal Kombat: Shaolin Monks, PAL) for tools/vu1gen: addresses only, no game data.
+# The VU0 programs of SLES_535.24 (MKSM, PAL) for tools/vu1gen: addresses only, no game data.
 #
 # The game assembles VU0 micro memory (4 KB, 512 pairs) from several uploads, and the translated code is selected at
 # run time by comparing the whole 4 KB with these images. The grammar is the one of config/vu1_images.txt with:

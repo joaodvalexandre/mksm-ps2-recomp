@@ -149,7 +149,7 @@ keeps the choices; the environment variables stay as overrides for testing.
 - [ ] **Discord Rich Presence** - new, in two steps. Talks to the local Discord client over its IPC pipe (no network
   of its own, nothing happens when Discord is not running), from a host thread, never from the game thread. Needs a
   Discord application (its ID, name and icon come from the Discord developer portal).
-  - [ ] **First, simple:** "Playing Mortal Kombat: Shaolin Monks" with the game's icon and the time played, set once
+  - [ ] **First, simple:** "Playing MKSM" with the game's icon and the time played, set once
     at start.
   - [ ] **Later, detailed:** the area and room being played (the room manager at 0x5E32C0 holds the current map; the
     room table at 0x4E1260 has its name, as Map Select shows it), the fighter, the mode (Story, Ko-op, Versus,

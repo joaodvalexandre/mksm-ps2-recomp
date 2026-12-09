@@ -1,7 +1,8 @@
-# Mortal Kombat: Shaolin Monks (PAL) — PS2 static recompilation
+# Warrior Shrine
 
-An attempt to run *Mortal Kombat: Shaolin Monks* (PlayStation 2, PAL release `SLES-53524`) natively on Windows by
-static recompilation of its MIPS executable to C++ with [PS2Recomp](https://github.com/ran-j/PS2Recomp).
+Static recompilation of *MKSM* (PlayStation 2, PAL release `SLES-53524`) to run it natively on Windows: its MIPS
+executable is translated to C++ with [PS2Recomp](https://github.com/ran-j/PS2Recomp). An unofficial fan project, not
+affiliated with or endorsed by the game's publisher or developers.
 
 **Status: the front end runs at 60 fps and the first level is reached; 3D runs at 30 to 60 fps with the right
 picture, and the game has sound.** The project restarted on 2026-11-03 on upstream PS2Recomp. The PAL build boots,

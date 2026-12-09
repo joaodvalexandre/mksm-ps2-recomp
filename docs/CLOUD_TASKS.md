@@ -102,8 +102,7 @@ a finding and no fix is a good result.
 6. [x] **Discord Rich Presence, first step** (cloud run 2026-12-07: `patches/0067`, `src/z_discord_presence.cpp`) (`docs/QOL.md`, section 6). A small host-side client for Discord's
    local IPC (Windows named pipe `\\.\pipe\discord-ipc-0` to `-9`; framing: little-endian opcode and length, then
    JSON; handshake opcode 0 with `{"v":1,"client_id":...}`, then `SET_ACTIVITY` frames), on a thread of its own,
-   never blocking the game, silent when Discord is not running. First step only: "Playing Mortal Kombat: Shaolin
-   Monks", the time played. Off unless `MKSM_DISCORD_APP_ID=<id>` is set (the owner will create the Discord
+   never blocking the game, silent when Discord is not running. First step only: "Playing MKSM", the time played. Off unless `MKSM_DISCORD_APP_ID=<id>` is set (the owner will create the Discord
    application and give the id). Put it in `src/` (a new file that sorts after `sub_*`, see `AGENTS.md`) or as a
    runtime patch, whichever fits the rules better; unit-test the framing and the JSON (no Discord needed). The
    area/room in the presence comes later (the room manager `0x5E32C0`, room table `0x4E1260`, see `MKSM_TRACE_ROOM`).

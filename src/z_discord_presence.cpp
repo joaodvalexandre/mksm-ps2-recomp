@@ -1,4 +1,4 @@
-// Discord Rich Presence, first step (docs/QOL.md, section 6): "Playing Mortal Kombat: Shaolin Monks" and the time
+// Discord Rich Presence, first step (docs/QOL.md, section 6): "Playing MKSM" and the time
 // played, shown by the local Discord client. Host side only: a thread of its own talks to Discord's IPC pipe
 // (runtime/ps2_discord_rpc.h, patches/0067), never blocking the game, silent when Discord is not running.
 //
@@ -27,14 +27,14 @@ namespace
             if (!id || !*id)
                 return;
             ps2_discord_rpc::Activity activity;
-            activity.details = "Playing Mortal Kombat: Shaolin Monks";
+            activity.details = "Playing MKSM";
             activity.startUnix = std::chrono::duration_cast<std::chrono::seconds>(
                                      std::chrono::system_clock::now().time_since_epoch())
                                      .count();
             if (const char *image = std::getenv("MKSM_DISCORD_LARGE_IMAGE"))
             {
                 activity.largeImage = image;
-                activity.largeText = "Mortal Kombat: Shaolin Monks";
+                activity.largeText = "MKSM";
             }
             client = std::make_unique<ps2_discord_rpc::Client>(id, activity);
             client->start();

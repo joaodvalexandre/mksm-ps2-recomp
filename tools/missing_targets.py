@@ -11,7 +11,7 @@ targets are dynamic. Fix a reported target with an entry point in config/recomp.
 function the runtime implements, a stub binding at the same address).
 
 --data-pointers scans the data sections (.data, .rodata...) for words that point into .text but at no registered
-address. In Shaolin Monks most of them are the pc_begin of .eh_frame records (the unwind tables, linked into .data);
+address. In MKSM most of them are the pc_begin of .eh_frame records (the unwind tables, linked into .data);
 the rest are function pointers of vtables and callback tables, which the game calls with jalr: an unregistered one
 stops the game thread just the same. Only pointers that look like a function start are listed: the target allocates a
 stack frame (addiu $sp, $sp, -n) or follows a return (jr $ra and its delay slot, then up to three words of nop
@@ -87,7 +87,7 @@ def load_sections(path):
 
 
 def load_text(path):
-    # The code is .text when the ELF has section headers (Shaolin Monks has one segment for code and data).
+    # The code is .text when the ELF has section headers (MKSM has one segment for code and data).
     for name, vaddr, contents, _ in load_sections(path):
         if name == '.text':
             return vaddr, contents

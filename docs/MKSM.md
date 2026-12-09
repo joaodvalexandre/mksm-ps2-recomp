@@ -1,4 +1,4 @@
-# Research log: Mortal Kombat: Shaolin Monks (PAL, SLES-53524)
+# Research log: MKSM (PAL, SLES-53524)
 
 Everything tried, with its result, newest entries at the bottom. Addresses are those of `SLES_535.24` unless
 marked otherwise. Do not delete findings; correct them when they turn out to be wrong.
@@ -445,8 +445,7 @@ independent of that runtime:
   thread), so the game's sample uploads never reach SDRDRV.IRX; CRI ADX music streams through LIBSD's block transfers
   on the IOP. Sound needs an SPU2 in ps2xIOP (sound RAM, DMA, 48 ADPCM voices with envelopes and pitch, mixing,
   48 kHz host stream), like the archived port's native sound engine, plus un-stubbing libsdr: left for later.
-- **Window title** (`patches/0023-window-title-game-name.patch`). The override names the window "Mortal Kombat: Shaolin
-  Monks | frame <n> | <fps> fps" (displayed frames and their rate, `patches/0003`).
+- **Window title** (`patches/0023-window-title-game-name.patch`). The override names the window "MKSM | frame <n> | <fps> fps" (displayed frames and their rate, `patches/0003`).
 - **BC2F/BC2T** (`patches/0024-bc2-tests-vu1-busy.patch`, test in the code generator tests; needs `-Regenerate`). The
   recompiler tested the Z flag of the VU0 STATUS register for the COP2 branch condition; on the console (and in PCSX2)
   it is VU1 busy (VPU-STAT bit 8). The game's wait-for-VU1 loop at `0x24EA10` (`sub_0024E910`) spun forever once a
@@ -1503,8 +1502,7 @@ scene with the characters from about 60 s; profiles with `MKSM_PROFILE=host`, wh
   `\\?\pipe\discord-ipc-0..9`; on Linux a unix socket, which is what lets the tests use a fake Discord) and a `Client`
   on a thread of its own: connect, handshake, wait for READY, set the activity, answer PING with PONG, reconnect every
   15 s when Discord is not there, `stop()` interrupts a blocked read. `src/z_discord_presence.cpp` starts it from a
-  static object when `MKSM_DISCORD_APP_ID=<id>` is set (unset: nothing starts). Activity: "Playing Mortal Kombat:
-  Shaolin Monks" plus the elapsed time since start; `MKSM_DISCORD_LARGE_IMAGE=<asset key>` adds the large image.
+  static object when `MKSM_DISCORD_APP_ID=<id>` is set (unset: nothing starts). Activity: "Playing MKSM" plus the elapsed time since start; `MKSM_DISCORD_LARGE_IMAGE=<asset key>` adds the large image.
 - **Tests** (`PS2DiscordRpc`, Linux): frame bytes and header decoding, JSON escaping, handshake and activity JSON
   (exact strings), a fake Discord on a unix socket (handshake, READY, SET_ACTIVITY, PING/PONG), no Discord (silent, stop
   returns at once), stop while blocked waiting for READY.
@@ -1907,3 +1905,11 @@ all "inferred" items need a Windows trace.
 - **Room re-pass on the current build, first batch** (`roompass.py fullA 0:0-16 1:0-6`, from the save): the 17
   Tombs rooms and 7 Wasteland rooms load and draw correctly (contact sheet checked; one Game Over where the idle
   character died in a fight) and run at 60 frames a second outside the warps' loads.
+
+## 2026-12-09 - the project is called Warrior Shrine
+
+- The repository is `joaodvalexandre/warrior-shrine` (was `mksm-ps2-recomp`; GitHub redirects the old address). The game is
+  called MKSM in the README, the docs, the window title and the Discord presence text, so the project name carries no
+  trademark of the game. The `MKSM_*` environment variables, the `mksm-*` log tags and the `patches/` files keep their
+  names (renaming them would break scripts and the patch series). The disc image file name in the log and the override
+  registration label in `src/mksm_overrides.cpp` still spell the full title and were left as they are.

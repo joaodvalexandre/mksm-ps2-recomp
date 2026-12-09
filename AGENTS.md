@@ -1,6 +1,6 @@
 # Guide for agents and contributors
 
-Port of *Mortal Kombat: Shaolin Monks* (PS2, PAL `SLES-53524`) by static recompilation with upstream
+Port of *MKSM* (PS2, PAL `SLES-53524`) by static recompilation with upstream
 [PS2Recomp](https://github.com/ran-j/PS2Recomp), used as a pinned submodule. The repository holds only what is
 specific to the game: its recompiler configuration, its override module, a few small recompiler patches, the
 scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and no generated code are committed.

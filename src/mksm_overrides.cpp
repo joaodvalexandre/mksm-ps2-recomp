@@ -1,4 +1,4 @@
-// Game override module for Mortal Kombat: Shaolin Monks (PAL, SLES-53524), compiled into ps2EntryRunner next to the
+// Game override module for MKSM (PAL, SLES-53524), compiled into ps2EntryRunner next to the
 // generated code (scripts\build.ps1 copies src\*.cpp into PS2Recomp\ps2xRuntime\src\runner).
 //
 // The runtime applies it when the booted ELF is named SLES_535.24 and its entry point is 0x0011C038. Everything
@@ -655,7 +655,7 @@ namespace
             return;
         }
         std::fprintf(file,
-                     "# Mortal Kombat: Shaolin Monks, PC port: text pack (UTF-8). See docs/TRANSLATING.md.\n"
+                     "# MKSM, PC port: text pack (UTF-8). See docs/TRANSLATING.md.\n"
                      "# Exported from the %s text%s. One string a line: <number> = <text>; \\n is a new line, \\s a space\n"
                      "# at either end. In the font \"=\" is the Cross button, \"~\" Triangle, \"*\" Square, \"|\" Circle.\n"
                      "language = %s\n"
@@ -2476,7 +2476,7 @@ namespace
         // of logs/run.log is lost when scripts/run.cmd stops the game.
         std::setvbuf(stdout, nullptr, _IONBF, 0);
         // The window title: the game's name, the displayed frames and the frame rate (patches/0003, 0023).
-        ps2_frame_counter::titleName() = "Mortal Kombat: Shaolin Monks";
+        ps2_frame_counter::titleName() = "MKSM";
         // The runtime's own guest allocations (SIF command packets, GS upload packets...) go below the ELF, which
         // loads at 0x100000: the heap SetupHeap names is the one the game's own malloc manages (patches/0020).
         runtime.setPrivateGuestHeap(0x000A0000u, 0x00100000u);
@@ -2508,7 +2508,7 @@ namespace
         startDisplayTrace(runtime);
         startRoomTrace(runtime);
         startThreadWatch(runtime);
-        std::fprintf(stderr, "[mksm] overrides applied: Mortal Kombat: Shaolin Monks (SLES-53524)\n");
+        std::fprintf(stderr, "[mksm] overrides applied: MKSM (SLES-53524)\n");
     }
 }
 
