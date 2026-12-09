@@ -1986,3 +1986,27 @@ non-ASCII character, unknown `[port]` keys and duplicate ids unreported, UTF-16 
 QUIRK tests and written up in `docs/research/2026-12-09-text-pack-review.md`; no behavior changed. Bounds of the
 asset rebuild and of the export were checked and are sound. Not built on Windows: `mksm_overrides.cpp` with the new
 include is untested there.
+
+## 2026-12-10 - the rename and the cloud runs of 2026-12-09 merged, checked on Windows
+
+- **Merged into `vu1-native`**: `rename/warrior-shrine` (the project is Wu Shi Recomp, the logos in `assets/`) and
+  the cloud branches of tasks 12 to 17: `tools/save_tool.py`, `tools/text_pack.py`, `patches/0075`
+  (`replaceFunctionWithResumes`), the text pack parser in `src/text_pack.h`, and the research notes on the
+  second-monitor silence and on release support. The documentation conflicts (sections appended at the end of the
+  same files) kept both sides.
+- **The Visual Studio Build Tools updated themselves during the session** (MSVC 14.51 removed, 14.52 installed): the
+  quick build's CMake cache pointed at the removed compiler, so it was configured again and everything rebuilt (21
+  minutes). The patch series also failed half way three times with "unable to write file ... Permission denied" on
+  headers just written (another program opening them; not the editor's IntelliSense, turning it off did not help):
+  `scripts/build.ps1` now applies the patches to the index and writes each patched file once, with retries, and
+  retries the time stamp step too. The resulting files were the same as before (95 unchanged, their stamps kept).
+- **Verified on Windows**: all tests pass with the new compiler (ps2x_tests 535/535 with 0075's test, the IOP suites,
+  the iop bench cases, vu1n_tests 44 cases), the Python tool tests (39). In the game: the English export is byte for
+  byte the one of 2026-12-09 but for the renamed header line (so moving the parser to `text_pack.h` changed nothing);
+  the test pack loads, the window title reads MKSM, Square on the Load Game screen opens the translated delete
+  dialog, nothing was deleted (the save compared equal to its backup). `tools/text_pack.py check` on the test pack
+  reports the missing ã/õ and the long string. `tools/save_tool.py info` on a copy of the owner's save: CRC valid, two
+  saved games; word +0xDC reads 3 and 7, the Load Game screen shows 3% and 7%: it is the Progress percent (the tool now
+  says so).
+- Not done yet: the override module still uses its own `installGuestHook` rather than 0075's
+  `replaceFunctionWithResumes`; the second-monitor runs the research note asks for.

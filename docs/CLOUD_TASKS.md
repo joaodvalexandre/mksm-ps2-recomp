@@ -216,3 +216,17 @@ is in the repository; never add any.
    discs) with its serial and, where known, whether it is the same build as another; check whether a Japanese
    release exists; say how sure each entry is (`docs/QOL.md` section 6, "every PS2 version"). Write
    `docs/research/2026-12-10-release-support.md`. No code change in `src/` (it cannot be tested without the game).
+
+Added on 2026-12-10. State: tasks 12 to 17 and the rename are merged and checked on Windows (`docs/MKSM.md`,
+2026-12-10). The project is Wu Shi Recomp; the game is called MKSM everywhere (never its full title, no company
+names).
+
+18. [ ] **The game's full title out of the patches.** Some `patches/*.patch` still spell the game's full title in
+   comments and in test strings (`0015`, `0016`, `0017`, `0019`, `0020`, `0021`, `0023` (the window title test),
+   `0024`, `0025`, `0027`, `0067` (the Discord text and its tests), `0071`); `git grep -i -E "shaolin|mortal kombat"
+   -- patches` lists them. Replace it with "MKSM" (or "the game") in the added lines only, so that each patch still
+   applies on the pinned tree and on the patches before it; for `0067` keep the runtime text the override module
+   sets (`src/z_discord_presence.cpp` already says "Playing MKSM"). Regenerate each changed patch the way AGENTS.md
+   says (apply the earlier ones, edit, `git diff`), keep CRLF where the sources have it, and run all the Linux tests.
+   Leave the research log's history (`docs/MKSM.md`) and the disc image's file name as they are.
+

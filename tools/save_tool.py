@@ -30,7 +30,7 @@ UPGRADES_P1 = 0x1C4   # 28 words, upgrade levels
 UPGRADES_P2 = 0x1E0
 PLAYER_RECORDS = 0x4BA0  # 0x60 per player: +4 experience, +0x18 maximum health, +0x40 fatality level
 PLAYER_RECORD_SIZE = 0x60
-# Inferred only (not verified against the Load Game screen): the Progress percent is guessed near +0xDC.
+# The Progress percent of the Load Game screen (checked on 2026-12-10: two saves read 3 and 7, the screen shows 3% and 7%).
 PROGRESS_GUESS = 0xDC
 
 
@@ -139,7 +139,7 @@ def cmd_info(args):
         print("   P2 experience %d" % s["player2_experience"])
         print("   upgrades P1 %s" % list(s["upgrades_p1"]))
         print("   upgrades P2 %s" % list(s["upgrades_p2"]))
-        print("   word +0xDC = %d (INFERRED to be the Progress percent; compare with the Load Game screen)"
+        print("   progress %d%% (word +0xDC)"
               % s["word_0xDC"])
         print("   Player / Level / Time columns: offsets not known yet (not decoded)")
     return 0 if ok_size and stored == actual else 2
