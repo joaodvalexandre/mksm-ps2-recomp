@@ -141,6 +141,142 @@ namespace
         std::fprintf(stderr, "[mksm] movies are skipped (MKSM_SKIP_MOVIES=1)\n");
     }
 
+    // The game's text names the PS2's hardware: "memory card (PS2) in MEMORY CARD slot %d", "reset/switch off the
+    // console", "DUALSHOCK(R)2 analog controller". The disc (English only) keeps its text in two tables, loaded at boot
+    // by two loaders that read a count, allocate a pointer table and copy each string into an allocation of its own
+    // size: the system messages (0x1CFFA8; table pointer 0x513BFC, count 0x4D7D98: memory card and controller
+    // messages) and the game text (0x1CFDD8; 0x5E3A68, 0x4D7D94). The loaders are wrapped to rewrite those strings in
+    // place for a PC game. A replacement is never longer than the original and keeps its format arguments in order
+    // (it only drops trailing ones); it applies only when the string still begins with the expected words.
+    // MKSM_PC_TEXT=0 keeps the original text.
+    struct TextReplacement
+    {
+        uint32_t index;
+        const char *expected; // the first words of the original
+        const char *text;
+    };
+
+    constexpr TextReplacement kSystemTextReplacements[] = {
+        {1, "The DUALSHOCK", "Controller %d has been disconnected. Reconnect it and press = to continue with the game."},
+        {2, "The analog controller (DUALSHOCK", "Controller %d has been disconnected. Reconnect it and press = to continue with the game."},
+        {5, "The DUALSHOCK", "No controller detected. Please connect a controller and press = to continue."},
+        {6, "The analog controller (DUALSHOCK", "No controller detected. Please connect a controller and press = to continue."},
+        {7, "memory card (PS2) in MEMORY CARD slot %d is unformatted.", "Save data storage is not set up. Do you want to set it up?"},
+        {11, "Are you sure you wish to format", "Are you sure you wish to set up the save data storage?"},
+        {15, "Formatting memory card (PS2)", "Setting up save data storage. Do not close the game."},
+        {16, "Load failed! Check memory card (PS2)", "Load failed! Check the save data and try again."},
+        {20, "Loading data. Do not remove memory card (PS2)", "Loading data. Do not close the game."},
+        {21, "A different memory card (PS2)", "Different save data has been found."},
+        {23, "Use this card", "Load this save data"},
+        {27, "No memory card (PS2) inserted", "Save data storage cannot be used. Saving needs at least %d KB of free disk space. Would you like to continue without saving?"},
+        {31, "Insufficient space on memory card (PS2)", "Insufficient disk space for save slot %d. %s requires %d KB of free space to save data."},
+        {39, "Saving data. Do not remove memory card (PS2)", "Saving data. Do not close the game."},
+        {40, "Autosaving data. Do not remove memory card (PS2)", "Autosaving data. Do not close the game."},
+        {41, "Select MEMORY CARD slot", "Select save slot"},
+        {42, "MEMORY CARD slot 1", "Save slot 1"},
+        {43, "MEMORY CARD slot 2", "Save slot 2"},
+        {44, "Format failed!", "Save data setup failed! Please try again."},
+        {48, "Checking memory card (PS2)", "Checking save data. Do not close the game."},
+        {49, "The memory card (PS2) in MEMORY CARD slot %d has been disconnected.", "The save data storage is no longer available."},
+        {51, "No memory card (PS2) in MEMORY CARD slot", "No save data storage found."},
+        {55, "No %s save data present on memory card (PS2)", "No %s save data found."},
+        {59, "Load game from memory card (PS2)", "Load the saved game? The current game will be lost!"},
+        {63, "Insufficient free space on memory card (PS2)", "Insufficient disk space for save slot %d. At least %dKB of free space is needed. Do you want to continue?"},
+        {67, "memory card (PS2) in MEMORY CARD slot %d is unformatted.", "Save data storage is not set up."},
+        {69, "No %s save data present on memory card (PS2)", "No %s save data found. Do you wish to create save data and save now?"},
+        {77, "Data on the memory card (PS2) may be corrupt.", "The save data may be corrupt. Would you like to create new %s save data?"},
+        {81, "%s uses an Autosave feature. Insertion of a memory card (PS2)", "%s uses an Autosave feature. Your progress is saved automatically at certain points."},
+        {83, "Format Successful", "Setup successful"},
+    };
+
+    constexpr TextReplacement kGameTextReplacements[] = {
+        {234, "Need 2 analog controllers (DUALSHOCK", "Need 2 controllers"},
+        {1464, "Need 2 DUALSHOCK", "Need 2 controllers"},
+        {1472, "Save option setting\nto memory card (PS2)?", "Save option settings?"},
+    };
+
+    struct TextLoader
+    {
+        uint32_t address;
+        uint32_t firstWords[2];
+        uint32_t end; // the next function
+        uint32_t tablePointer;
+        uint32_t count;
+        const TextReplacement *replacements;
+        size_t replacementCount;
+        const char *name;
+        PS2Runtime::RecompiledFunction original;
+    };
+
+    TextLoader g_textLoaders[] = {
+        {0x001CFFA8u, {0x27BDFF50u, 0x3C02004Du}, 0x001D0120u, 0x00513BFCu, 0x004D7D98u, kSystemTextReplacements,
+         std::size(kSystemTextReplacements), "system messages", nullptr},
+        {0x001CFDD8u, {0x27BDFF50u, 0x24060001u}, 0x001CFFA8u, 0x005E3A68u, 0x004D7D94u, kGameTextReplacements,
+         std::size(kGameTextReplacements), "game text", nullptr},
+    };
+
+    void replaceLoadedText(uint8_t *rdram, const TextLoader &loader)
+    {
+        const uint32_t table = readU32(rdram, loader.tablePointer) & 0x1FFFFFFFu;
+        const uint32_t count = readU32(rdram, loader.count);
+        if (table == 0u || count > 0x10000u || table + count * 4u > 0x02000000u)
+            return;
+        unsigned replaced = 0;
+        for (size_t i = 0; i < loader.replacementCount; ++i)
+        {
+            const TextReplacement &entry = loader.replacements[i];
+            if (entry.index >= count)
+                continue;
+            const uint32_t address = readU32(rdram, table + entry.index * 4u) & 0x1FFFFFFFu;
+            if (address == 0u || address >= 0x02000000u - 0x400u)
+                continue;
+            char *text = reinterpret_cast<char *>(rdram + address);
+            const size_t length = strnlen(text, 0x400u);
+            const size_t expectedLength = std::strlen(entry.expected);
+            const size_t newLength = std::strlen(entry.text);
+            if (std::strncmp(text, entry.expected, expectedLength) != 0 || newLength > length)
+            {
+                std::fprintf(stderr, "[mksm] %s %u: unexpected text, left as it is\n", loader.name, entry.index);
+                continue;
+            }
+            std::memcpy(text, entry.text, newLength + 1u);
+            ++replaced;
+        }
+        std::fprintf(stderr, "[mksm] %s: %u strings reworded for the PC\n", loader.name, replaced);
+    }
+
+    template <size_t Index>
+    void wrappedTextLoader(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const TextLoader &loader = g_textLoaders[Index];
+        loader.original(rdram, ctx, runtime);
+        // A loader can be suspended inside (the runtime resumes it later at the instruction after a call): rewrite
+        // only once it has returned to its caller.
+        if (ctx->pc < loader.address || ctx->pc >= loader.end)
+            replaceLoadedText(rdram, loader);
+    }
+
+    void installPcText(PS2Runtime &runtime)
+    {
+        if (const char *flag = std::getenv("MKSM_PC_TEXT"); flag && *flag == '0')
+            return;
+        const uint8_t *rdram = runtime.memory().getRDRAM();
+        const PS2Runtime::RecompiledFunction wrappers[] = {wrappedTextLoader<0>, wrappedTextLoader<1>};
+        for (size_t i = 0; i < std::size(g_textLoaders); ++i)
+        {
+            TextLoader &loader = g_textLoaders[i];
+            if (readU32(rdram, loader.address) != loader.firstWords[0] ||
+                readU32(rdram, loader.address + 4u) != loader.firstWords[1])
+            {
+                std::fprintf(stderr, "[mksm] %s loader not found at 0x%08X, text left as it is\n", loader.name, loader.address);
+                continue;
+            }
+            loader.original = runtime.lookupFunction(loader.address);
+            if (!loader.original || !runtime.replaceFunction(loader.address, wrappers[i]))
+                std::fprintf(stderr, "[mksm] %s loader could not be wrapped, text left as it is\n", loader.name);
+        }
+    }
+
     void replaceSbrk(PS2Runtime &runtime)
     {
         const uint8_t *rdram = runtime.memory().getRDRAM();
@@ -1525,6 +1661,36 @@ namespace
         std::fprintf(stderr, "[mksm-threads] watching the threads every %s s\n", every);
     }
 
+    // MKSM_RAM_DUMP=<folder> with MKSM_RAM_DUMP_AT=<s>,<s>,...: saves the 32 MB of EE RAM at those seconds after the
+    // start (ram-<s>.bin), to find the game's text and save-screen state (temporary, [mksm-ramdump]).
+    void startRamDump(PS2Runtime &runtime)
+    {
+        const char *folder = std::getenv("MKSM_RAM_DUMP");
+        const char *at = std::getenv("MKSM_RAM_DUMP_AT");
+        if (!folder || !*folder || !at || !*at)
+            return;
+        std::thread([&runtime, dir = std::string(folder), list = std::string(at)]() {
+            const auto start = std::chrono::steady_clock::now();
+            const char *cursor = list.c_str();
+            while (*cursor)
+            {
+                char *end = nullptr;
+                const double seconds = std::strtod(cursor, &end);
+                if (end == cursor)
+                    break;
+                cursor = (*end == ',') ? end + 1 : end;
+                std::this_thread::sleep_until(start + std::chrono::milliseconds(static_cast<long long>(seconds * 1000.0)));
+                const std::string path = dir + "/ram-" + std::to_string(static_cast<int>(seconds)) + ".bin";
+                if (FILE *file = std::fopen(path.c_str(), "wb"))
+                {
+                    std::fwrite(runtime.memory().getRDRAM(), 1, 0x02000000u, file);
+                    std::fclose(file);
+                    std::fprintf(stderr, "[mksm-ramdump] %s\n", path.c_str());
+                }
+            }
+        }).detach();
+    }
+
     void applyMksmOverrides(PS2Runtime &runtime)
     {
         // The VU1 programs translated ahead of time (vu1_runtime.cpp, MKSM_VU1).
@@ -1554,6 +1720,7 @@ namespace
         configureDebugMenu(runtime);
         replaceSbrk(runtime);
         installMovieSkip(runtime);
+        installPcText(runtime);
         installSpu2Trace(runtime);
         installSyncVTrace(runtime);
         installThreadTrace(runtime);
@@ -1565,6 +1732,7 @@ namespace
         startDisplayTrace(runtime);
         startRoomTrace(runtime);
         startThreadWatch(runtime);
+        startRamDump(runtime);
         std::fprintf(stderr, "[mksm] overrides applied: Mortal Kombat: Shaolin Monks (SLES-53524)\n");
     }
 }

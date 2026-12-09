@@ -1819,3 +1819,40 @@ all "inferred" items need a Windows trace.
 - Building note: VS Code's C++ IntelliSense held `ps2_runtime.h` and made `git apply` fail ("unable to unlink");
   applying the patches by hand with retries and recording the tree state (`out\.patched-state`, as `build.ps1`
   computes it) got the build through.
+
+## 2026-12-09 - sound by ear: the menu crackle is gone; the movie sound is exact; PC wording of the text
+
+- **Patch 0074 heard**: on the owner's main screen at normal volume, the menu music no longer crackles, also after
+  loading a level and quitting to the menu (which brought the crackle back before). The intro crackled once and not
+  in the next run.
+- **No sound after the movies: not reproduced.** Both runs of the day played the movies (the default) with sound to
+  the end and the menu with music: the holds counter read 935-940 every 5 s, not 469 as in the four silent runs of the
+  night. Those runs had `MKSM_VOLUME=10 MKSM_MONITOR=2`; the window on the second monitor is the one difference found
+  so far (not followed: the owner went back to the main screen).
+- **The movie sound is exact**: the ADX track of `MIDWAY.SFD` (stream 0xC0 of the MPEG program stream: 48 kHz stereo,
+  ADX type 3, cutoff 500 Hz), decoded to a reference with a small extractor and compared with an `MKSM_AUDIO_WAV`
+  recording window by window (50 ms, the lag and gain fitted per window), matches at gain 1.000 with 67-75 dB of
+  signal over residual in most windows; the few flagged windows are quiet ones where the lag is ambiguous (+-1). The
+  one run with a crackle in the intro had the boot at 39 frames a second for its first 5 s with the output ring
+  emptying (`level=0-2880`): a boot slowdown under the Midway logo, not a decoding fault.
+- **The text names the PS2's hardware** ("memory card (PS2) in MEMORY CARD slot %d", "reset/switch off the console",
+  "DUALSHOCK(R)2 analog controller"). The disc is English only and keeps its text in two tables, loaded at boot:
+  the system messages (89, loader `0x1CFFA8`, pointer table at `*0x513BFC`, count at `0x4D7D98`: memory card and
+  controller prompts) and the game text (1751, loader `0x1CFDD8`, `*0x5E3A68`, `0x4D7D94`; `0x1E7158(id)` returns
+  string `id`). Each loader allocates the pointer table and copies every string into an allocation of its own size.
+  The override module now wraps both loaders and rewrites 30 system messages and 3 game strings in place for a PC game
+  ("Checking save data. Do not close the game.", "Save slot 1", "No controller detected..."); a replacement is never
+  longer than the original, keeps the format arguments in order (it drops only trailing ones) and applies only if the
+  string still begins with the expected words. `MKSM_PC_TEXT=0` keeps the original text. **Verified in the game**: the
+  log reads "system messages: 30 strings reworded", "game text: 3 strings reworded", and the boot shows the autosave
+  notice, "Checking save data" and "Loading data" in the new wording. Not yet seen on screen: the prompts that need a
+  missing or full card, the controller prompts, the options prompt ("Save option settings?").
+- **`MKSM_RAM_DUMP=<folder>` with `MKSM_RAM_DUMP_AT=<s>,<s>,...`** (override module, temporary) saves the 32 MB of EE
+  RAM at those seconds (`ram-<s>.bin`, `[mksm-ramdump]`); used to find the text tables and the save screens' state.
+- **Save data layout** (for the delete feature, in progress): `BESLES-53524` (198,876 bytes) is the save buffer
+  (`*0x5D5750`) as is: a CRC-32 at 0 (reflected table at `0x4EEA90`, initial value 0, no final xor, over bytes 4 to
+  the end; the game's `0x20CC20`, called through `0x1A7B28`), 0x40 bytes of header, the options (0x664 bytes, kept
+  live at `0x5D4AC4`), 0xC84 bytes, then 9 save slots of 0x5430 bytes from offset 0x1328. Slot `i` (1-based) is
+  `0x1DA850(i)`; word +0x84 is 1 when used; an empty slot is all zeros with -1 at +0xD8 (`0x1A6680` builds them).
+  The Load Game screen's selected row (0-based) is `0x5CA3BC`; its Accept action is `0x130470` (loads slot row + 1
+  with `0x1DAA18`).
