@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.svg" alt="Warrior Shrine icon" width="128" height="128">
+  <img src="assets/logo.png" alt="Warrior Shrine logo" width="200" height="200">
 </p>
 
 <h1 align="center">Warrior Shrine</h1>
