@@ -180,3 +180,37 @@ reworded for the PC and Square deletes a saved game on the Load Game screen (`sr
    Write `docs/research/2026-12-09-second-monitor-sound.md` with the candidates ranked (a 30 Hz or 120 Hz monitor
    halving or doubling something, a volume of 10 applied twice, the window placement thread racing raylib's audio
    init...) and what a Windows run should log to tell them apart. A fix only if a test can show it.
+
+Added on 2026-12-09 (late). State: text packs (translations) work on Windows: `MKSM_LANGUAGE=<code>` reads
+`Packs/lang/<code>.txt`, `MKSM_TEXT_EXPORT` writes the template; format and rules in `docs/TRANSLATING.md`, the code
+in `src/mksm_overrides.cpp` (`loadTextPack`, `decodePackValue`, `encodePackValue`, `rebuildTextAsset`). The owner's
+list of features for later is `docs/QOL.md` (a pt-PT translation, any release US/EU/JPN). No pack and no game text
+is in the repository; never add any.
+
+15. [ ] **A text pack checker (`tools/text_pack.py`).** Python 3, standard library only. `check <pack> [--base
+   <exported template>]`: parse a pack exactly as `loadTextPack` / `decodePackValue` do (sections `[system]`,
+   `[text]`, `[port]`, header `language` / `base`, escapes `\n \t \s \\ \xHH`, UTF-8 to Latin-1 with the same
+   typographic replacements); report lines without `=`, unknown sections, bad numbers, ids past the base's count,
+   characters that become `?`, characters the game's font lacks (ã õ Ã Õ « » º ª, `docs/MKSM.md` "Text packs"), and,
+   with `--base`, strings whose `%d` / `%s` sequence differs from the base's and strings much longer than the base's
+   (a warning). `diff <old template> <new template>`: the ids whose text changed (for updating a translation).
+   Tests in `tools/tests/` on small synthetic packs written by the test (never game text). Document it in
+   `AGENTS.md`'s layout table and in `docs/TRANSLATING.md` ("Checking").
+16. [ ] **Text pack code review and tests.** Review the text pack code in `src/mksm_overrides.cpp` (the functions
+   above, `editTextStrings`, `textLoaded`, `wrappedTextLoader`, `installGameText`, `pickLanguage`) for parsing bugs
+   (UTF-8 truncated at the end of a line, `\x` at the end, a BOM, CRLF files, empty values, a `[port]` key that is
+   not known), guest-memory bounds and the order of the export. If the parsing functions can move into a header
+   (`src/text_pack.h`, no Windows or runtime dependencies; a header is not compiled on its own, so the unity
+   batches do not shift) with a standalone test that builds on Linux (`tools/tests/`, plain C++17 and CMake or a
+   one-line compiler call), do it, keeping the behavior byte for byte; otherwise write the findings to
+   `docs/research/2026-12-10-text-pack-review.md`. Mark anything that needs a Windows run.
+17. [ ] **What is PAL-specific in the port (research for "any release").** The owner wants the US (`SLUS-21087`),
+   PAL (`SLES-53524`) and, if it exists, Japanese releases to work (`docs/QOL.md` section 6). List everything tied to
+   the PAL ELF: in `src/mksm_overrides.cpp` every address and expected word (group them by feature: movies, text,
+   save deletion, sbrk, threads, aspect, NTSC mode, debug menu, room trace...), `src/vu0_runtime.cpp` /
+   `vu1_runtime.cpp` and `config/vu1_images.txt` / `vu0_images.txt`, `config/recomp.toml`, the save name, the
+   scripts. Propose a design: a per-release address table (a struct of addresses per release, picked at start by
+   the ELF name or a hash), how `scripts/build.ps1` would pick the configuration, and what the US release needs that
+   the notes already know (MKSMHook's US addresses, the PAL code 0x2D0 higher in places: `docs/MKSM.md`). Check
+   from public sources whether a Japanese PS2 release exists (title, serial) and say how sure that is. Write
+   `docs/research/2026-12-10-release-support.md`. No code change in `src/` (it cannot be tested without the game).
