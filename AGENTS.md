@@ -116,7 +116,9 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    memory every n packets, which shows every buffer as it is drawn; the file grows by 4 MB a record).
    Sound (`patches/0040` to `0045`; runs in the game since 2026-12-05, see `docs/MKSM.md`): the IOP's sound
    unit plays through a 48 kHz stream of the default audio device, 60 ms buffered (`PS2X_AUDIO_LATENCY=<ms>`);
-   `PS2X_AUDIO=0` turns the output off (the sound unit still runs, on the host clock). `MKSM_TRACE_AUDIO=1` logs the
+   `PS2X_AUDIO=0` turns the output off (the sound unit still runs, on the host clock). On a surround device the sound
+   stays in the front left and right speakers (`patches/0078`; `PS2X_AUDIO_UPMIX=1` spreads it over all, miniaudio's
+   default). `MKSM_TRACE_AUDIO=1` logs the
    output's state every 5 s (`[mksm-audio]`, with a `spu2:` line of blocks fetched and repeated, holds and the frame
    rate), `MKSM_AUDIO_WAV=<file>` records what the sound unit mixed,
    `MKSM_TRACE_LIBSD=1` logs the sound drivers' libsd calls.

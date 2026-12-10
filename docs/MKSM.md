@@ -2116,3 +2116,14 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   ring are clean: the crackle is added after them (raylib's stream mixing, miniaudio, WASAPI or the device). The game
   used about one core of 16 in the menu. Next: a loopback recording of the device output (Audacity, WASAPI loopback)
   against the WAV, to see where the crackle starts.
+- **The output was spread over 7.1** (2026-12-11). A WASAPI loopback capture of the default device (a 7.1 headset,
+  48 kHz, 8 channels) during a 2-minute front-end run with `MKSM_STALL=40:1:30`, aligned with `MKSM_AUDIO_WAV`: the
+  front left channel is the mixed sound times 0.687 (raylib's centre pan gain) with a residual of 0.5 %, one alignment
+  for the whole run (no frame lost or added, also in the slow seconds). So nothing the port does adds crackle before
+  Windows. But miniaudio (inside raylib) converted the stereo to the device's 8 channels with its default
+  "rectangular" mixing: the centre was left plus right (correlation 1.000, 0.88 of the front level), the sides 0.50,
+  the backs 0.25, which the headset's virtual surround processes again; other games leave stereo in the front pair.
+  `patches/0078`: the runtime's CMake adds one line to raylib's device configuration after FetchContent (miniaudio's
+  `ma_channel_mix_mode_simple`; the build stops if the line it follows is missing). Loopback after it: sound in the
+  front left and right only, the six other channels silent. `PS2X_AUDIO_UPMIX=1` keeps the spreading. Whether the
+  crackle the user hears is gone is for the user's ears (the captures were clean before too).
