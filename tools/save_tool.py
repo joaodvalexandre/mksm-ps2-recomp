@@ -8,8 +8,9 @@ Layout (docs/MKSM.md, "Save data layout"; 198,876 bytes, little endian):
 Saved game: word +0x84 is 1 when used; an empty one is all zeros with 0xFFFFFFFF at +0xD8.
 
 Commands: info, verify, fix-crc, delete <n> (1-based), backup. Standard library only.
-Every command that writes first copies the file to <file>.bak-<timestamp> next to it, then writes through a
-temporary file renamed over the original.
+Every command that writes first copies the file to saves/backups/<name>.bak-<timestamp> in the repository (never
+next to the save: the game takes any other file in the save's folder for a damaged save and offers to create new save
+data), then writes through a temporary file renamed over the original.
 """
 import argparse
 import os
@@ -78,8 +79,13 @@ def check_size(data):
     return len(data) == FILE_SIZE
 
 
+# the backups' folder: saves/ is git-ignored and outside the game's card folder
+BACKUP_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "saves", "backups")
+
+
 def make_backup(path):
-    target = "%s.bak-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    target = os.path.join(BACKUP_DIR, "%s.bak-%s" % (os.path.basename(path), time.strftime("%Y%m%d-%H%M%S")))
     n = 1
     base = target
     while os.path.exists(target):

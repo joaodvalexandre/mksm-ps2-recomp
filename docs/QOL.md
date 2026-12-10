@@ -40,8 +40,15 @@ keeps the choices; the environment variables stay as overrides for testing.
   frame per vertical blank of the game, with vertical sync, section 2), 120, 240 or Monitor (every refresh, vertical
   sync). A limit above the monitor's refresh rate draws without vertical sync (may tear). The game runs at 60 and 100 %
   speed with every choice (measured in a level, walking and fighting); the higher limits draw its pictures more often.
-- [ ] **Widescreen and ultrawide, 4:3 default** - have (`MKSM_ASPECT=16:9`, any `w:h`, `window`): into the menu;
-  check the HUD and the 2D screens at wide ratios.
+- [x] ~~**Widescreen and ultrawide, 4:3 default**~~ (2026-12-10) - done: the Aspect ratio row (4:3, 16:10, 16:9, 21:9,
+  Fill window; `display.aspect`, `MKSM_ASPECT`), F4 steps through them, F11 or the Fullscreen row
+  (`display.fullscreen`, `MKSM_FULLSCREEN`) fills the monitor. The 3D view widens; every 2D screen keeps its 4:3
+  shape (`MKSM_WIDE_2D=stretch` stretches it instead): pictures such as the boot's legal text and the loading screen
+  in the middle, the menus' rows and logo at their 4:3 distance from the left edge, details on the right, dialogs
+  whole in the middle, backgrounds stretched whole, the brightness frame joined, the Options value boxes in place,
+  the character select's characters together in the middle (Versus too). The HUD keeps each player's part at its
+  edge; in Ko-op the two bars stretch to meet in the middle. Checked on screenshots at 16:9 (fullscreen 1920x1080)
+  and at the maximized window's shape.
 - [ ] Direct3D 12 - not planned (Vulkan through paraLLEl-GS; a CPU fallback exists).
 
 ## 2. Frame rate

@@ -50,6 +50,9 @@ namespace ps2_stubs
     // The runtime's pad override (Kernel/Stubs/Pad.cpp), used by MKSM_PAD_SCRIPT.
     void setPadOverrideState(uint16_t buttons, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry);
     void clearPadOverrideState();
+    // patches/0081: an override of one port only
+    void setPadPortOverrideState(int port, uint16_t buttons, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry);
+    void clearPadPortOverrideState(int port);
 }
 
 // vu1_runtime.cpp: the VU1 programs translated ahead of time in place of the interpreter (MKSM_VU1).
@@ -1988,9 +1991,12 @@ namespace
     // as usual in between. Buttons are joined with '+': cross, circle, square, triangle, start, select, up, down, left,
     // right, l1, l2, r1, r2, l3, r3, and the left stick pushed all the way: lup, ldown, lleft, lright (some dialogs,
     // such as the memory card ones, move their cursor with the stick only). Example: MKSM_PAD_SCRIPT=40:cross,50:start:0.5
+    // A press ending in @2 is made on the second pad port only (the second player of Ko-op, patches/0081); the others
+    // reach both ports, as the keyboard does.
     struct PadPress
     {
         double at = 0.0;
+        int port = -1; // -1: every port
         double hold = 0.08;
         uint16_t mask = 0u;
         uint8_t lx = 0x80;
@@ -2077,13 +2083,20 @@ namespace
             while (elapsed() < start)
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             const double pressedAt = elapsed();
-            ps2_stubs::setPadOverrideState(static_cast<uint16_t>(0xFFFFu & ~press.mask), press.lx, press.ly, 0x80, 0x80);
-            std::fprintf(stderr, "[mksm-pad] t=%.1f s: buttons 0x%04X stick %02X,%02X held for %.2f s%s\n", pressedAt,
-                         press.mask, press.lx, press.ly, press.hold,
+            if (press.port >= 0)
+                ps2_stubs::setPadPortOverrideState(press.port, static_cast<uint16_t>(0xFFFFu & ~press.mask), press.lx,
+                                                   press.ly, 0x80, 0x80);
+            else
+                ps2_stubs::setPadOverrideState(static_cast<uint16_t>(0xFFFFu & ~press.mask), press.lx, press.ly, 0x80, 0x80);
+            std::fprintf(stderr, "[mksm-pad] t=%.1f s: buttons 0x%04X stick %02X,%02X held for %.2f s%s%s\n", pressedAt,
+                         press.mask, press.lx, press.ly, press.hold, press.port >= 0 ? " on port 2" : "",
                          start > press.at + 0.05 ? " (late: the press before was still held)" : "");
             while (elapsed() < pressedAt + press.hold)
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            releasePad();
+            if (press.port >= 0)
+                ps2_stubs::clearPadPortOverrideState(press.port);
+            else
+                releasePad();
             releasedAt = elapsed();
         }
     }
@@ -2110,10 +2123,16 @@ namespace
             }
             PadPress press;
             press.at = std::atof(fields[0].c_str());
+            std::string buttons = fields[1];
+            if (const size_t at = buttons.find("@2"); at != std::string::npos)
+            {
+                press.port = 1;
+                buttons.erase(at);
+            }
             if (fields.size() == 3)
                 press.hold = std::atof(fields[2].c_str());
             bool stick = false;
-            for (const std::string &name : splitList(fields[1], '+'))
+            for (const std::string &name : splitList(buttons, '+'))
             {
                 if (padStickDirection(name, press))
                 {
@@ -2166,6 +2185,182 @@ namespace
         float scale = 1.0f;
         std::memcpy(&scale, rdram + kAspectScaleAddress, sizeof(scale));
         setReturnU32(ctx, scale <= 0.9f ? 1u : 0u); // 0.9: an aspect of (4/3) / 0.9, about 1.48
+    }
+
+    // The front end's Flash clips keep their 4:3 shape on a wider picture: each clip shape is drawn with the matrix at
+    // 0x4F45D0 (x' = m0 x + m1 y + m2, in twips of the 640-wide screen; set per element by 0x230D90), and the shape hook
+    // (shapeDrawBefore) squeezes its x by the 3D view's scale k = (4/3) / aspect for the game's draw of that shape. A
+    // shape keeps its distance from the screen's edge on its side (the main menu's rows and logo on the left, as on a
+    // 4:3 screen); one near the centre, or nearly as wide as the screen (a background), stays centred. Text the port
+    // draws in a shape's place follows the same anchor. MKSM_WIDE_2D=stretch keeps the clips stretched to the picture.
+    constexpr uint32_t kScreenWidthAddress = 0x004F500Cu; // 640
+    bool g_wide2d = true;
+    float g_wideA = 1.0f, g_wideB = 0.0f; // the anchor of the shape being drawn (wideAnchor)
+
+    // x' = a x + b (frame pixels) for a box from left to right: a background (nearly the screen's width) stays as it
+    // is, stretched over the picture
+    std::pair<float, float> wideAnchor(const uint8_t *rdram, float left, float right, float frameWidth = 0.0f)
+    {
+        float k = 1.0f;
+        std::memcpy(&k, rdram + kAspectScaleAddress, sizeof(k));
+        if (!g_wide2d || !(k > 0.05f && k < 0.999f))
+            return {1.0f, 0.0f};
+        const float width = frameWidth > 0.0f ? frameWidth
+                                              : static_cast<float>(static_cast<int32_t>(readU32(rdram, kScreenWidthAddress)));
+        const float centre = width * 0.5f, middle = (left + right) * 0.5f;
+        if (right - left >= width * 0.95f)
+            return {1.0f, 0.0f};
+        if (std::fabs(middle - centre) <= width * 0.08f)
+            return {k, centre * (1.0f - k)};
+        return {k, middle < centre ? 0.0f : width * (1.0f - k)};
+    }
+
+    // A clip element (0x373BA8 draws its shapes with the element in s2) is anchored as a whole, by the box of all its
+    // shapes in its last draw: a background made of tiles stays whole, a row keeps its picture and its text together.
+    struct WideElement
+    {
+        float left = INFINITY, right = -INFINITY;         // this draw so far
+        float lastLeft = INFINITY, lastRight = -INFINITY; // the last whole draw
+        std::chrono::steady_clock::time_point at{};       // its last shape
+    };
+    std::unordered_map<uint32_t, WideElement> g_wideElements, g_wideClips;
+    uint32_t g_wideLastElement = 0, g_wideLastClip = 0;
+    std::set<uint32_t> g_wideFullClips; // clips with an element across the screen
+
+    // The boxes of the dialogs and panels drawn lately, with their anchors: text and rectangles drawn inside one (its
+    // rows, its button hints) take its anchor, so that they stay in it.
+    struct WideRegion
+    {
+        float left, right, top, bottom;
+        std::pair<float, float> anchor;
+        std::chrono::steady_clock::time_point at;
+    };
+    std::vector<WideRegion> g_wideRegions;
+    // the strings the port queued lately (their centre and top): they keep their own anchor, not a dialog's they lie in
+    // (the main menu's rows behind the Quit box)
+    struct WidePortText
+    {
+        float centre, top;
+        std::chrono::steady_clock::time_point at;
+    };
+    std::vector<WidePortText> g_widePortTexts;
+
+    void noteWidePortText(float centre, float top)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        g_widePortTexts.erase(std::remove_if(g_widePortTexts.begin(), g_widePortTexts.end(),
+                                             [&](const WidePortText &t) { return now - t.at > std::chrono::milliseconds(100); }),
+                              g_widePortTexts.end());
+        if (g_widePortTexts.size() < 256u)
+            g_widePortTexts.push_back({centre, top, now});
+    }
+
+    bool isWidePortText(float left, float right, float top, float bottom)
+    {
+        const float centre = (left + right) * 0.5f;
+        for (const WidePortText &t : g_widePortTexts)
+            if (std::fabs(t.centre - centre) < 4.0f && t.top >= top - 12.0f && t.top <= bottom)
+                return true;
+        return false;
+    }
+
+    void noteWideRegion(float left, float right, float top, float bottom, std::pair<float, float> anchor)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        for (WideRegion &region : g_wideRegions)
+            if (std::fabs(region.left - left) < 1.0f && std::fabs(region.right - right) < 1.0f &&
+                std::fabs(region.top - top) < 1.0f && std::fabs(region.bottom - bottom) < 1.0f)
+            {
+                region.anchor = anchor, region.at = now;
+                return;
+            }
+        g_wideRegions.erase(std::remove_if(g_wideRegions.begin(), g_wideRegions.end(),
+                                           [&](const WideRegion &r) { return now - r.at > std::chrono::milliseconds(200); }),
+                            g_wideRegions.end());
+        if (g_wideRegions.size() < 64u)
+            g_wideRegions.push_back({left, right, top, bottom, anchor, now});
+    }
+
+    const WideRegion *wideRegionOf(float left, float right, float top, float bottom)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const WideRegion *best = nullptr;
+        for (const WideRegion &region : g_wideRegions)
+            if (now - region.at <= std::chrono::milliseconds(200) && left >= region.left - 4.0f &&
+                right <= region.right + 4.0f && top >= region.top - 4.0f && bottom <= region.bottom + 4.0f &&
+                (!best || region.right - region.left < best->right - best->left))
+                best = &region;
+        return best;
+    }
+    std::unordered_map<uint32_t, WideElement> g_wideDialogs; // their other shapes
+    uint32_t g_wideLastDialog = 0;
+    std::unordered_map<uint32_t, WideElement> g_wideDialogYs; // their tops and bottoms (as left and right)
+    uint32_t g_wideLastDialogY = 0;
+
+    // the box of a clip's or an element's shapes, this draw and the last
+    std::pair<float, float> wideBox(std::unordered_map<uint32_t, WideElement> &boxes, uint32_t &lastKey, uint32_t key,
+                                    float left, float right)
+    {
+        if (boxes.size() > 4096u)
+            boxes.clear();
+        WideElement &e = boxes[key];
+        // a new draw: another key since, or a frame later (a clip draws its shapes within a millisecond or two)
+        const auto now = std::chrono::steady_clock::now();
+        const bool stale = now - e.at > std::chrono::milliseconds(4);
+        e.at = now;
+        if (key != lastKey || stale)
+        {
+            if (e.right >= e.left)
+                e.lastLeft = e.left, e.lastRight = e.right;
+            e.left = INFINITY, e.right = -INFINITY;
+            lastKey = key;
+        }
+        e.left = std::min(e.left, left), e.right = std::max(e.right, right);
+        const bool last = e.lastRight >= e.lastLeft;
+        return {last ? std::min(e.lastLeft, e.left) : e.left, last ? std::max(e.lastRight, e.right) : e.right};
+    }
+
+    // A clip that spans the screen from edge to edge is a layer of a background (the menus' scenery, made of tiles, in
+    // several clips) or a full-screen fade: it stays as it is. Otherwise each element has its anchor.
+    std::pair<float, float> wideElementAnchor(const uint8_t *rdram, uint32_t player, uint32_t clip, uint32_t element,
+                                              float left, float right, float top, float bottom)
+    {
+        const float width = static_cast<float>(static_cast<int32_t>(readU32(rdram, kScreenWidthAddress)));
+        // a clip with one element across the screen (a dialog's dimming layer) is not a background of tiles
+        if (right - left >= width * 0.95f)
+            g_wideFullClips.insert(player);
+        const std::pair<float, float> clipBox = wideBox(g_wideClips, g_wideLastClip, player, left, right);
+        const std::pair<float, float> elementBox = wideBox(g_wideElements, g_wideLastElement, element, left, right);
+        const std::pair<float, float> anchor = wideAnchor(rdram, 0.0f, 1.0f); // (k, centre (1 - k)), or none
+        if (anchor.first == 1.0f)
+            return anchor;
+        (void)clip;
+        const bool dialog = g_wideFullClips.count(player) != 0u;
+        if (clipBox.first <= width * 0.02f && clipBox.second >= width * 0.98f && !dialog)
+            return {1.0f, 0.0f};
+        if (dialog && right - left < width * 0.95f)
+        {
+            // a dialog over a dimming layer: its box and contents keep together. The dimming is drawn as pieces around
+            // the box (strips across the screen above and below it, and at the left and right edges): a piece at an
+            // edge keeps the edge and reaches the squeezed box.
+            const bool atLeft = left <= width * 0.02f, atRight = right >= width * 0.98f;
+            if (atLeft || atRight)
+            {
+                const WideElement &d = g_wideDialogs[player];
+                if (!(d.lastRight > d.lastLeft) || right <= left)
+                    return {1.0f, 0.0f};
+                const std::pair<float, float> a = wideAnchor(rdram, d.lastLeft, d.lastRight);
+                const float to = atLeft ? right * a.first + a.second : left * a.first + a.second; // the moved end
+                const float s = atLeft ? (to - left) / (right - left) : (right - to) / (right - left);
+                return {s, atLeft ? left - s * left : to - s * left};
+            }
+            const std::pair<float, float> box = wideBox(g_wideDialogs, g_wideLastDialog, player, left, right);
+            const std::pair<float, float> y = wideBox(g_wideDialogYs, g_wideLastDialogY, player, top, bottom);
+            const std::pair<float, float> anchor = wideAnchor(rdram, box.first, box.second);
+            noteWideRegion(box.first, box.second, y.first, y.second, anchor);
+            return anchor;
+        }
+        return wideAnchor(rdram, elementBox.first, elementBox.second);
     }
 
     void aspectLoop(PS2Runtime *runtime)
@@ -2353,6 +2548,10 @@ namespace
             runtime.replaceFunction(kWidescreenTestAddress, widescreenTest))
             std::fprintf(stderr, "[mksm-aspect] the 16:9 camera tuning applies to pictures wider than about 3:2\n");
         std::thread(aspectLoop, &runtime).detach();
+        {
+            const char *wide2d = std::getenv("MKSM_WIDE_2D");
+            g_wide2d = !(wide2d && std::string(wide2d) == "stretch");
+        }
 
         const char *filter = std::getenv("MKSM_FILTER");
         if (filter && std::strcmp(filter, "nearest") == 0)
@@ -3028,6 +3227,7 @@ namespace
             return;
         const uint32_t width = callGameFunctionF(rdram, ctx, g_displayRuntime, kFontMeasure, {string, kFontFlags});
         const float centre = left + static_cast<float>(static_cast<int32_t>(width)) * scale * 0.5f;
+        noteWidePortText(centre, top);
         const uint32_t colour = (std::min(alpha, 128u) << 24) | (rgb & 0xFFFFFFu);
         callGameFunctionF(rdram, ctx, g_displayRuntime, kFontDraw,
                           {static_cast<uint32_t>(std::lround(centre)), static_cast<uint32_t>(std::lround(top)),
@@ -3130,7 +3330,7 @@ namespace
     {
         uint32_t address, value;
     };
-    ShapeWord g_shapeRestore[8]; // matrix or colour words changed for one shape, restored after it
+    ShapeWord g_shapeRestore[12]; // matrix or colour words changed for one shape, restored after it
     size_t g_shapeRestoreCount = 0;
     uint32_t g_feDumpPage = 0xFFFFFFFFu, g_feDumpFrames = 0; // MKSM_TRACE_LABELS: one dump of each settled page
     bool g_feDumping = false;
@@ -3329,6 +3529,23 @@ namespace
         const ClipShape shape = readClipShape(rdram, ctx);
         if (!shape.valid)
             return;
+        // a wide picture: the shape keeps its 4:3 shape, at its anchor (wideAnchor); the boxes below stay 4:3
+        std::tie(g_wideA, g_wideB) = wideElementAnchor(rdram, getRegU32(ctx, 16), shape.clip, getRegU32(ctx, 18), shape.left, shape.right,
+                                                        shape.top, shape.bottom);
+        // the character select's characters (pictures, one clip player each: 0x5C0798 + slot * 0x348, 8 slots, set up
+        // by 0x13B4C8) keep their 4:3 places about the middle, as one group, instead of each going to its side
+        if (const uint32_t slot = getRegU32(ctx, 16) - 0x005C0798u; slot < 8u * 0x348u && slot % 0x348u == 0u)
+        {
+            const float width = static_cast<float>(static_cast<int32_t>(readU32(rdram, kScreenWidthAddress)));
+            if (const auto centre = wideAnchor(rdram, width * 0.5f - 1.0f, width * 0.5f + 1.0f); centre.first != 1.0f)
+                std::tie(g_wideA, g_wideB) = centre;
+        }
+        if (g_wideA != 1.0f)
+        {
+            setShapeWord(rdram, kShapeMatrix, readF32(rdram, kShapeMatrix) * g_wideA);
+            setShapeWord(rdram, kShapeMatrix + 4u, readF32(rdram, kShapeMatrix + 4u) * g_wideA);
+            setShapeWord(rdram, kShapeMatrix + 8u, readF32(rdram, kShapeMatrix + 8u) * g_wideA + g_wideB * 20.0f);
+        }
         static const bool dumpAll = [] { const char *t = std::getenv("MKSM_TRACE_LABELS"); return t && std::atoi(t) >= 2; }();
         if (g_feDumping || (dumpAll && (g_fePcRow || g_fePcPage)))
             std::fprintf(stderr, "[mksm-labels] page %u%s: crc %08X bmp %u box %.1f,%.1f-%.1f,%.1f alpha %u\n", g_feDumpPage,
@@ -3486,8 +3703,21 @@ namespace
             std::memcpy(&bits, &m5, sizeof(bits));
             writeU32(rdram, kShapeMatrix + 20u, bits);
             const uint32_t *a = g_feRedraw.args;
+            uint32_t savedX[3];
+            for (uint32_t i = 0; i < 3u; ++i)
+                savedX[i] = readU32(rdram, kShapeMatrix + i * 4u);
+            if (g_wideA != 1.0f)
+                for (uint32_t i = 0; i < 3u; ++i)
+                {
+                    const float v = readF32(rdram, kShapeMatrix + i * 4u) * g_wideA + (i == 2u ? g_wideB * 20.0f : 0.0f);
+                    uint32_t word;
+                    std::memcpy(&word, &v, sizeof(word));
+                    writeU32(rdram, kShapeMatrix + i * 4u, word);
+                }
             callGameFunctionF(rdram, ctx, g_displayRuntime, kShapeDraw, {a[0], a[1], a[2], a[3], a[4], a[5], a[6]},
                               g_feRedraw.depth);
+            for (uint32_t i = 0; i < 3u; ++i)
+                writeU32(rdram, kShapeMatrix + i * 4u, savedX[i]);
             writeU32(rdram, kShapeMatrix + 20u, saved);
             g_feInRedraw = false;
         }
@@ -4435,6 +4665,264 @@ namespace
             std::fprintf(stderr, "[mksm] main menu: a Continue row\n");
     }
 
+    // The game's other 2D keeps its 4:3 shape on a wide picture too, each piece at its anchor (wideAnchor), from its own
+    // box (docs/research/2026-12-10-widescreen-2d.md): every string of the font (0x37E4B8 draws one: a1 its glyphs, 4
+    // vertices of 0x30 bytes each, x a float in frame pixels at +0; a3 the glyph count), the sprite objects (0x265F50
+    // appends 4 vertices [ST, RGBAQ, XYZ2] to the packet at a0: u32 base, u32 qword count; x in GS 12.4 fixed point
+    // around 2048 - W / 2), and the filled rectangles (0x24BC60, 0x2FA260: a0 = x0, a2 = x1, frame pixels).
+    GuestHook g_glyphHook{0x0037E4B8u, 0x0037E878u, 0x27BDFED0u, "the font's glyph drawing", nullptr, 0u};
+    GuestHook g_spriteHook{0x00265F50u, 0x00266B10u, 0x27BDFF20u, "the sprite drawing", nullptr, 0u};
+    GuestHook g_rectHook{0x0024BC60u, 0x0024BF60u, 0x44842000u, "the rectangle drawing", nullptr, 0u};
+    // the immediate sprite (a0..a3: x0, y0, x1, y1 about the screen's centre, t0: its colours), with which the loading
+    // screen's bar is drawn (by 0x24BA10, on the 512-wide frame the game sets while loading)
+    GuestHook g_centreSpriteHook{0x0022E6B8u, 0x0022E988u, 0x27BDFF50u, "the immediate sprite drawing", nullptr, 0u};
+    GuestHook g_boxRectHook{0x002FA260u, 0x002FA428u, 0x27BDFFA0u, "the message box rectangle drawing", nullptr, 0u};
+    uint32_t g_spritePacket = 0, g_spriteCount = 0, g_spriteObj = 0;
+    // the sprite list being drawn (0x266B10: a1 its nodes; 0x266FD0: a1 the layer): a narrow list in the middle (a
+    // panel of pieces, the pause menu's) is anchored as a whole, in the middle
+    GuestHook g_spriteListHook{0x00266B10u, 0x00266FD0u, 0x27BDFF90u, "the sprite list drawing", nullptr, 0u};
+    GuestHook g_spriteLayerHook{0x00266FD0u, 0x00267358u, 0x27BDFF60u, "the sprite layer drawing", nullptr, 0u};
+    uint32_t g_spriteList = 0, g_wideLastList = 0;
+    std::unordered_map<uint32_t, WideElement> g_wideLists;
+    void spriteListBefore(uint8_t *, R5900Context *ctx) { g_spriteList = getRegU32(ctx, 5) | 1u; }
+    // the pieces of a framed panel (0x192040(menu, sprite, x0, x1, ...), the pause menu's), allocated by 0x30F948 during
+    // the call, take the anchor of the whole panel
+    GuestHook g_panelHook{0x00192040u, 0x00193758u, 0x27BDFF10u, "the panel building", nullptr, 0u};
+    GuestHook g_spriteAllocHook{0x0030F948u, 0x0030FA58u, 0x27BDFFD0u, "the sprite allocation", nullptr, 0u};
+    bool g_inPanel = false;
+    float g_panelLeft = 0.0f, g_panelRight = 0.0f;
+    std::unordered_map<uint32_t, std::pair<float, float>> g_panelObjects; // object -> its panel's box
+    void panelBefore(uint8_t *, R5900Context *ctx)
+    {
+        g_inPanel = true;
+        g_panelLeft = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 6)));
+        g_panelRight = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 7)));
+        const float y0 = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 8)));
+        const float y1 = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 9)));
+        const float l = std::min(g_panelLeft, g_panelRight), r = std::max(g_panelLeft, g_panelRight);
+        noteWideRegion(l, r, std::min(y0, y1), std::max(y0, y1), wideAnchor(g_displayRuntime->memory().getRDRAM(), l, r));
+    }
+    void panelAfter(uint8_t *, R5900Context *) { g_inPanel = false; }
+    void spriteAllocBefore(uint8_t *, R5900Context *) {}
+    void spriteAllocAfter(uint8_t *, R5900Context *ctx)
+    {
+        const uint32_t object = getRegU32(ctx, 2);
+        if (g_inPanel)
+            g_panelObjects[object] = {std::min(g_panelLeft, g_panelRight), std::max(g_panelLeft, g_panelRight)};
+        else
+            g_panelObjects.erase(object);
+    }
+    void spriteListAfter(uint8_t *, R5900Context *) { g_spriteList = 0u; }
+
+    // guest memory a packet may live in: RDRAM or the scratchpad
+    uint8_t *wideGuestBytes(uint32_t address, uint32_t size)
+    {
+        if (address >= 0x70000000u && address < 0x70004000u && address + size <= 0x70004000u)
+            return g_displayRuntime->memory().getScratchpad() + (address - 0x70000000u);
+        address &= 0x1FFFFFFFu;
+        if (address + size <= PS2_RAM_SIZE)
+            return g_displayRuntime->memory().getRDRAM() + address;
+        return nullptr;
+    }
+
+    void glyphBefore(uint8_t *rdram, R5900Context *ctx)
+    {
+        const int32_t glyphs = static_cast<int32_t>(getRegU32(ctx, 7));
+        if (glyphs <= 0 || glyphs > 4096)
+            return;
+        uint8_t *v = wideGuestBytes(getRegU32(ctx, 5), static_cast<uint32_t>(glyphs) * 0xC0u);
+        if (!v)
+            return;
+        float left = INFINITY, right = -INFINITY, top = INFINITY, bottom = -INFINITY;
+        for (int32_t i = 0; i < glyphs * 4; ++i)
+        {
+            float x, y;
+            std::memcpy(&x, v + i * 0x30, sizeof(x));
+            std::memcpy(&y, v + i * 0x30 + 4, sizeof(y));
+            left = std::min(left, x), right = std::max(right, x), top = std::min(top, y), bottom = std::max(bottom, y);
+        }
+        const WideRegion *region = isWidePortText(left, right, top, bottom) ? nullptr : wideRegionOf(left, right, top, bottom);
+        // the font's vertices are in a 640-wide frame, also while loading (when the game's frame is 512 wide)
+        const std::pair<float, float> anchor = region ? region->anchor : wideAnchor(rdram, left, right, 640.0f);
+        if (anchor.first == 1.0f)
+            return;
+        for (int32_t i = 0; i < glyphs * 4; ++i)
+        {
+            float x;
+            std::memcpy(&x, v + i * 0x30, sizeof(x));
+            x = x * anchor.first + anchor.second;
+            std::memcpy(v + i * 0x30, &x, sizeof(x));
+        }
+    }
+    void glyphAfter(uint8_t *, R5900Context *) {}
+
+    void spriteBefore(uint8_t *, R5900Context *ctx)
+    {
+        g_spritePacket = getRegU32(ctx, 4);
+        g_spriteObj = getRegU32(ctx, 5);
+        const uint8_t *packet = wideGuestBytes(g_spritePacket, 8u);
+        g_spriteCount = packet ? readU32(packet, 4u) : 0u;
+        if (!packet)
+            g_spritePacket = 0u;
+    }
+    void spriteAfter(uint8_t *rdram, R5900Context *)
+    {
+        const uint8_t *packet = g_spritePacket ? wideGuestBytes(g_spritePacket, 8u) : nullptr;
+        if (!packet)
+            return;
+        const uint32_t count = readU32(packet, 4u);
+        if (count < g_spriteCount + 12u)
+            return;
+        uint8_t *v = wideGuestBytes(readU32(packet, 0u) + (count - 12u) * 16u, 12u * 16u);
+        if (!v)
+            return;
+        const float width = static_cast<float>(static_cast<int32_t>(readU32(rdram, kScreenWidthAddress)));
+        const float origin = 2048.0f - width * 0.5f; // GS x of the frame's left edge
+        float left = INFINITY, right = -INFINITY;
+        for (int i = 0; i < 4; ++i)
+        {
+            const float px = static_cast<float>(static_cast<int32_t>(readU32(v, (3u * i + 2u) * 16u))) / 16.0f - origin;
+            left = std::min(left, px), right = std::max(right, px);
+        }
+        std::pair<float, float> anchor = wideAnchor(rdram, left, right);
+        bool twoSided = false; // the two players' HUD of Ko-op: stretched to fit, see below
+        if (const auto panel = g_panelObjects.find(g_spriteObj); panel != g_panelObjects.end())
+            anchor = wideAnchor(rdram, panel->second.first, panel->second.second);
+        else if (right - left >= width * 0.95f)
+        {
+            // across the screen: a picture (the boot screen's legal text) is shown at 4:3 in the middle, a fill (a
+            // fade) stays across; told apart by the texture's S over the sprite
+            float s0 = 0.0f, s1 = 0.0f;
+            std::memcpy(&s0, v, sizeof(s0));
+            std::memcpy(&s1, v + 3u * 3u * 16u, sizeof(s1));
+            if (std::fabs(s1 - s0) > 0.25f)
+                anchor = wideAnchor(rdram, width * 0.5f - 1.0f, width * 0.5f + 1.0f);
+        }
+        else if (g_spriteList != 0u)
+        {
+            const std::pair<float, float> list = wideBox(g_wideLists, g_wideLastList, g_spriteList, left, right);
+            // a list from one edge to the other: one player's HUD on each side. In Ko-op the two bars meet in the middle
+            // (a piece crosses it): stretched to fit, each side's outer part (the orb and the name) keeps the 4:3 scale
+            // at its edge, the bars stretch from there to the middle. In Versus they stay apart (the timer between):
+            // each piece keeps its 4:3 shape at the edge of its side.
+            static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> crossed;
+            const auto now = std::chrono::steady_clock::now();
+            if (left < width * 0.5f - 2.0f && right > width * 0.5f + 2.0f)
+                crossed[g_spriteList] = now;
+            const bool edgeToEdge = list.first <= width * 0.05f && list.second >= width * 0.95f;
+            const auto seen = crossed.find(g_spriteList);
+            twoSided = edgeToEdge && seen != crossed.end() && now - seen->second < std::chrono::milliseconds(250);
+            if (edgeToEdge && !twoSided)
+                anchor = (left + right) * 0.5f < width * 0.5f ? wideAnchor(rdram, 0.0f, 1.0f)
+                                                              : wideAnchor(rdram, width - 1.0f, width);
+            // a narrow list is anchored as a whole: in the middle (the pause menu's panel), or at the side it keeps to
+            // (the HUD's bars, whose end pieces reach near the middle)
+            if (list.second - list.first < width * 0.6f)
+            {
+                if (std::fabs((list.first + list.second) * 0.5f - width * 0.5f) <= width * 0.08f)
+                    anchor = wideAnchor(rdram, width * 0.5f - 1.0f, width * 0.5f + 1.0f);
+                else if (list.second <= width * 0.6f)
+                    anchor = wideAnchor(rdram, 0.0f, 1.0f);
+                else if (list.first >= width * 0.4f)
+                    anchor = wideAnchor(rdram, width - 1.0f, width);
+            }
+        }
+        const float k = wideAnchor(rdram, 0.0f, 1.0f).first;
+        if (twoSided && k != 1.0f)
+            anchor = {k, 0.0f};
+        if (anchor.first == 1.0f)
+            return;
+        const auto place = [&](float px) // x' in frame pixels (the frame is 512 wide while loading)
+        {
+            if (!twoSided)
+                return px * anchor.first + anchor.second;
+            const float half = width * 0.5f, outer = width * 0.16f;
+            const auto side = [&](float x) // the left side; the right one mirrors it
+            { return x <= outer ? x * k : outer * k + (x - outer) * (half - outer * k) / (half - outer); };
+            return px <= half ? side(px) : width - side(width - px);
+        };
+        for (int i = 0; i < 4; ++i)
+        {
+            uint8_t *word = v + (3u * i + 2u) * 16u;
+            const float px = static_cast<float>(static_cast<int32_t>(readU32(word, 0u))) / 16.0f - origin;
+            const float x = (place(px) + origin) * 16.0f;
+            const uint32_t fixed = static_cast<uint32_t>(std::lround(x));
+            std::memcpy(word, &fixed, sizeof(fixed));
+        }
+    }
+
+    void rectBefore(uint8_t *rdram, R5900Context *ctx)
+    {
+        const float x0 = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 4)));
+        const float x1 = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 6)));
+        const float y0 = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 5)));
+        const float y1 = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 7)));
+        const WideRegion *region = wideRegionOf(std::min(x0, x1), std::max(x0, x1), std::min(y0, y1), std::max(y0, y1));
+        const std::pair<float, float> anchor = region ? region->anchor : wideAnchor(rdram, std::min(x0, x1), std::max(x0, x1));
+        if (anchor.first == 1.0f)
+            return;
+        ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(std::lround(x0 * anchor.first + anchor.second)));
+        ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(std::lround(x1 * anchor.first + anchor.second)));
+    }
+    void rectAfter(uint8_t *, R5900Context *) {}
+
+    // the loading screen's bar, drawn about the centre of the screen on the 4:3 picture: squeezed with it (only the
+    // bar's calls: the sprite is the immediate drawing's, which other code may use)
+    void centreSpriteBefore(uint8_t *rdram, R5900Context *ctx)
+    {
+        const uint32_t caller = getRegU32(ctx, 31);
+        if (caller < 0x0024BA10u || caller >= 0x0024BC60u)
+            return;
+        const float k = wideAnchor(rdram, 0.0f, 1.0f).first;
+        if (k == 1.0f)
+            return;
+        const int32_t x0 = static_cast<int32_t>(getRegU32(ctx, 4)), x1 = static_cast<int32_t>(getRegU32(ctx, 6));
+        ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(std::lround(x0 * k)));
+        ctx->r[6] = _mm_set_epi64x(0, static_cast<int64_t>(std::lround(x1 * k)));
+    }
+
+    // MKSM_UNLOCK_ALL=1 (for tests, such as the widescreen pass of the Versus screen): every character of the character
+    // select is unlocked. The select's setup (0x13B4C8) reads, for each of its 8 slots (table 0x4B0A10: state, name
+    // text, character id), the character's bit in the unlock words at 0x5D8580 (masks at 0x4D9B18, 1 << (id & 31));
+    // the bits are set just before it. They stay in memory, so a save made afterwards keeps them.
+    GuestHook g_selectSetupHook{0x0013B4C8u, 0x0013BA80u, 0x27BDFF30u, "the character select setup", nullptr, 0u};
+    void selectSetupBefore(uint8_t *rdram, R5900Context *)
+    {
+        for (uint32_t slot = 0; slot < 8u; ++slot)
+        {
+            const uint32_t id = readU32(rdram, 0x004B0A10u + slot * 12u + 8u);
+            if (id >= 256u)
+                continue;
+            uint8_t *word = rdram + 0x005D8580u + (id / 32u) * 4u;
+            const uint32_t value = readU32(rdram, 0x005D8580u + (id / 32u) * 4u) | (1u << (id & 31u));
+            std::memcpy(word, &value, sizeof(value));
+        }
+    }
+
+    void installUnlockAll(PS2Runtime &runtime)
+    {
+        const char *unlock = std::getenv("MKSM_UNLOCK_ALL");
+        if (!unlock || std::strcmp(unlock, "1") != 0)
+            return;
+        installGuestHook(runtime, g_selectSetupHook, hookedCall<selectSetupBefore, rectAfter, &g_selectSetupHook>);
+        std::fprintf(stderr, "[mksm] every character of the character select is unlocked (MKSM_UNLOCK_ALL=1)\n");
+    }
+
+    void installWide2d(PS2Runtime &runtime)
+    {
+        if (!g_wide2d)
+            return;
+        installGuestHook(runtime, g_glyphHook, hookedCall<glyphBefore, glyphAfter, &g_glyphHook>);
+        installGuestHook(runtime, g_spriteHook, hookedCall<spriteBefore, spriteAfter, &g_spriteHook>);
+        installGuestHook(runtime, g_panelHook, hookedCall<panelBefore, panelAfter, &g_panelHook>);
+        installGuestHook(runtime, g_spriteAllocHook, hookedCall<spriteAllocBefore, spriteAllocAfter, &g_spriteAllocHook>);
+        installGuestHook(runtime, g_spriteListHook, hookedCall<spriteListBefore, spriteListAfter, &g_spriteListHook>);
+        installGuestHook(runtime, g_spriteLayerHook, hookedCall<spriteListBefore, spriteListAfter, &g_spriteLayerHook>);
+        installGuestHook(runtime, g_rectHook, hookedCall<rectBefore, rectAfter, &g_rectHook>);
+        installGuestHook(runtime, g_boxRectHook, hookedCall<rectBefore, rectAfter, &g_boxRectHook>);
+        installGuestHook(runtime, g_centreSpriteHook, hookedCall<centreSpriteBefore, rectAfter, &g_centreSpriteHook>);
+    }
+
     void installFontLabels(PS2Runtime &runtime)
     {
         const char *trace = std::getenv("MKSM_TRACE_LABELS");
@@ -4447,7 +4935,7 @@ namespace
             std::sscanf(tune, "%f,%f,%f,%f", &g_labelScale, &g_labelTitleScale, &g_labelNudgeY, &g_labelTitleNudgeY);
         const char *continueFlag = std::getenv("MKSM_CONTINUE");
         const bool wantContinue = !(continueFlag && std::strcmp(continueFlag, "0") == 0);
-        if (!g_traceLabels && !g_fontLabels && !g_fePc && !wantContinue)
+        if (!g_traceLabels && !g_fontLabels && !g_fePc && !wantContinue && !g_wide2d)
             return;
         g_labelText = runtime.guestMalloc(kLabelTextSlots * kLabelTextSlotSize, 16u);
         g_feStateWord = runtime.guestMalloc(16u, 16u);
@@ -4795,6 +5283,8 @@ namespace
         installSaveDeletion(runtime);
         installPcOptionRows(runtime);
         installFontLabels(runtime);
+        installWide2d(runtime);
+        installUnlockAll(runtime);
         installSpu2Trace(runtime);
         installSyncVTrace(runtime);
         installStall(runtime);

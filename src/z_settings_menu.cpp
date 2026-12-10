@@ -91,6 +91,8 @@ namespace mksm_settings_menu
         MKSM_RAYLIB(Vector2, MeasureTextEx, (Font font, const char *text, float fontSize, float spacing), (font, text, fontSize, spacing))
         MKSM_RAYLIB(void, SetMasterVolume, (float volume), (volume))
         MKSM_RAYLIB(bool, IsAudioDeviceReady, (void), ())
+        MKSM_RAYLIB(void, ToggleBorderlessWindowed, (void), ())
+        MKSM_RAYLIB(bool, IsWindowState, (unsigned int flag), (flag))
 
         // raylib's values (raylib.h)
         enum Key
@@ -117,6 +119,8 @@ namespace mksm_settings_menu
             KEY_UP = 265,
             KEY_F2 = 291,
             KEY_F3 = 292,
+            KEY_F4 = 293,
+            KEY_F11 = 300,
             KEY_KP_0 = 320,
             KEY_KP_1 = 321,
             KEY_KP_ENTER = 335,
@@ -140,6 +144,7 @@ namespace mksm_settings_menu
         constexpr int kGamepadAxisLeftY = 1;
         constexpr int kMouseLeft = 0;
         constexpr int kTextureFilterBilinear = 1;
+        constexpr unsigned int kFlagBorderlessWindowedMode = 0x00008000;
     }
 
     namespace
@@ -237,6 +242,8 @@ namespace mksm_settings_menu
             rows.push_back({"display.aspect", "Aspect ratio",
                             "The shape of the picture. Wider than 4:3 widens the 3D view too.", Apply::Live,
                             {{"4:3", "4:3"}, {"16:10", "16:10"}, {"16:9", "16:9"}, {"21:9", "21:9"}, {"window", "Fill window"}}});
+            rows.push_back({"display.fullscreen", "Fullscreen", "The window fills the monitor, without borders (F11).",
+                            Apply::Live, {{"0", "Off"}, {"1", "On"}}});
             rows.push_back({"display.filter", "Scaling", "How the picture is scaled to the window.", Apply::Live,
                             {{"bilinear", "Smooth"}, {"nearest", "Sharp"}}});
             rows.push_back({"display.deinterlace", "Deinterlace", "Weaves the two fields of each frame into one picture.",
@@ -281,6 +288,8 @@ namespace mksm_settings_menu
             }
         }
 
+        void setFullscreen(bool on);
+
         void applyRow(const Row &row)
         {
             const std::string &value = row.choices[row.current].value;
@@ -289,6 +298,8 @@ namespace mksm_settings_menu
             const std::string key = row.key;
             if (key == "display.aspect")
                 mksm_live::applyAspect(value);
+            else if (key == "display.fullscreen")
+                setFullscreen(value == "1");
             else if (key == "display.filter")
                 mksm_live::applyFilter(value);
             else if (key == "display.deinterlace")
@@ -873,9 +884,93 @@ namespace mksm_settings_menu
                 closeMenu();
         }
 
+        // Fullscreen: a borderless window over the whole monitor (raylib's borderless windowed mode, which keeps the
+        // desktop's resolution and switches away quickly). The setting display.fullscreen opens the game that way, F11
+        // switches and saves the choice.
+        bool isFullscreen() { return rl::IsWindowState(rl::kFlagBorderlessWindowedMode); }
+
+        void setFullscreen(bool on)
+        {
+            if (isFullscreen() != on)
+                rl::ToggleBorderlessWindowed();
+        }
+
+        // A short notice in the picture's top left corner, for the keys below that change the picture.
+        struct Notice
+        {
+            std::string text;
+            float time = 0.0f;
+        };
+        Notice &notice()
+        {
+            static Notice value;
+            return value;
+        }
+
+        void drawNotice(const Ps2HostPictureRect &picture)
+        {
+            Notice &n = notice();
+            if (n.time <= 0.0f)
+                return;
+            n.time -= rl::GetFrameTime();
+            const float s = std::max(picture.height / 720.0f, 0.75f);
+            const float size = 24.0f * s;
+            const float alpha = std::min(n.time / 0.4f, 1.0f);
+            const rl::Rectangle box{picture.x + 16.0f * s, picture.y + 16.0f * s,
+                                    textWidth(n.text.c_str(), size) + 24.0f * s, size + 14.0f * s};
+            rl::DrawRectangleRounded(box, 0.3f, 6, {kPanel.r, kPanel.g, kPanel.b, static_cast<unsigned char>(kPanel.a * alpha)});
+            rl::DrawRectangleRoundedLinesEx(box, 0.3f, 6, 1.5f * s, {kGoldDim.r, kGoldDim.g, kGoldDim.b, static_cast<unsigned char>(255 * alpha)});
+            text(n.text.c_str(), box.x + 12.0f * s, box.y + 7.0f * s, size, {kText.r, kText.g, kText.b, static_cast<unsigned char>(255 * alpha)});
+        }
+
+        void showNotice(const std::string &text)
+        {
+            notice().text = text;
+            notice().time = 2.0f;
+        }
+
+        // Keys outside the menu: F4 steps through the aspect ratios (as the menu's Aspect ratio row), F11 switches
+        // fullscreen. Both are saved to settings.ini at once.
+        void pictureKeys()
+        {
+            static bool started = false;
+            if (!started)
+            {
+                started = true;
+                if (mksm_settings::value("display.fullscreen") == "1")
+                    setFullscreen(true);
+            }
+            if (rl::IsKeyPressed(rl::KEY_F11))
+            {
+                const bool on = !isFullscreen();
+                setFullscreen(on);
+                mksm_settings::setValue("display.fullscreen", on ? "1" : "0");
+                mksm_settings::save();
+                showNotice(on ? "Fullscreen" : "Windowed");
+            }
+            if (rl::IsKeyPressed(rl::KEY_F4))
+            {
+                static const std::pair<const char *, const char *> kAspects[] = {
+                    {"4:3", "4:3"}, {"16:10", "16:10"}, {"16:9", "16:9"}, {"21:9", "21:9"}, {"window", "Fill window"}};
+                const std::string current = mksm_settings::value("display.aspect");
+                size_t next = 0;
+                for (size_t i = 0; i < std::size(kAspects); ++i)
+                    if (current == kAspects[i].first)
+                        next = (i + 1) % std::size(kAspects);
+                if (mksm_live::applyAspect(kAspects[next].first))
+                {
+                    mksm_settings::setValue("display.aspect", kAspects[next].first);
+                    mksm_settings::save();
+                    showNotice(std::string("Aspect ratio: ") + kAspects[next].second);
+                }
+            }
+        }
+
         void menuOverlay(const Ps2HostPictureRect &picture)
         {
             Menu &m = menu();
+            if (!m.open)
+                pictureKeys();
             if (m.open)
             {
                 frame(picture);
@@ -899,6 +994,7 @@ namespace mksm_settings_menu
         void overlay(float windowWidth, float windowHeight, const Ps2HostPictureRect &picture)
         {
             menuOverlay(picture);
+            drawNotice(picture);
             frame_info::draw(windowWidth, windowHeight, picture);
         }
     }

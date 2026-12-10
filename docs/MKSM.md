@@ -2257,3 +2257,40 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   speed in every case: monitor, window 144 (title screen and Wu Shi Map 06 while walking with the left stick); 120,
   window 120; 240, window 212 to 227 without vsync (raylib's timer falls short of its cap), the first level's fight
   included. The game's pictures still change 60 times a second: the higher limits draw each one two to four times.
+- **Widescreen 2D (2026-12-10).** The 3D view already widened with the aspect (`0x4F4E08`); the 2D screens were
+  stretched. Now each keeps its 4:3 shape, x' = a x + b with a = k = (4/3) / aspect and b putting it at its anchor
+  (left edge, right edge or the middle; nearly full-width backgrounds stay stretched), in five hooks
+  (`installWide2d`, research in `docs/research/2026-12-10-widescreen-2d.md`):
+  - the Flash clip shapes (`0x22F510`, the matrix at `0x4F45D0` squeezed per shape and restored after it): a clip
+    element is anchored by its whole box (rows keep picture and text together); a clip spanning the screen without a
+    full-width element is a background (stretched); a clip with one is a dialog (its edge pieces pinned to the edges,
+    the rest anchored by the dialog's box, which text and boxes inside it follow). The character select's
+    characters are pictures too, one clip player each (`0x5C0798 + slot * 0x348`, set up by `0x13B4C8`): kept in the
+    middle together;
+  - the font (`0x37E4B8`, the glyph vertices, in a 640-wide frame even while loading); the port's own text keeps its
+    anchor;
+  - the sprite objects (`0x265F50`, the XYZ2 words of the packet's last sprite): a full-width picture (the legal text,
+    the loading screen; told from a fill by its texture S range) in the middle; the pause panel's pieces (allocated by
+    `0x30F948` within the panel builder `0x192040`) by the panel's box; a narrow sprite list (`0x266B10`, `0x266FD0`)
+    as a whole, at its side (the HUD) or in the middle; a list from edge to edge (two players) per side, or stretched
+    to fit when a piece crosses the middle (Ko-op, whose two bars meet there: each side's outer 16 % at the 4:3 scale,
+    the rest stretched to the middle);
+  - the rectangles (`0x24BC60`, `0x2FA260`) by their box or the dialog they lie in;
+  - the loading screen's bar (`0x22E6B8`, the immediate sprite, x about the centre, called from `0x24BA10` only).
+    While loading the game's 2D frame is 512 wide (`0x2FAE40` sets `0x4F500C` to 512); the sprite hook works in
+    frame pixels, the font in 640.
+  `MKSM_WIDE_2D=stretch` keeps the old stretch. The overlay gained F4 (steps through the aspect ratios, saved) and F11
+  with the setting `display.fullscreen` (`MKSM_FULLSCREEN`; raylib's borderless window over the monitor), with a short
+  notice. Checked by the user and on screenshots at 16:9 (fullscreen 1920x1080) and the maximized window (1920x1009):
+  the legal text, the title, the main menu and its Quit box, Options and its pages, the brightness frame, Kontent,
+  Load Game, the character select (Single Player and Versus with every character), the loading screen, the HUD in
+  one player, Ko-op and Versus, the pause panel.
+- **Test aids from that work.** `patches/0081`: an override of one pad port (`setPadPortOverrideState`); a pad script
+  press ending in `@2` (`45:start@2`) is made on the second port only (Ko-op's "Player 2 press START"; the keyboard and
+  gamepads still drive both ports alike, section 3 of `docs/QOL.md`). A Ko-op test save: slot 2's data copied to slot 3
+  with the Ko-op word `+0x88` = 1 shows as "K+L" and loads (Load Game, Player 2's Start, Yes) into Goro's Lair with
+  both players. `MKSM_UNLOCK_ALL=1` unlocks every character of the character select: its setup reads each slot's
+  character id (table `0x4B0A10`, 12 bytes a slot) against the unlock words at `0x5D8580` (masks `0x4D9B18`); the bits
+  are set in memory just before it, never written to the card unless the game saves. `tools/save_tool.py` keeps its
+  backups in `saves/backups/`: a `.bak` file beside the save made the game report "The save data may be corrupt" at
+  boot.

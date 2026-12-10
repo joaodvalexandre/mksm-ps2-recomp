@@ -20,7 +20,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 | `tools/ee_disasm.py` | disassembler for the game ELF (capstone), with the names of the generated code and of the configuration |
 | `tools/mc_import.py` | copies a save from a PCSX2 memory card image into `game/mc0` (`--as BESLES-53524` for a US save); the cards go in `saves/` (git-ignored) |
 | `tools/missing_targets.py` | lists the direct calls and tail jumps whose target has no generated function (run after a build) |
-| `tools/save_tool.py` | inspects and repairs the save file `BESLES-53524`: `info`, `verify`, `fix-crc`, `delete <n>`, `backup` (every write makes a `.bak-<time>` copy first); tests in `tools/tests/` (`python -m unittest discover -s tools/tests`) |
+| `tools/save_tool.py` | inspects and repairs the save file `BESLES-53524`: `info`, `verify`, `fix-crc`, `delete <n>`, `backup` (every write makes a `.bak-<time>` copy first, in `saves/backups/`: a file beside the save makes the game call it corrupt); tests in `tools/tests/` (`python -m unittest discover -s tools/tests`) |
 | `tools/text_pack.py` | checks a text pack (`check <pack> [--base <template>]`) and lists changed ids between two templates (`diff`); tests in `tools/tests/` (`python -m unittest discover -s tools/tests`) |
 | `src/text_pack.h` | the text pack parser (decode/encode of a value, `parseTextPack`), no Windows dependencies; included by `mksm_overrides.cpp`; tested on Linux by `tools/tests/text_pack_test.cpp` (`g++ -std=c++17 -I src tools/tests/text_pack_test.cpp`) |
 | `tools/menu_labels.py` | builds menu label pictures in the game's lettering for any text (translations, new menu entries): letters cut from an HD pack's labels (`Packs/replacements`), a fallback font for the missing ones (`Packs/fonts/Cinzel.ttf`); `glyphs`, `render`, `compare`, `sheet`; the output is game art, kept in `Packs/` (see `docs/research/2026-12-10-menu-labels-and-font.md`) |
@@ -108,7 +108,9 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `MKSM_PAD_SCRIPT=6:cross,9:cross,16.5:start,19.5:cross,22.5:cross,26:cross,29.5:cross` (seconds and buttons)
    loaded the first level at 30 s and started its opening cutscene at 42 s; on 2026-12-09 the title screen came
    later than 16.5 s and the script missed it (the save-load script of 2026-12-07 in `docs/MKSM.md` presses Start
-   at 26 s). `MKSM_DEBUG_MENU=1` makes the first entry of the
+   at 26 s). A press ending in `@2` (`45:start@2`) is made on the second pad port only (`patches/0081`; Ko-op's
+   "Player 2 press START"). `MKSM_UNLOCK_ALL=1` unlocks every character of the character select, in memory only (for
+   tests of the Versus screen). `MKSM_DEBUG_MENU=1` makes the first entry of the
    pause menu (Select in a level) open the game's own debug menu: Map Select loads any room, plus god mode, warp and
    reload. Run one instance of the game at a time and
    no build beside it when the frame rate is being read. `MKSM_GS_DUMP=<file>` with `MKSM_GS_DUMP_TICKS=<a>:<b>`
@@ -132,7 +134,9 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    behind (`patches/0062`; `PS2X_IOP_THREAD=0` keeps it on the game thread). Options of the GPU backend: `PS2X_GS_SSAA=2|4|8|16` super-samples the drawing, and with 4 or more
    `PS2X_GS_PROGRESSIVE=1` scans out a progressive picture at twice the resolution instead of the weave (depends on
    the game's field order; `PS2X_GS_FIELD_PHASE=flip` swaps it). The picture is 4:3 in a resizable window, scaled with
-   bilinear filtering; `MKSM_ASPECT=16:9` (any `<w>:<h>`) or `MKSM_ASPECT=window` widens it and the game's 3D view,
+   bilinear filtering; `MKSM_ASPECT=16:9` (any `<w>:<h>`) or `MKSM_ASPECT=window` widens it and the game's 3D view
+   while the 2D screens keep their 4:3 shape at their anchors (`MKSM_WIDE_2D=stretch` stretches them); F4 steps
+   through the aspect ratios and F11 switches fullscreen (`display.fullscreen`, `MKSM_FULLSCREEN=1`), both saved,
    `MKSM_FILTER=nearest` scales with nearest sampling, `MKSM_DEINTERLACE=0` shows the fields one by one.
    `MKSM_MONITOR=<n>` opens the window on monitor n (1 the primary, 2 and up the others from left to right) with its
    console window beside it; `MKSM_VOLUME=<percent>` sets the sound volume (raylib's master volume).

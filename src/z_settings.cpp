@@ -27,6 +27,7 @@ namespace mksm_settings
 
         // The defaults are what the port does with the variable unset; a value equal to its default sets nothing.
         constexpr Setting kSettings[] = {
+            {"display.fullscreen", "MKSM_FULLSCREEN", "0", "1: the window fills the monitor, without borders (F11 switches)"},
             {"display.aspect", "MKSM_ASPECT", "4:3", "4:3, 16:9 or any w:h (widens the 3D view too), or window (fills the window)"},
             {"display.filter", "MKSM_FILTER", "bilinear", "bilinear or nearest: how the picture is scaled to the window"},
             {"display.deinterlace", "MKSM_DEINTERLACE", "1", "1 weaves the two fields into one picture, 0 shows them one by one"},

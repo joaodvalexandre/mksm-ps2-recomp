@@ -48,12 +48,20 @@ class SaveToolTest(unittest.TestCase):
         self.data = make_save()
         with open(self.path, "wb") as f:
             f.write(self.data)
+        self.saved_backup_dir = st.BACKUP_DIR
+        st.BACKUP_DIR = os.path.join(self.dir.name, "backups")
 
     def tearDown(self):
+        st.BACKUP_DIR = self.saved_backup_dir
         self.dir.cleanup()
 
     def backups(self):
-        return glob.glob(self.path + ".bak-*")
+        return glob.glob(os.path.join(st.BACKUP_DIR, "BESLES-53524.bak-*"))
+
+    def test_backup_outside_the_save_folder(self):
+        self.assertEqual(st.main(["backup", self.path]), 0)
+        self.assertEqual(len(self.backups()), 1)
+        self.assertEqual(sorted(os.listdir(self.dir.name)), ["BESLES-53524", "backups"])
 
     def test_crc_matches_reference(self):
         data = bytes(self.data[4:])
