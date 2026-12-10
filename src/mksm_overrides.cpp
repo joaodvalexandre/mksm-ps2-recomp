@@ -247,8 +247,7 @@ namespace
         {"label_character_select", "Character Select"},
         {"label_level_select", "Level Select"},
         {"label_pc_settings", "PC Settings"},
-        {"pc_back_no_save", "Back without saving"},
-        {"pc_save_back", "Save and go back"},
+        {"pc_save", "Save"},
     };
     constexpr uint32_t kTextFooterSelectId = 1480u;
     constexpr uint32_t kPortKey = 0xFFFFFFFFu; // the key of the appended strings (the disc's keys are hashes)
@@ -278,8 +277,7 @@ namespace
         kPortLabelCharacterSelect,
         kPortLabelLevelSelect,
         kPortLabelPcSettings,
-        kPortPcBackNoSave,
-        kPortPcSaveBack,
+        kPortPcSave,
         kPortTextCount
     };
     static_assert(kPortTextCount == std::size(kPortStrings), "one id per port string");
@@ -2752,8 +2750,8 @@ namespace
     // Gameplay, drawn in the font one row step below it, with the clip's star and highlight moved onto it and the other
     // rows dimmed as the game dims them; Cross on it opens a page of the PC rows (those of the pause list), drawn in
     // the font where the top page's rows are, under the title "PC Settings". Left and Right change a value (applied
-    // at once where it can be), Square keeps the values (settings.ini) and goes back, Triangle restores them and goes
-    // back; the page's footer says so (the Options overlay 0x135F88, which draws the footer, is skipped meanwhile).
+    // at once where it can be; Cross steps forward too), Square keeps the values (settings.ini) and goes back, Triangle
+    // restores them and goes back; the page's footer says so (the Options overlay 0x135F88, which draws the footer, is skipped meanwhile).
     // The game's update sees no input while the row or the page has it (its pad words are cleared for the call), and
     // is given the press that puts its own cursor back on Gameplay or Brightness when the row is left.
     constexpr uint32_t kOptionsScreen = 0x005CA5B8u;
@@ -3008,32 +3006,33 @@ namespace
         std::memcpy(g_feLast, g_feBoxes, sizeof(g_feLast));
     }
 
-    // The page's footer as the game draws its own (0x135F88): "~ Back without saving" on the left, "* Save and go back"
-    // ending at the right margin ("~" is the Triangle glyph, "*" Square)
+    // The page's footer as the game draws its own (0x135F88): "~ Cancel" (the game's word) on the left, "* Save" ending
+    // at the right margin ("~" is the Triangle glyph, "*" Square)
     void drawPcPageFooter(uint8_t *rdram, R5900Context *ctx)
     {
         if (g_portTextBase == 0u)
             return;
         const uint32_t y = readU32(rdram, kPalFlag) != 0u ? 0x1B8u : 0x19Au;
         constexpr float kScale = 0.9f;
-        const auto pair = [&](uint32_t x, const char *glyph, uint32_t port)
+        const auto pair = [&](uint32_t x, const char *glyph, uint32_t id)
         {
             const uint32_t g = labelString(rdram, glyph);
-            const uint32_t t = labelString(rdram, gameText(rdram, g_portTextBase + port));
+            const uint32_t t = labelString(rdram, gameText(rdram, id));
             if (g == 0u || t == 0u)
                 return;
             callGameFunctionF(rdram, ctx, g_displayRuntime, kFooterGlyph, {x, y, 0x60u, 2u, g});
             callGameFunctionF(rdram, ctx, g_displayRuntime, kFooterText, {x + 0x16u, y, 0x60u, 2u, t}, kScale, kScale);
         };
-        pair(0x5Fu, "~", kPortPcBackNoSave);
-        const std::string save = gameText(rdram, g_portTextBase + kPortPcSaveBack);
+        constexpr uint32_t kTextCancel = 1454u;
+        pair(0x5Fu, "~", kTextCancel);
+        const std::string save = gameText(rdram, g_portTextBase + kPortPcSave);
         const uint32_t measured = labelString(rdram, save);
         const int32_t width = measured != 0u ? static_cast<int32_t>(callGameFunctionF(
                                                    rdram, ctx, g_displayRuntime, kFontMeasure, {measured, 2u}))
                                              : 0;
         const int32_t right = 0x24A; // the right margin of the game's footer (586)
         const int32_t x = std::max(0x140, right - static_cast<int32_t>(width * kScale) - 0x16);
-        pair(static_cast<uint32_t>(x), "*", kPortPcSaveBack);
+        pair(static_cast<uint32_t>(x), "*", g_portTextBase + kPortPcSave);
     }
 
     // The Options overlay draws nothing while the PC page is open (its footer would be the top page's)
@@ -3084,9 +3083,10 @@ namespace
                 g_fePcCursor = (repeat & kPadDown) ? (g_fePcCursor + 1u) % count : (g_fePcCursor + count - 1u) % count;
                 playMenuSound(rdram, ctx, kSoundMove);
             }
-            else if (repeat & (kPadLeft | kPadRight))
+            else if ((repeat & (kPadLeft | kPadRight)) || (pressed & kPadCross))
             {
-                stepPcRow(g_pcRows[std::min(g_fePcCursor, count - 1u)], (repeat & kPadRight) != 0u);
+                // Right and Cross step the value forward, Left back
+                stepPcRow(g_pcRows[std::min(g_fePcCursor, count - 1u)], (repeat & kPadLeft) == 0u);
                 playMenuSound(rdram, ctx, kSoundMove);
             }
             else if (pressed & kPadSquare)

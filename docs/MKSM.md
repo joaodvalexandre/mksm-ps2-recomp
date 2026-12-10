@@ -2035,8 +2035,8 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   rows in the menu's style ("PC Settings" title, `< value >` on the selected row, values at x 0x1A5 as the Audio
   page's). The Options update `0x136560` is wrapped: while the row or the page has the input its pad words are
   cleared for the call; leaving the row gives the game the Up or Down that puts its cursor on Gameplay or
-  Brightness. Cross (Square since, at the user's request: "Save and go back"; Triangle "Back without saving", in the
-  page's own footer) saved `aspect = 16:10` to a test `settings.ini` (`MKSM_SETTINGS`), Triangle restored 4:3 and
+  Brightness. Cross (since, at the user's request: Square "Save", Triangle "Cancel" in the page's own footer, Cross
+  steps the value forward) saved `aspect = 16:10` to a test `settings.ini` (`MKSM_SETTINGS`), Triangle restored 4:3 and
   Deinterlace On. Not checked yet: other languages and text packs, the Kontent pages and the select screens' titles
   in the font, a gamepad by hand.
 - The pad script's default hold is now 0.08 s (0.25 s repeated in the menus).

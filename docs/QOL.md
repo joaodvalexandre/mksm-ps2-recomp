@@ -14,9 +14,9 @@ keeps the choices; the environment variables stay as overrides for testing.
   Decided (the user, 2026-12-10): native, inside the game's own menus, in its font, so that a text pack translates
   every word. Done: the pause menu's Game Options has seven PC rows after the game's six (scrolling six-row window);
   the main menu's Options has a fourth row "PC Settings" opening a page of the same rows in the menu's style; both
-  apply aspect, scaling and deinterlace live, the others at the next start; Accept (pause list) or Square ("Save and
-  go back", the page) keeps the values in `settings.ini` beside the game folder (`src/z_settings.cpp`), Back or
-  Triangle ("Back without saving") restores them. The front end's label
+  apply aspect, scaling and deinterlace live, the others at the next start; Accept (pause list) or Square ("Save", the
+  page; Cross steps a value forward there) keeps the values in `settings.ini` beside the game folder
+  (`src/z_settings.cpp`), Back or Triangle ("Cancel") restores them. The front end's label
   pictures are drawn in the font too (`MKSM_FONT_LABELS`, below). The F2 overlay (`src/z_settings_menu.cpp`,
   `patches/0076`) stays as a fallback with the volume row. Next: a volume row in the native pages; super-sampling and
   progressive live by restarting the GPU backend; the Select pause menu entry (OpenShao's root rows design).
