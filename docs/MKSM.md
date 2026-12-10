@@ -2095,10 +2095,10 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   ("... uses an Autosave feature ... Press X to continue", `0x2F9808`) and returns; the boot's checks then build
   "Checking save data" (`0x217508`, message 48) and "Loading data" (`0x2171E0`, message 20) again every frame while
   they run (about 240 and 180 frames, `MKSM_TRACE_DIALOGS` trace since removed). No caller uses what the builders
-  return. The override replaces them with a return: the notice always, the other two until their calls stop for more
-  than 2 s, so Load Game still shows them. The checks still run, only their boxes are not drawn. The boot now goes
-  from black to the legal screen and Press Start at about 8 s (screenshots every second); Load Game showed
-  "Checking save data" and "Loading data", its list, and the load dialog. With the notice only removed, a saved game
+  return. The override replaces them with a return, at boot and on Load Game (the user asked for both): the checks still
+  run, only their boxes are not drawn. Load Game now keeps the main menu up for about 2 s, then shows its list. The boot now goes
+  from black to the legal screen and Press Start at about 8 s (screenshots every second); Load Game opened with no
+  box. With the notice only removed, a saved game
   loaded into its level. Writing a save is not checked yet. `MKSM_BOOT_MESSAGES=1` keeps all three boxes for the
   older pad scripts.
 - **Startup log spam removed**: the hook installs looked up every address of a wrapped function to find its resume

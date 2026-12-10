@@ -74,7 +74,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    The window title shows the displayed frames and their rate (`patches/0003`); `F1` hides and shows upstream's
    runtime debug panel (registers, threads, IOP, RPC history, GS, logs), which starts hidden (`patches/0012`).
    The game's movies (CRI Sofdec) play, decoded by FFmpeg (`patches/0072`, `0073`); `MKSM_SKIP_MOVIES=1` skips
-   them, as the pad scripts below expect. The boot shows no message boxes (autosave notice, save data checks;
+   them, as the pad scripts below expect. The boot and Load Game show no message boxes (autosave notice, save data checks;
    `MKSM_BOOT_MESSAGES=1` keeps them, as the pad scripts below, written before 2026-12-11, expect: their second Cross
    closes the notice). Diagnostics
    of the override module (`MKSM_TRACE_*`, `MKSM_PROFILE`, `MKSM_PAD_SCRIPT`) are described in `docs/MKSM.md`.
