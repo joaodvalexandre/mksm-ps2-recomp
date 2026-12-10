@@ -386,6 +386,8 @@ namespace
         {"pc_save", "Save"},
         {"pc_change", "Change"},
         {"label_quit_game", "Quit Game"},
+        {"quit_title", "Quit the game?"},
+        {"delete_screen_title", "Delete Game"},
     };
     constexpr uint32_t kTextFooterSelectId = 1480u;
     constexpr uint32_t kPortKey = 0xFFFFFFFFu; // the key of the appended strings (the disc's keys are hashes)
@@ -418,6 +420,8 @@ namespace
         kPortPcSave,
         kPortPcChange,
         kPortLabelQuitGame,
+        kPortQuitTitle,
+        kPortDeleteScreenTitle,
         kPortTextCount
     };
     static_assert(kPortTextCount == std::size(kPortStrings), "one id per port string");
@@ -467,7 +471,9 @@ namespace
     std::string g_textExport[2];  // the exported sections, by loader
     std::string g_portValues[std::size(kPortStrings)];
     uint32_t g_portTextBase = 0;  // the id of the first port string, 0 until the game text is loaded
+    PS2Runtime *g_displayRuntime = nullptr; // for the settings menu's live changes (mksm_live), guest calls and Quit Game
     uint32_t g_deleteTitle = 0;   // the strings the save deletion shows, 0 until the game text is loaded
+    uint32_t g_quitTitle = 0;     // the title of Quit Game's dialog
     uint32_t g_deleteFooter = 0;
 
     bool loadTextPack(const std::filesystem::path &path, const std::string &code)
@@ -697,6 +703,7 @@ namespace
         {
             g_deleteTitle = readU32(rdram, table + (g_portTextBase + kPortDeleteTitle) * 4u) & 0x1FFFFFFFu;
             g_deleteFooter = readU32(rdram, table + (g_portTextBase + kPortDeleteFooter) * 4u) & 0x1FFFFFFFu;
+            g_quitTitle = readU32(rdram, table + (g_portTextBase + kPortQuitTitle) * 4u) & 0x1FFFFFFFu;
             pcOptionRowsTextLoaded(rdram);
         }
         if (!g_textExportPath.empty())
@@ -913,6 +920,12 @@ namespace
     constexpr uint32_t kButtonCross = 0x40u;
     constexpr uint32_t kButtonSquare = 0x80u;
     int32_t g_deleteRow = -1;     // the row whose deletion the dialog asks about
+    // Quit Game's box: the same dialog with its own title, put in place of Load Game's text only while the dialog
+    // draws (screenRenderBefore), so the menu's Load Game row and the dialog's close animation keep the right words
+    bool g_quitDialog = false;    // the dialog is up for Quit Game (the main menu's rows are hidden behind it)
+    bool g_quitAnswer = false;    // its Cross and Triangle are still answered here
+    bool g_quitDialogRendered = false;
+    uint32_t g_quitTitleSaved = 0;
     uint32_t g_dialogTitleOriginal = 0;
     struct
     {
@@ -1031,7 +1044,7 @@ namespace
     {
         g_dialogPress.active = false;
         const uint32_t pressedAddress = getRegU32(ctx, 6) & 0x1FFFFFFFu;
-        if (g_deleteRow < 0 || getRegU32(ctx, 4) != kConfirmDialog || pressedAddress == 0u ||
+        if ((g_deleteRow < 0 && !g_quitAnswer) || getRegU32(ctx, 4) != kConfirmDialog || pressedAddress == 0u ||
             pressedAddress >= 0x02000000u - 4u)
             return;
         const uint32_t pressed = readU32(rdram, pressedAddress);
@@ -1049,11 +1062,29 @@ namespace
         const uint32_t pressed = g_dialogPress.pressed;
         if ((pressed & (kButtonCross | kButtonTriangle)) == 0u)
             return;
+        const uint32_t options = readU32(rdram, kConfirmDialog + kDialogOptions) & 0x1FFFFFFFu;
+        const bool yes = (pressed & kButtonCross) != 0u && options != 0u && options < 0x02000000u - 0x10u &&
+                         readU32(rdram, options + kOptionsChoice) == 1u;
+        if (g_quitAnswer)
+        {
+            if (yes)
+            {
+                std::fprintf(stderr, "[mksm] Quit Game: the game closes\n");
+                if (g_displayRuntime)
+                    g_displayRuntime->requestStop();
+                return;
+            }
+            // No or Triangle: back to the main menu, its cursor on Quit Game
+            writeU32(rdram, kConfirmDialog + kScreenNext, kMainMenuScreen);
+            writeU32(rdram, kConfirmDialog + kScreenTransition, 1u);
+            writeU32(rdram, kMainMenuScreen + kScreenTransition, 0u);
+            writeU32(rdram, kMainMenuScreen + kScreenEntryDelay, 1u);
+            g_quitAnswer = false; // the box closes with its own animation, still titled for Quit Game
+            return;
+        }
         if ((pressed & kButtonCross) != 0u)
         {
-            const uint32_t options = readU32(rdram, kConfirmDialog + kDialogOptions) & 0x1FFFFFFFu;
-            if (options != 0u && options < 0x02000000u - 0x10u && readU32(rdram, options + kOptionsChoice) == 1u &&
-                deleteSavedGame(rdram, static_cast<uint32_t>(g_deleteRow)) && !anySavedGame(rdram))
+            if (yes && deleteSavedGame(rdram, static_cast<uint32_t>(g_deleteRow)) && !anySavedGame(rdram))
                 g_backToMainMenu = true;
         }
         // Back to the list, as the game's No: func_377FD8(dialog, list, 1) and the list's entry delay of 1.
@@ -2296,7 +2327,6 @@ namespace
             std::thread(placeWindowLoop, static_cast<unsigned>(monitor)).detach();
     }
 
-    PS2Runtime *g_displayRuntime = nullptr; // for the settings menu's live changes (mksm_live)
 
     // The aspect a setting names: <w>:<h>, or 0 for "window" (the picture fills the window); -1 when it is neither.
     float aspectOfSetting(const char *setting)
@@ -3302,6 +3332,15 @@ namespace
         for (uint32_t s : kStarCrcs)
             star = star || crc == s;
         static const MenuLabel kNoLabel{0u, 0u, false, false};
+        if (known && known->title && known->game && known->text == kTextDialogTitle && g_deleteRow >= 0 && g_fontLabels &&
+            english && g_portTextBase != 0u)
+        {
+            // the delete box is up: the screen's title reads "Delete Game" (the box's own reads "Delete saved game?")
+            ctx->r[8] = _mm_setzero_si128();
+            drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + kPortDeleteScreenTitle), shape.left, shape.top,
+                          shape.bottom - shape.top, true, shape.alpha);
+            return;
+        }
         // the star's sparkle is a clip of its own, drawn outside the Options screen's render
         const FeRole role = g_fePc && (g_renderingOptions || (star && (g_fePcRow || g_fePcPage)))
                                 && (known || star)
@@ -3447,6 +3486,13 @@ namespace
 
     void screenRenderBefore(uint8_t *rdram, R5900Context *ctx)
     {
+        if ((getRegU32(ctx, 4) & 0x1FFFFFFFu) == kConfirmDialog && g_quitDialog && g_quitTitle != 0u)
+            if (const uint32_t entry = textEntry(rdram, kTextDialogTitle))
+            {
+                g_quitDialogRendered = true;
+                g_quitTitleSaved = readU32(rdram, entry);
+                writeU32(rdram, entry, g_quitTitle); // Quit Game's box, for this draw only
+            }
         mainRenderBegin(getRegU32(ctx, 4) & 0x1FFFFFFFu);
         g_renderingOptions = g_fePc && (getRegU32(ctx, 4) & 0x1FFFFFFFu) == kOptionsScreen;
         if (!g_renderingOptions)
@@ -3475,6 +3521,12 @@ namespace
 
     void screenRenderAfter(uint8_t *rdram, R5900Context *ctx)
     {
+        if (g_quitTitleSaved != 0u)
+        {
+            if (const uint32_t entry = textEntry(rdram, kTextDialogTitle))
+                writeU32(rdram, entry, g_quitTitleSaved);
+            g_quitTitleSaved = 0u;
+        }
         mainRenderEnd(rdram, ctx);
         if (!g_renderingOptions)
             return;
@@ -3764,6 +3816,7 @@ namespace
     constexpr uint32_t kTextContinue = 420u;
     constexpr uint32_t kMainRows = 6u;
     constexpr uint32_t kSaveSlotCoopOffset = 0x88u;
+    constexpr uint32_t kSaveSlotMapOffset = 0xC8u;      // the map the saved game is in
     constexpr uint32_t kSaveSlotPlayerOffset = 0xCCu;   // the character (game text kCharacterNames + it)
     constexpr uint32_t kSaveSlotProgressOffset = 0xDCu; // percent
     constexpr uint32_t kCharacterNames = 0x67Cu;        // 0x1E7130, as the Load Game list names a saved game's player
@@ -3775,6 +3828,9 @@ namespace
     uint32_t g_lastScreen = 0;      // the screen rendered last (the star's sparkle is drawn after it)
     bool g_mmOnContinue = false;    // Continue has the cursor
     bool g_mmOnQuit = false;        // Quit Game (a last row under Kontent) has it
+    bool g_mmQuitAsking = false;    // Cross on Quit Game: its dialog opens after this update
+    bool g_mmBackOnQuit = false;    // the main menu comes back from that dialog: the cursor on Quit Game again
+    bool g_mmFromChild = false;     // the main menu went forward to one of its screens (it keeps its cursor on return)
     float g_mmQuitLevel = 0.0f;     // its highlight
     bool g_mmEnabled = false;       // a saved game can be continued
     bool g_mmLaunching = false;     // Cross on Continue: Continue starts after this update
@@ -3782,6 +3838,20 @@ namespace
     bool g_mmLoadEnabled = true;    // a slot is used: Load Game can be chosen (greyed and skipped otherwise)
     uint32_t g_mmPlayer = 0;        // the saved game Continue loads: its character and progress
     uint32_t g_mmProgress = 0;
+    uint32_t g_mmMap = 0xFFFFFFFFu;
+
+    // the game text naming the area of a map, as the Load Game list's Level column does (0x12E528); 0 for none
+    uint32_t mapAreaText(uint32_t map)
+    {
+        struct Range { uint32_t first, count, text; };
+        static constexpr Range kRanges[] = {{0x00u, 0x1Fu, 0x172u}, {0x20u, 0x11u, 0x39u}, {0x40u, 0x0Bu, 0x3Bu},
+                                            {0x60u, 0x07u, 0x34u},  {0x67u, 0x0Du, 0x175u}, {0x80u, 0x14u, 0x176u},
+                                            {0xA0u, 0x09u, 0x38u},  {0xC0u, 0x08u, 0x36u}};
+        for (const Range &range : kRanges)
+            if (map - range.first < range.count)
+                return range.text;
+        return 0u;
+    }
     float g_mmLevel = 0.0f;         // Continue's highlight, 0 idle to 1
     std::chrono::steady_clock::time_point g_mmLastUpdate;
     FeBox g_mmBoxes[kMainRows];     // the rows of this render
@@ -3893,6 +3963,7 @@ namespace
         const uint8_t *record = file.data() + kSaveSlotsOffset + (slot - 1) * kSaveSlotSize;
         g_mmPlayer = readU32(record, kSaveSlotPlayerOffset);
         g_mmProgress = readU32(record, kSaveSlotProgressOffset);
+        g_mmMap = readU32(record, kSaveSlotMapOffset);
         return true;
     }
 
@@ -3936,6 +4007,9 @@ namespace
             setShapeWord(rdram, kShapeMatrix + 20u, m[5] + step * 20.0f);
     }
 
+    void drawContinueRow(uint8_t *rdram, R5900Context *ctx);
+    void drawQuitRow(uint8_t *rdram, R5900Context *ctx);
+
     // a shape of the main menu (or the star's sparkle drawn after it): returns true when the label was drawn here
     bool mainShape(uint8_t *rdram, R5900Context *ctx, const ClipShape &shape, const MenuLabel *known, bool star,
                    bool replace)
@@ -3945,14 +4019,16 @@ namespace
         // (the game's row) while Continue has the cursor: that is where Continue is drawn; one more step down from
         // Kontent (the game's row) for Quit Game
         const float starDy = g_mmOnContinue ? 0.0f : g_mmOnQuit ? 2.0f * step : step;
-        if (!g_renderingMain)
+        const int row = known ? mainRowOf(*known) : -1;
+        // while Quit Game's box is up the game draws the main menu's clip under it outside the menu's render
+        const bool underBox = g_quitDialog && !g_renderingMain;
+        if (!g_renderingMain && !underBox)
         {
             // the sparkle clip, after the main menu's render
             if (star && g_lastScreen == kMainMenuScreen && step != 0.0f && starDy != 0.0f)
                 setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + starDy * 20.0f);
             return false;
         }
-        const int row = known ? mainRowOf(*known) : -1;
         if (row >= 0)
             g_mmBoxes[row] = {true, shape.left, shape.top, shape.bottom - shape.top, shape.alpha};
         if (row == 0 && g_mmClosing)
@@ -3983,12 +4059,20 @@ namespace
             ctx->r[8] = _mm_setzero_si128();
             drawLabelText(rdram, ctx, menuLabelText(rdram, *known), shape.left, shape.top + step,
                           shape.bottom - shape.top, false, alpha);
-            return true;
         }
-        setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + step * 20.0f);
-        if (alpha != shape.alpha && shape.alpha > 0u)
-            setShapeWord(rdram, kShapeColourMul + 24u,
-                         readF32(rdram, kShapeColourMul + 24u) * static_cast<float>(alpha) / static_cast<float>(shape.alpha));
+        else
+        {
+            setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + step * 20.0f);
+            if (alpha != shape.alpha && shape.alpha > 0u)
+                setShapeWord(rdram, kShapeColourMul + 24u, readF32(rdram, kShapeColourMul + 24u) *
+                                                               static_cast<float>(alpha) / static_cast<float>(shape.alpha));
+        }
+        if (underBox && row == static_cast<int>(kMainRows) - 1)
+        {
+            // under Quit Game's box: Continue and Quit Game with the rows, before the box is drawn over them
+            drawContinueRow(rdram, ctx);
+            drawQuitRow(rdram, ctx);
+        }
         return true;
     }
 
@@ -4007,8 +4091,8 @@ namespace
         drawLabelText(rdram, ctx, label, first.left, first.top, first.height, false, alpha);
         if (!g_mmEnabled || !g_mmOnContinue || g_mmPlayer > 0x100u || g_mmProgress > 100u)
             return;
-        // in front of it while it has the cursor, smaller, as the Load Game list shows the saved game: its character
-        // and progress
+        // in front of it while it has the cursor, smaller, as the Load Game list shows the saved game: its character,
+        // where it is and its progress
         const std::string name = gameText(rdram, kCharacterNames + g_mmPlayer);
         if (name.empty())
             return;
@@ -4020,7 +4104,11 @@ namespace
                                    : 0.0f;
         // three quarters of the size, on the same line as Continue's capitals (8 to 28 px down a 60 px picture)
         const float small = first.height * 0.75f;
-        drawLabelText(rdram, ctx, name + "  " + std::to_string(g_mmProgress) + "%", first.left + width + 20.0f * k,
+        std::string details = name;
+        if (const uint32_t area = mapAreaText(g_mmMap))
+            details += "  " + gameText(rdram, area);
+        details += "  " + std::to_string(g_mmProgress) + "%";
+        drawLabelText(rdram, ctx, details, first.left + width + 20.0f * k,
                       first.top + 28.0f * (k - small / 60.0f), small, false, alpha);
     }
 
@@ -4053,8 +4141,22 @@ namespace
         {
             g_mmEnabled = continueAvailable();
             g_mmOnContinue = false;
-            g_mmOnQuit = false;
+            g_mmOnQuit = g_mmBackOnQuit;
             g_mmClosing = false;
+            // a fresh main menu (the boot, the title screen, the end of a game) starts on Continue; back from one of its
+            // own screens it keeps the row it left
+            if (!g_mmOnQuit && g_mmEnabled && !g_mmFromChild)
+            {
+                g_mmOnContinue = true;
+                g_mmLevel = 1.0f;
+                if (readU32(rdram, self + 0x34u) != 0u)
+                {
+                    writeU32(rdram, self + 0x34u, 0u);
+                    g_mainHighlightAgain = true;
+                }
+            }
+            g_mmBackOnQuit = false;
+            g_mmFromChild = false;
         }
         g_mmLastUpdate = now;
         const uint32_t page = screenPage(rdram, self);
@@ -4115,11 +4217,8 @@ namespace
             }
             else if (pressed & kPadCross)
             {
-                feSetPad(rdram, 0u, 0u);
-                playMenuSound(rdram, ctx, kSoundAccept);
-                std::fprintf(stderr, "[mksm] Quit Game: the game closes\n");
-                if (g_displayRuntime)
-                    g_displayRuntime->requestStop();
+                feSetPad(rdram, 0u, 0u); // the game sees no input this update; the dialog opens after it
+                g_mmQuitAsking = true;
             }
             else
                 feSetPad(rdram, 0u, 0u);
@@ -4208,13 +4307,43 @@ namespace
         std::fprintf(stderr, "[mksm] Continue: loading saved game %d\n", slot);
     }
 
+    // Quit Game asks first, with the No/Yes dialog of Load Game (0x5CA3C8) opened as Load Game opens it (0x12F858:
+    // the accept sound, its entry delay -1, 0x377FD8(this, dialog, 2), 0x131148(dialog) builds the No/Yes list with No
+    // chosen), titled "Quit the game?"; its Cross and Triangle are answered in afterConfirmDialogInput
+    void quitAsk(uint8_t *rdram, R5900Context *ctx)
+    {
+        const uint32_t self = kMainMenuScreen;
+        const uint32_t titleEntry = textEntry(rdram, kTextDialogTitle);
+        if (titleEntry == 0u || g_quitTitle == 0u || g_deleteRow >= 0)
+            return;
+        playMenuSound(rdram, ctx, kSoundAccept);
+        writeU32(rdram, self + kScreenEntryDelay, 0xFFFFFFFFu);
+        callGameFunctionF(rdram, ctx, g_displayRuntime, 0x00374D40u, {0x005C2520u});
+        callGameFunctionF(rdram, ctx, g_displayRuntime, 0x00377FD8u, {self, kConfirmDialog, 2u});
+        callGameFunctionF(rdram, ctx, g_displayRuntime, 0x00131148u, {kConfirmDialog});
+        g_quitDialog = true;
+        g_quitAnswer = true;
+        g_mmBackOnQuit = true;
+    }
+
     void mainUpdateAfter(uint8_t *rdram, R5900Context *ctx)
     {
         optionsUpdateAfter(rdram, ctx); // the pad words back
-        if (!g_mmLaunching)
-            return;
-        g_mmLaunching = false;
-        continueLaunch(rdram, ctx);
+        if (g_mmQuitAsking)
+        {
+            g_mmQuitAsking = false;
+            quitAsk(rdram, ctx);
+        }
+        if (g_mmLaunching)
+        {
+            g_mmLaunching = false;
+            continueLaunch(rdram, ctx);
+        }
+        const uint32_t transition = readU32(rdram, kMainMenuScreen + kScreenTransition);
+        if (transition == 2u)
+            g_mmFromChild = true; // forward to one of its screens
+        else if (transition == 1u || transition == 3u)
+            g_mmFromChild = false; // back to the title screen, or into the game
     }
 
     uint32_t usedSlots(uint8_t *rdram)
@@ -4274,6 +4403,10 @@ namespace
     {
         if (!g_renderingMain)
             return;
+        // Quit Game's box answered and no longer drawn: the main menu draws itself again
+        if (g_quitDialog && !g_quitAnswer && !g_quitDialogRendered)
+            g_quitDialog = false;
+        g_quitDialogRendered = false;
         drawContinueRow(rdram, ctx);
         drawQuitRow(rdram, ctx);
         std::copy(std::begin(g_mmBoxes), std::end(g_mmBoxes), std::begin(g_mmLast));

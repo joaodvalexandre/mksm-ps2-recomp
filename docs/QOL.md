@@ -115,8 +115,8 @@ keeps the choices; the environment variables stay as overrides for testing.
   (`continue.txt` beside `settings.ini`), else the one-player save with the most play time. Verified: it loaded saved
   game 2 into Wu Shi Map 06. Reworked the same day (the user's notes): Cross on Continue runs the Load row's steps
   itself (card read, select animation, Load background) with the cursor left on Continue, never on Load Game; the
-  close animation shows Continue; while it is highlighted, the saved game's character and progress follow it, smaller
-  ("KUNG LAO 7%", as the Load Game list shows them). Verified with saves (loads saved game 2) and without (greyed,
+  close animation shows Continue; while it is highlighted, the saved game's character, area and progress follow it,
+  smaller ("KUNG LAO  GORO'S LAIR  7%", as the Load Game list shows them). Verified with saves (loads saved game 2) and without (greyed,
   skipped by Up and Down).
 - [x] ~~**Load Game with no saved game**~~ (added 2026-12-10, the user's request) - done. Deleting the last saved game
   on Load Game goes back to the main menu; Load Game is greyed and skipped by the cursor while no slot is used (the
@@ -124,8 +124,15 @@ keeps the choices; the environment variables stay as overrides for testing.
   saves deleted in a row, back on the menu with Single Player highlighted.
 - [x] ~~**Quit Game on the main menu**~~ (added 2026-12-10, the user's request) - done. A last row under Kontent
   (port string `label_quit_game`, translatable), the side bar's lower half two steps down; Down from Kontent and Up
-  from Continue (or from Single Player without Continue) reach it, Down from it goes to Continue; Cross closes the
-  game at once (no confirmation). Verified: the navigation both ways and the game closing.
+  from Continue (or from Single Player without Continue) reach it, Down from it goes to Continue; Cross opens a No/Yes
+  box "Quit the game?" (the delete box with its own title; No chosen), Yes closes the game, No or Triangle goes back to
+  Quit Game. The menu stays drawn under the box. Verified: the navigation both ways, No, Triangle and Yes.
+- [x] ~~**The main menu starts on Continue**~~ (added 2026-12-10, the user's request) - done. At the boot, from the
+  title screen or after a game, when a saved game can be continued; Single Player otherwise. Back from one of its
+  own screens the menu keeps the row it left.
+- [x] ~~**A shorter screen title over the delete box**~~ (added 2026-12-10, the user's request) - done: while the
+  delete box is up, the title at the top of the screen reads "Delete Game" (port string `delete_screen_title`); the
+  box keeps "Delete saved game?".
 - [ ] **Restored missing and unused dialogue** (original recordings only, optional) - new, research (sound banks,
   triggers).
 - [ ] **Photo Mode** in the campaign and Survival, solo and Ko-op (not in Versus or Fatality scenes) - new. From the

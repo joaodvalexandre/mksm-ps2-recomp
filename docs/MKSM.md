@@ -2204,3 +2204,17 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   on Kontent (its label idle, the star one step lower). Cross plays the accept sound and calls the runtime's
   `requestStop()`, the same exit as closing the window. Verified with screenshots: Kontent, Quit Game, Continue and
   Single Player in both directions, and the game closing on Cross. Removed with Continue by `MKSM_CONTINUE=0`.
+  Then a confirmation (the user's request): Cross opens Load Game's No/Yes dialog (0x5CA3C8) as Load Game opens it
+  (0x12F858: accept sound, entry delay -1, `0x377FD8(this, dialog, 2)`, `0x131148(dialog)` builds the No/Yes list,
+  No chosen). Its title is game text 1438 ("Load Game", also the main menu's Load Game row), read at draw time: it is
+  swapped for the port string `quit_title` ("Quit the game?") only around the dialog's render (0x377EB8 with the
+  dialog), so the box keeps its title through its close animation and the menu's row keeps its own. Yes calls
+  `requestStop()`; No or Triangle sends the dialog back to the main menu (`dialog+0x14 = menu`, `+0x18 = 1`, the menu's
+  transition 0 and entry delay 1) with the cursor on Quit Game. While the box is up the game draws the main menu's clip
+  under it outside the menu's render (and outside the dialog's): the rows are recognised by their labels then too, so
+  they keep their places, with Continue and Quit Game drawn right after Kontent, under the box.
+  Also: the main menu starts on Continue when a saved game can be continued, unless it comes back from one of its own
+  screens (its transition was 2, forward); the save's area joins Continue's details (slot word +0xC8, the map, named
+  by range as `0x12E528` does for the Level column); while the delete box is up the title at the top of the screen
+  reads "Delete Game" (port string `delete_screen_title`, drawn in place of the title label; with the label pictures
+  kept, `MKSM_FONT_LABELS=0`, the picture stays).
