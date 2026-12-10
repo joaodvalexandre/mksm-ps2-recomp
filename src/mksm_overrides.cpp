@@ -4755,8 +4755,9 @@ namespace
         // The runtime logs through stdout, which is block-buffered when redirected to a file; without this the end
         // of logs/run.log is lost when scripts/run.cmd stops the game.
         std::setvbuf(stdout, nullptr, _IONBF, 0);
-        // The window title: the game's name, the displayed frames and the frame rate (patches/0003, 0023).
-        ps2_frame_counter::titleName() = "MKSM";
+        // The window title: the port's name alone (patches/0023, 0079; the frame rate is in MKSM_FRAME_INFO's panel).
+        ps2_frame_counter::titleName() = "WuShi Recomp";
+        ps2_frame_counter::plainTitle() = true;
         // The runtime's own guest allocations (SIF command packets, GS upload packets...) go below the ELF, which
         // loads at 0x100000: the heap SetupHeap names is the one the game's own malloc manages (patches/0020).
         runtime.setPrivateGuestHeap(0x000A0000u, 0x00100000u);

@@ -1,0 +1,139 @@
+diff --git a/ps2xRuntime/include/ps2_frame_counter.h b/ps2xRuntime/include/ps2_frame_counter.h
+index 1f16d49..0e82202 100644
+--- a/ps2xRuntime/include/ps2_frame_counter.h
++++ b/ps2xRuntime/include/ps2_frame_counter.h
+@@ -5,7 +5,10 @@
+ // paths (privileged register stores, the sceGsPutDispEnv and sceGsSwapDBuff handlers, GIF packets), so the counter
+ // samples them once per vertical blank instead of hooking the writes; at most one flip per vblank can be seen anyway.
+ 
++#include <algorithm>
+ #include <atomic>
++#include <chrono>
++#include <cstddef>
+ #include <cstdint>
+ #include <cstdio>
+ #include <string>
+@@ -36,12 +39,56 @@ namespace ps2_frame_counter
+         s.primed = false;
+     }
+ 
++    // MKSM: the host time (steady clock, nanoseconds) of the last displayed frames, for a frame-time graph: a ring
++    // written by the EE thread, read by the host window's.
++    constexpr size_t kFlipTimeCount = 512u;
++    struct FlipTimes
++    {
++        std::atomic<uint64_t> ns[kFlipTimeCount];
++        std::atomic<uint64_t> count{0};
++    };
++
++    inline FlipTimes &flipTimes()
++    {
++        static FlipTimes instance;
++        return instance;
++    }
++
++    inline void noteFlipTime(uint64_t ns)
++    {
++        FlipTimes &f = flipTimes();
++        const uint64_t index = f.count.load(std::memory_order_relaxed);
++        f.ns[index % kFlipTimeCount].store(ns, std::memory_order_relaxed);
++        f.count.store(index + 1u, std::memory_order_release);
++    }
++
++    // Copies the most recent flip times (at most n), oldest first; returns how many were copied.
++    inline size_t recentFlipTimes(uint64_t *out, size_t n)
++    {
++        FlipTimes &f = flipTimes();
++        const uint64_t count = f.count.load(std::memory_order_acquire);
++        const size_t copied = static_cast<size_t>(std::min<uint64_t>({count, n, kFlipTimeCount - 1u}));
++        for (size_t i = 0; i < copied; ++i)
++            out[i] = f.ns[(count - copied + i) % kFlipTimeCount].load(std::memory_order_relaxed);
++        return copied;
++    }
++
++    inline uint64_t steadyNanoseconds()
++    {
++        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                         std::chrono::steady_clock::now().time_since_epoch())
++                                         .count());
++    }
++
+     // Called by the EE scheduler at every vertical blank, on the EE thread.
+     inline void noteVBlank(uint64_t dispfb1, uint64_t dispfb2)
+     {
+         State &s = state();
+         if (s.primed && (dispfb1 != s.lastDispfb1 || dispfb2 != s.lastDispfb2))
++        {
+             s.frames.fetch_add(1u, std::memory_order_relaxed);
++            noteFlipTime(steadyNanoseconds()); // MKSM: for the frame-time graph
++        }
+         s.lastDispfb1 = dispfb1;
+         s.lastDispfb2 = dispfb2;
+         s.primed = true;
+@@ -60,6 +107,14 @@ namespace ps2_frame_counter
+         return name;
+     }
+ 
++    // MKSM: the window title is the name alone, without the frame counter (a game override's choice, before the host
++    // loop starts).
++    inline bool &plainTitle()
++    {
++        static bool plain = false;
++        return plain;
++    }
++
+     // "<base> | frame 1234 | 50.0 fps"
+     inline std::string windowTitle(const std::string &base, uint64_t frames, double fps)
+     {
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index a6d8c42..1e8f38d 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -2926,7 +2926,18 @@ void PS2Runtime::run()
+ #if !defined(PLATFORM_VITA)
+         {
+             const uint64_t frames = ps2_frame_counter::displayedFrames();
+-            if (frameRate.refresh(frames, GetTime()))
++            if (ps2_frame_counter::plainTitle())
++            {
++                // MKSM: the name alone, set once
++                static bool titled = false;
++                if (!titled)
++                {
++                    const std::string &name = ps2_frame_counter::titleName();
++                    SetWindowTitle((name.empty() ? g_windowTitle : name).c_str());
++                    titled = true;
++                }
++            }
++            else if (frameRate.refresh(frames, GetTime()))
+             {
+                 const std::string &name = ps2_frame_counter::titleName(); // MKSM: the game's name, when set
+                 SetWindowTitle(
+diff --git a/ps2xTest/src/ps2_memory_tests.cpp b/ps2xTest/src/ps2_memory_tests.cpp
+index 6948d7a..ede9a6d 100644
+--- a/ps2xTest/src/ps2_memory_tests.cpp
++++ b/ps2xTest/src/ps2_memory_tests.cpp
+@@ -203,6 +203,23 @@ void register_ps2_memory_tests()
+                      "the title should show the name, the displayed frames and the frame rate");
+         });
+ 
++        // MKSM: an override can keep the title to the name alone; each displayed frame's host time is kept for a graph.
++        tc.Run("the title can be the name alone and displayed frames keep their host times", [](TestCase &t)
++        {
++            t.IsFalse(ps2_frame_counter::plainTitle(), "the frame counter is shown by default");
++            const uint64_t before = ps2_frame_counter::flipTimes().count.load();
++            for (uint64_t i = 1; i <= 600u; ++i)
++                ps2_frame_counter::noteFlipTime(1000u * i);
++            t.Equals(ps2_frame_counter::flipTimes().count.load(), before + 600u, "every flip should be counted");
++            uint64_t times[4] = {};
++            t.Equals(ps2_frame_counter::recentFlipTimes(times, 4u), static_cast<size_t>(4u), "four times asked, four copied");
++            t.Equals(times[0], static_cast<uint64_t>(597000u), "the oldest of the last four first");
++            t.Equals(times[3], static_cast<uint64_t>(600000u), "the newest last");
++            uint64_t many[1024] = {};
++            t.Equals(ps2_frame_counter::recentFlipTimes(many, 1024u), ps2_frame_counter::kFlipTimeCount - 1u,
++                     "at most the ring's size less one, so a slot being written is never read");
++        });
++
+         // MKSM: the window title frame counter counts the vertical blanks at which a display buffer register
+         // changed, whichever path wrote it (privileged register store, sceGsSwapDBuff handler, GIF packet).
+         tc.Run("display buffer flips between vblanks count the displayed frames", [](TestCase &t)

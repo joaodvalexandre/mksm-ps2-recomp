@@ -43,6 +43,9 @@ keeps the choices; the environment variables stay as overrides for testing.
 
 ## 2. Frame rate
 
+Tools for this phase (2026-12-10): `MKSM_FRAME_INFO=1` draws a frame panel (game flips and window presents, timed on
+the host: `patches/0079`), removed when the section is done. The window title is now "WuShi Recomp" alone.
+
 - [ ] **Output above 60 fps (up to 240) with the simulation at 60 Hz** - new, research. The game runs one fixed step
   per frame (no delta time; `docs/MKSM.md`, 2026-12-07): more frames shown means interpolating between game frames
   (positions and camera) or frame generation. Menus stay at 60.

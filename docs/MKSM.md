@@ -2218,3 +2218,15 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   by range as `0x12E528` does for the Level column); while the delete box is up the title at the top of the screen
   reads "Delete Game" (port string `delete_screen_title`, drawn in place of the title label; with the label pictures
   kept, `MKSM_FONT_LABELS=0`, the picture stays).
+
+- **Window title and frame panel** (2026-12-10, the user's request, start of the frame-rate work, `docs/QOL.md`
+  section 2). The window title is "WuShi Recomp" alone: `patches/0079` adds `ps2_frame_counter::plainTitle()`, which
+  the override sets, and the window loop then sets the name once instead of the frame counter twice a second. The same
+  patch keeps the host time (steady clock) of the last 511 displayed frames (`noteFlipTime` at each counted flip in
+  `noteVBlank`, `recentFlipTimes` to read them; test in `ps2_memory_tests.cpp`). `MKSM_FRAME_INFO=1` draws a panel in
+  the window's top right corner from the overlay (`src/z_settings_menu.cpp`, `frame_info`): the game's displayed frames
+  in the last second and their worst interval, the window's (raylib's frame time), and a graph of the last 180
+  intervals of each with 16.7 and 33.3 ms marked; "(no new frame)" when the game has not flipped for 250 ms. F3 hides
+  it. A diagnostic of this phase, to be removed after it. First reading, the first level after Continue: game 60 fps
+  (worst 18.0 ms), window 60 fps (worst 16.7 ms). The window's spikes come from clicking or dragging the window, which
+  stops the window loop in Windows' move/size loop (seen by the user).

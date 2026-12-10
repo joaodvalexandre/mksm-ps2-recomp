@@ -9,6 +9,7 @@
 // (Rectangle, CloseWindow, DrawText...), others raylib.h itself (main.cpp), with which a declaration here on other
 // types clashes. Each function is called through a name of its own that the linker resolves to raylib's
 // (/alternatename), behind an inline wrapper in the namespace rl.
+#include "ps2_frame_counter.h"
 #include "ps2_host_overlay.h"
 #include "settings_file.h"
 #include "settings_live.h"
@@ -76,6 +77,7 @@ namespace mksm_settings_menu
         MKSM_RAYLIB(void, DrawRectangleRec, (Rectangle rec, Color color), (rec, color))
         MKSM_RAYLIB(void, DrawRectangleRounded, (Rectangle rec, float roundness, int segments, Color color), (rec, roundness, segments, color))
         MKSM_RAYLIB(void, DrawRectangleRoundedLinesEx, (Rectangle rec, float roundness, int segments, float lineThick, Color color), (rec, roundness, segments, lineThick, color))
+        MKSM_RAYLIB(void, DrawLineEx, (Vector2 start, Vector2 end, float thick, Color color), (start, end, thick, color))
         MKSM_RAYLIB(void, DrawTriangle, (Vector2 v1, Vector2 v2, Vector2 v3, Color color), (v1, v2, v3, color))
         MKSM_RAYLIB(Font, LoadFontEx, (const char *fileName, int fontSize, int *codepoints, int codepointCount), (fileName, fontSize, codepoints, codepointCount))
         MKSM_RAYLIB(bool, IsFontValid, (Font font), (font))
@@ -110,6 +112,7 @@ namespace mksm_settings_menu
             KEY_DOWN = 264,
             KEY_UP = 265,
             KEY_F2 = 291,
+            KEY_F3 = 292,
             KEY_KP_0 = 320,
             KEY_KP_1 = 321,
             KEY_KP_ENTER = 335,
@@ -402,6 +405,154 @@ namespace mksm_settings_menu
 
         float textWidth(const char *value, float size) { return rl::MeasureTextEx(font(), value, size, size * 0.04f).x; }
 
+        // Frame information for the frame-rate work (docs/QOL.md, section 2), a diagnostic of that phase, removed after
+        // it: MKSM_FRAME_INFO=1 shows a small panel over the window (F3 hides and shows it) with the
+        // game's displayed frames (its display buffer flips, timed on the host by patches/0079) and the window's
+        // presented frames (the panel sits in the top right corner, clear of the game's health bar): their rates over the last second, the worst interval, and a graph of the last intervals
+        // (16.7 and 33.3 ms marked).
+        namespace frame_info
+        {
+            constexpr size_t kSamples = 180;
+            struct State
+            {
+                bool enabled = false, shown = true, fontTried = false;
+                rl::Font font{};
+                float window[kSamples] = {};
+                double windowTime[kSamples] = {};
+                size_t windowCount = 0;
+                double clock = 0.0;
+            };
+
+            State &state()
+            {
+                static State s = [] {
+                    State made;
+                    const char *flag = std::getenv("MKSM_FRAME_INFO");
+                    made.enabled = flag && *flag && *flag != '0';
+                    return made;
+                }();
+                return s;
+            }
+
+            const rl::Font &numbers()
+            {
+                State &s = state();
+                if (!s.fontTried)
+                {
+                    s.fontTried = true;
+                    const char *windows = std::getenv("WINDIR");
+                    const std::string fonts = std::string(windows ? windows : "C:\\Windows") + "\\Fonts\\";
+                    s.font = rl::GetFontDefault();
+                    for (const char *name : {"consola.ttf", "arial.ttf"})
+                    {
+                        const std::string file = fonts + name;
+                        if (!std::filesystem::exists(file))
+                            continue;
+                        rl::Font loaded = rl::LoadFontEx(file.c_str(), 32, nullptr, 0);
+                        if (rl::IsFontValid(loaded))
+                        {
+                            rl::SetTextureFilter(loaded.texture, rl::kTextureFilterBilinear);
+                            s.font = loaded;
+                            break;
+                        }
+                    }
+                }
+                return s.font;
+            }
+
+            void label(const char *value, float x, float y, rl::Color color)
+            {
+                rl::DrawTextEx(numbers(), value, {std::round(x), std::round(y)}, 15.0f, 0.0f, color);
+            }
+
+            void draw(float windowWidth)
+            {
+                State &s = state();
+                if (!s.enabled)
+                    return;
+                if (rl::IsKeyPressed(rl::KEY_F3))
+                    s.shown = !s.shown;
+                const float dt = rl::GetFrameTime();
+                s.clock += dt;
+                s.window[s.windowCount % kSamples] = dt * 1000.0f;
+                s.windowTime[s.windowCount % kSamples] = s.clock;
+                ++s.windowCount;
+                if (!s.shown)
+                    return;
+
+                // the game's frames: intervals between flips, and how many in the last second
+                uint64_t flips[kSamples + 1];
+                const size_t n = ps2_frame_counter::recentFlipTimes(flips, kSamples + 1);
+                const uint64_t now = ps2_frame_counter::steadyNanoseconds();
+                std::vector<float> game;
+                int gameLastSecond = 0;
+                float gameWorst = 0.0f;
+                for (size_t i = 0; i < n; ++i)
+                {
+                    if (now - flips[i] <= 1000000000ull)
+                        ++gameLastSecond;
+                    if (i == 0)
+                        continue;
+                    const float ms = static_cast<float>(flips[i] - flips[i - 1]) / 1.0e6f;
+                    game.push_back(ms);
+                    if (now - flips[i] <= 1000000000ull)
+                        gameWorst = std::max(gameWorst, ms);
+                }
+                const bool stalled = n == 0 || now - flips[n - 1] > 250000000ull; // no new picture (a load, a pause)
+
+                // the window's frames
+                const size_t windowSamples = std::min(s.windowCount, kSamples);
+                int windowLastSecond = 0;
+                float windowWorst = 0.0f;
+                for (size_t i = 0; i < windowSamples; ++i)
+                {
+                    const size_t at = (s.windowCount - 1 - i) % kSamples;
+                    if (s.clock - s.windowTime[at] > 1.0)
+                        break;
+                    ++windowLastSecond;
+                    windowWorst = std::max(windowWorst, s.window[at]);
+                }
+
+                const rl::Color ink{235, 235, 235, 255}, faint{150, 150, 150, 255}, grid{255, 255, 255, 50};
+                const rl::Color gameColour{86, 156, 255, 255}, windowColour{255, 159, 64, 255};
+                const float width = 300.0f, height = 128.0f, x = std::max(8.0f, windowWidth - width - 8.0f), y = 8.0f;
+                rl::DrawRectangleRec({x, y, width, height}, {0, 0, 0, 170});
+                char line[96];
+                rl::DrawRectangleRec({x + 8.0f, y + 12.0f, 10.0f, 3.0f}, gameColour);
+                std::snprintf(line, sizeof(line), "Game   %3d fps  worst %5.1f ms%s", gameLastSecond, gameWorst,
+                              stalled ? "  (no new frame)" : "");
+                label(line, x + 24.0f, y + 6.0f, ink);
+                rl::DrawRectangleRec({x + 8.0f, y + 30.0f, 10.0f, 3.0f}, windowColour);
+                std::snprintf(line, sizeof(line), "Window %3d fps  worst %5.1f ms", windowLastSecond, windowWorst);
+                label(line, x + 24.0f, y + 24.0f, ink);
+
+                // the graph: 0 to 50 ms, newest on the right
+                const float gx = x + 30.0f, gy = y + 46.0f, gw = width - 38.0f, gh = height - 54.0f;
+                const float top = 50.0f;
+                auto toY = [&](float ms) { return gy + gh - std::min(ms, top) / top * gh; };
+                for (float mark : {16.7f, 33.3f})
+                {
+                    rl::DrawLineEx({gx, toY(mark)}, {gx + gw, toY(mark)}, 1.0f, grid);
+                    std::snprintf(line, sizeof(line), "%.0f", mark);
+                    label(line, x + 6.0f, toY(mark) - 8.0f, faint);
+                }
+                auto series = [&](const float *values, size_t count, rl::Color colour) {
+                    if (count < 2)
+                        return;
+                    const float step = gw / static_cast<float>(kSamples - 1);
+                    const float start = gx + gw - step * static_cast<float>(count - 1);
+                    for (size_t i = 1; i < count; ++i)
+                        rl::DrawLineEx({start + step * (i - 1), toY(values[i - 1])}, {start + step * i, toY(values[i])},
+                                       2.0f, colour);
+                };
+                std::vector<float> windowOrdered(windowSamples);
+                for (size_t i = 0; i < windowSamples; ++i)
+                    windowOrdered[i] = s.window[(s.windowCount - windowSamples + i) % kSamples];
+                series(windowOrdered.data(), windowOrdered.size(), windowColour);
+                series(game.data(), game.size(), gameColour);
+            }
+        }
+
         void arrow(float x, float y, float size, bool right, rl::Color color)
         {
             const float h = size * 0.5f;
@@ -616,7 +767,7 @@ namespace mksm_settings_menu
                 closeMenu();
         }
 
-        void overlay(float, float, const Ps2HostPictureRect &picture)
+        void menuOverlay(const Ps2HostPictureRect &picture)
         {
             Menu &m = menu();
             if (m.open)
@@ -637,6 +788,12 @@ namespace mksm_settings_menu
             }
             if (rl::IsKeyPressed(rl::KEY_F2))
                 openMenu();
+        }
+
+        void overlay(float windowWidth, float, const Ps2HostPictureRect &picture)
+        {
+            menuOverlay(picture);
+            frame_info::draw(windowWidth);
         }
     }
 }
