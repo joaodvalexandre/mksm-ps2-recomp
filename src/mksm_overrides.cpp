@@ -9,6 +9,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <atomic>
 #include <mutex>
 #include <windows.h>
 #include <dbghelp.h>
@@ -114,9 +115,15 @@ namespace
     constexpr uint32_t kMovieStopFlagOffset = 0x1ECu;
     PS2Runtime::RecompiledFunction g_originalMovieStep = nullptr;
     uint32_t g_moviesSkipped = 0;
+    std::atomic<bool> g_skipMovies{false}; // the PC settings change it while the game runs (mksm_live)
 
     void skippingMovieStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        if (!g_skipMovies.load(std::memory_order_relaxed))
+        {
+            g_originalMovieStep(rdram, ctx, runtime);
+            return;
+        }
         const uint32_t player = getRegU32(ctx, 4);
         if (ctx->pc == kMovieStepAddress && player != 0u && (player & 0x1FFFFFFFu) < 0x02000000u - 0x200u)
         {
@@ -132,9 +139,9 @@ namespace
 
     void installMovieSkip(PS2Runtime &runtime)
     {
+        // installed in any case, so that the PC settings can turn the skip on and off while the game runs
         const char *flag = std::getenv("MKSM_SKIP_MOVIES");
-        if (!flag || *flag != '1')
-            return;
+        g_skipMovies = flag && *flag == '1';
         const uint8_t *rdram = runtime.memory().getRDRAM();
         if (readU32(rdram, kMovieStepAddress) != kMovieStepFirstWord)
         {
@@ -147,7 +154,34 @@ namespace
             std::fprintf(stderr, "[mksm] movie skip could not be installed\n");
             return;
         }
-        std::fprintf(stderr, "[mksm] movies are skipped (MKSM_SKIP_MOVIES=1)\n");
+        if (g_skipMovies)
+            std::fprintf(stderr, "[mksm] movies are skipped (MKSM_SKIP_MOVIES=1)\n");
+    }
+
+    // The boot's autosave notice ("... uses an Autosave feature ... Press X to continue", system message 81) is not
+    // shown: the memory card start-up 0x218EA0 calls 0x216EE0, which only builds that dialog (0x2F9808) and returns;
+    // the caller ignores its result. MKSM_AUTOSAVE_NOTICE=1 keeps it (the older pad scripts press Cross on it).
+    constexpr uint32_t kAutosaveNoticeAddress = 0x00216EE0u;
+    constexpr uint32_t kAutosaveNoticeFirstWords[2] = {0x27BDFDF0u, 0x3C02004Fu}; // addiu sp, sp, -0x210; lui v0, 0x4f
+
+    void skippedAutosaveNotice(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        (void)rdram;
+        (void)runtime;
+        ctx->pc = getRegU32(ctx, 31);
+        setReturnU32(ctx, 0u);
+    }
+
+    void installAutosaveNoticeSkip(PS2Runtime &runtime)
+    {
+        const char *keep = std::getenv("MKSM_AUTOSAVE_NOTICE");
+        if (keep && *keep == '1')
+            return;
+        const uint8_t *rdram = runtime.memory().getRDRAM();
+        if (readU32(rdram, kAutosaveNoticeAddress) != kAutosaveNoticeFirstWords[0] ||
+            readU32(rdram, kAutosaveNoticeAddress + 4u) != kAutosaveNoticeFirstWords[1] ||
+            !runtime.replaceFunction(kAutosaveNoticeAddress, skippedAutosaveNotice))
+            std::fprintf(stderr, "[mksm] autosave notice not found at 0x%08X, it is shown\n", kAutosaveNoticeAddress);
     }
 
     // The game's text. The disc holds five sets (0 English, 1 French, 2 Italian, 3 German, 4 Spanish), picked by
@@ -628,18 +662,13 @@ namespace
                 std::fprintf(stderr, "[mksm] %s loader not found at 0x%08X, text left as it is\n", loader.name, loader.address);
                 continue;
             }
-            loader.original = runtime.lookupFunction(loader.address);
-            if (!loader.original || !runtime.replaceFunction(loader.address, wrappers[i]))
+            // The resume entries inside the loader (the instruction after each call) run the same generated function
+            // and are wrapped too (patches/0075, which does not log the addresses that have no function of their own).
+            if (runtime.replaceFunctionWithResumes(loader.address, loader.end, wrappers[i], &loader.original) == 0u)
             {
                 std::fprintf(stderr, "[mksm] %s loader could not be wrapped, text left as it is\n", loader.name);
                 loader.original = nullptr;
                 continue;
-            }
-            // The resume entries inside the loader (the instruction after each call) run the same generated function.
-            for (uint32_t address = loader.address + 4u; address < loader.end; address += 4u)
-            {
-                if (runtime.lookupFunction(address) == loader.original)
-                    runtime.replaceFunction(address, wrappers[i]);
             }
         }
     }
@@ -756,16 +785,11 @@ namespace
             std::fprintf(stderr, "[mksm] %s not found at 0x%08X\n", hook.name, hook.address);
             return false;
         }
-        hook.original = runtime.lookupFunction(hook.address);
-        if (!hook.original || !runtime.replaceFunction(hook.address, wrapper))
+        // with its resume entries (patches/0075)
+        if (runtime.replaceFunctionWithResumes(hook.address, hook.end, wrapper, &hook.original) == 0u)
         {
             std::fprintf(stderr, "[mksm] %s could not be wrapped\n", hook.name);
             return false;
-        }
-        for (uint32_t address = hook.address + 4u; address < hook.end; address += 4u)
-        {
-            if (runtime.lookupFunction(address) == hook.original)
-                runtime.replaceFunction(address, wrapper);
         }
         return true;
     }
@@ -2147,10 +2171,10 @@ namespace
               {"window", nullptr, kPortPcFillWindow}}},
             {"display.filter", kPortPcScaling, true, {{"bilinear", nullptr, kPortPcSmooth}, {"nearest", nullptr, kPortPcSharp}}},
             {"display.deinterlace", kPortPcDeinterlace, true, {{"1", nullptr, kGameText | kTextOn}, {"0", nullptr, kGameText | kTextOff}}},
-            {"display.supersampling", kPortPcSupersampling, false,
+            {"display.supersampling", kPortPcSupersampling, true,
              {{"1", nullptr, kGameText | kTextOff}, {"2", "2x", kNoText}, {"4", "4x", kNoText}, {"8", "8x", kNoText}, {"16", "16x", kNoText}}},
-            {"display.progressive", kPortPcProgressive, false, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
-            {"game.skip_movies", kPortPcSkipMovies, false, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
+            {"display.progressive", kPortPcProgressive, true, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
+            {"game.skip_movies", kPortPcSkipMovies, true, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
             {"game.language", kPortPcLanguage, false,
              {{"en", "English", kNoText}, {"fr", "Fran\xE7" "ais", kNoText}, {"it", "Italiano", kNoText},
               {"de", "Deutsch", kNoText}, {"es", "Espa\xF1ol", kNoText}}},
@@ -2220,6 +2244,10 @@ namespace
             mksm_live::applyFilter(value);
         else if (key == "display.deinterlace")
             mksm_live::applyDeinterlace(value);
+        else if (key == "display.supersampling" || key == "display.progressive")
+            mksm_live::applyPicture();
+        else if (key == "game.skip_movies")
+            mksm_live::applySkipMovies(value);
     }
 
     void pcOptionRowsTextLoaded(uint8_t *rdram)
@@ -3799,6 +3827,7 @@ namespace
         configureDebugMenu(runtime);
         replaceSbrk(runtime);
         installMovieSkip(runtime);
+        installAutosaveNoticeSkip(runtime);
         installGameText(runtime);
         installSaveDeletion(runtime);
         installPcOptionRows(runtime);
@@ -3837,6 +3866,18 @@ namespace mksm_live
         if (g_displayRuntime)
             g_displayRuntime->gs().setFieldBlending(setting != "0");
     }
+
+    // the GPU backend changes its super-sampling rate and progressive scanout while running (patches/0077)
+    void applyPicture()
+    {
+        if (!g_displayRuntime)
+            return;
+        const int samples = std::atoi(mksm_settings::value("display.supersampling").c_str());
+        const bool progressive = mksm_settings::value("display.progressive") == "1";
+        g_displayRuntime->gs().setPictureSettings(static_cast<uint32_t>(std::max(samples, 1)), progressive);
+    }
+
+    void applySkipMovies(const std::string &setting) { g_skipMovies = setting == "1"; }
 
     void holdGamePad(bool hold)
     {

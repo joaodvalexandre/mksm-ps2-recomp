@@ -1,0 +1,184 @@
+diff --git a/ps2xRuntime/include/runtime/gs/gs_backend.h b/ps2xRuntime/include/runtime/gs/gs_backend.h
+--- a/ps2xRuntime/include/runtime/gs/gs_backend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_backend.h
+@@ -44,4 +44,8 @@
+     // per field, in order, as the CRTC sees them (paraLLEl-GS's deinterlacer weaves each field with the ones before).
+     // Present then hands the host the last picture scanned out.
+     virtual void VBlank(const GSPresentationRequest &) {}
++
++    // MKSM: picture settings changed while the game runs (a settings menu), from any thread: super-sampling (1, 2, 4, 8
++    // or 16 samples) and the progressive scanout. A backend without them ignores the call.
++    virtual void SetPictureSettings(uint32_t /*samples*/, bool /*progressive*/) {}
+ };
+diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+--- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+@@ -136,6 +136,8 @@
+     void vblank();
+     // MKSM: field rendering is shown as the blend of the last two fields (runtime/gs/gs_field_blend.h); on by default.
+     void setFieldBlending(bool enabled) { m_fieldBlending.store(enabled, std::memory_order_relaxed); }
++    // MKSM: hands the raster backend new picture settings (GSRasterBackend::SetPictureSettings), from any thread.
++    void setPictureSettings(uint32_t samples, bool progressive);
+     bool copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+                                           uint32_t &outWidth,
+                                           uint32_t &outHeight,
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -1853,6 +1853,14 @@
+     return m_backend ? m_backend->ConsumeLocalToHostBytes(dst, maxBytes) : 0u;
+ }
+ 
++// MKSM: picture settings changed while running (any thread); the lifetime lock keeps the backend from being swapped.
++void GS::setPictureSettings(uint32_t samples, bool progressive)
++{
++    std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
++    if (m_backend)
++        m_backend->SetPictureSettings(samples, progressive);
++}
++
+ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
+ {
+     if (!backend)
+diff --git a/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp b/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_threaded_backend.cpp
+@@ -219,6 +219,12 @@
+         {
+             std::lock_guard<std::mutex> produce(m_produceMutex);
+             enqueueLocked(Op::VBlank, 0u, 0u, reinterpret_cast<const uint8_t *>(&request), sizeof(request));
++        }
++
++        // MKSM: as Present, straight to the wrapped backend, which applies the settings under its own lock.
++        void SetPictureSettings(uint32_t samples, bool progressive) override
++        {
++            m_inner->SetPictureSettings(samples, progressive);
+         }
+ 
+     private:
+diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+@@ -195,20 +195,22 @@
+         bool progressive = false;
+         bool flipPhase = false; // PS2X_GS_FIELD_PHASE=flip: the other field parity (for checking a game's field order)
+ 
++        static ParallelGS::SuperSampling samplesOf(int count)
++        {
++            switch (count)
++            {
++            case 2: return ParallelGS::SuperSampling::X2;
++            case 4: return ParallelGS::SuperSampling::X4;
++            case 8: return ParallelGS::SuperSampling::X8;
++            case 16: return ParallelGS::SuperSampling::X16;
++            default: return ParallelGS::SuperSampling::X1;
++            }
++        }
++
+         PictureSettings()
+         {
+             if (const char *ssaa = std::getenv("PS2X_GS_SSAA"))
+-            {
+-                switch (std::atoi(ssaa))
+-                {
+-                case 1: samples = ParallelGS::SuperSampling::X1; break;
+-                case 2: samples = ParallelGS::SuperSampling::X2; break;
+-                case 8: samples = ParallelGS::SuperSampling::X8; break;
+-                case 16: samples = ParallelGS::SuperSampling::X16; break;
+-                case 4: samples = ParallelGS::SuperSampling::X4; break;
+-                default: samples = ParallelGS::SuperSampling::X1; break;
+-                }
+-            }
++                samples = samplesOf(std::atoi(ssaa));
+             if (const char *progressiveSetting = std::getenv("PS2X_GS_PROGRESSIVE"))
+                 progressive = std::atoi(progressiveSetting) != 0;
+             if (const char *phase = std::getenv("PS2X_GS_FIELD_PHASE"))
+@@ -359,11 +361,28 @@
+         }
+ 
+     public:
++        // MKSM: a settings menu changes the picture while the game runs (GSOptions::dynamic_super_sampling); the
++        // progressive scanout is read at each vertical blank, and needs 4 samples or more
++        void SetPictureSettings(uint32_t samples, bool progressive) override
++        {
++            std::lock_guard<std::recursive_mutex> lock(mutex);
++            const ParallelGS::SuperSampling rate = PictureSettings::samplesOf(int(samples));
++            if (rate != settings.samples)
++            {
++                gs.set_super_sampling_rate(rate, true, false); // as GSOptions' defaults: ordered grid, no textures
++                settings.samples = rate;
++            }
++            settings.progressive = progressive && int(rate) >= int(ParallelGS::SuperSampling::X4);
++        }
++
+         explicit ParallelBackend(GSRegisters &registers) : priv(registers)
+         {
+             installCrashTrace(); // MKSM: diagnostic (MKSM_CRASH_TRACE)
+             ParallelGS::GSOptions options{}; // MKSM: super-sampling (PictureSettings)
+             options.super_sampling = settings.samples;
++            // MKSM: the rate can change while the game runs (SetPictureSettings); paraLLEl-GS then sizes its sample
++            // memory for the largest rate the GPU supports (with 16 samples, 18 copies of the 4 MB of GS memory, twice)
++            options.dynamic_super_sampling = true;
+             if (!gs.init(&vulkan.device, options))
+                 throw std::runtime_error("parallel-gs: GS initialization failed; check Vulkan feature diagnostics above");
+             // MKSM: no sampler feedback (texture analysis, new in paraLLEl-GS 3a66c19): AMD's Vulkan driver
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -5494,6 +5494,56 @@
+                      "the packets should run in order");
+         });
+ 
++        tc.Run("picture settings reach the raster backend, also through the threaded GS backend", [](TestCase &t)
++        {
++            // MKSM: a settings menu changes super-sampling and the progressive scanout while the game runs
++            struct PictureBackend final : GSRasterBackend
++            {
++                uint32_t samples = 0u;
++                bool progressive = false;
++                int calls = 0;
++                void Initialize(uint8_t *, uint32_t) override {}
++                void Reset() override {}
++                void Submit(const GSPrimitiveBatch &) override {}
++                void LoadClut(const GSTex0Reg &, const GSTexClutReg &) override {}
++                void BeginTransfer(const GSTransferCommand &) override {}
++                void UploadImage(const uint8_t *, uint32_t) override {}
++                void Flush() override {}
++                void TextureFlush() override {}
++                void Sync(GSSyncReason) override {}
++                PresentationFrame Present(const GSPresentationRequest &) override { return {}; }
++                bool ClearFramebuffer(const GSContext &, uint32_t) override { return true; }
++                uint32_t ConsumeLocalToHostBytes(uint8_t *, uint32_t) override { return 0u; }
++                uint32_t ReadVram(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) const override { return 0u; }
++                void WriteVram(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) override {}
++                void SnapshotVram(std::vector<uint8_t> &out) const override { out.assign(4u * 1024u * 1024u, 0u); }
++                GSTransferSnapshot GetTransferSnapshot() const override { return {}; }
++                void SetPictureSettings(uint32_t s, bool p) override
++                {
++                    samples = s;
++                    progressive = p;
++                    ++calls;
++                }
++            };
++            std::vector<uint8_t> vram(4u * 1024u * 1024u, 0u);
++            GSRegisters priv{};
++            GS gs;
++            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &priv);
++            auto backend = std::make_unique<PictureBackend>();
++            PictureBackend &direct = *backend;
++            gs.setRasterBackend(std::move(backend));
++            gs.setPictureSettings(4u, true);
++            t.IsTrue(direct.calls == 1 && direct.samples == 4u && direct.progressive,
++                     "the GS should hand the settings to its backend");
++
++            auto inner = std::make_unique<PictureBackend>();
++            PictureBackend &wrapped = *inner;
++            auto threaded = CreateThreadedGSBackend(std::move(inner), 4096u);
++            threaded->SetPictureSettings(16u, false);
++            t.IsTrue(wrapped.calls == 1 && wrapped.samples == 16u && !wrapped.progressive,
++                     "the threaded GS backend should hand them to the backend it wraps");
++        });
++
+         tc.Run("the threaded GS backend runs a packet too large for its ring itself, after the ones before it",
+                [](TestCase &t)
+         {

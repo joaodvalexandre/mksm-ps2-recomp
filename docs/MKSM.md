@@ -2080,3 +2080,23 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   not a C++ source, so the unity batches do not move). GLFW 3.4 in raylib 5.5 (`win32_window.c`) loads `GLFW_ICON`
   from the executable for its window class. Checked: Explorer's icon of the executable and the window class icon
   (`GetClassLongPtr(GCLP_HICON)`) are the logo.
+- **PC settings applied live** (2026-12-11, the user's request: no restart for a setting to take effect). Super-sampling
+  and progressive: `patches/0077` adds `GS::setPictureSettings(samples, progressive)`, forwarded through the threaded
+  GS backend to paraLLEl-GS, which is now created with `GSOptions::dynamic_super_sampling` (sample memory for the
+  largest rate, so the rate changes with `set_super_sampling_rate` without recreating it) and reads the progressive
+  flag at each vertical blank; test "picture settings reach the raster backend, also through the threaded GS
+  backend". Skip movies: the player step's wrap is always installed and reads an atomic flag. In the front end's PC
+  Settings page the value steps Off, 2x, 4x, 8x, 16x without "(next start)", at 60 frames a second (a few frames lost
+  at each change); in a level, the pause menu's Super-sampling row stepped Off, 2x, 8x and the 3D went on. The user
+  confirmed by eye that the picture sharpens when the rate is changed while playing. Still at the
+  next start: the language (the text is loaded at boot and the menus keep pointers into it).
+- **Boot autosave notice removed** (2026-12-11, the user's request; the game's saving is unchanged). The memory card
+  start-up `0x218EA0` calls `0x216EE0`, which only builds the dialog of system message 81 ("... uses an Autosave
+  feature ... Press X to continue", `0x2F9808`) and returns; its caller ignores the result. The override replaces it
+  with a return. The boot now goes from "Checking save data" and "Loading data" to the legal screen and Press Start
+  (screenshots every second) and the main menu; a saved game loaded from Load Game into its level. Writing a save
+  without the notice is not checked yet.
+  `MKSM_AUTOSAVE_NOTICE=1` keeps the notice for the older pad scripts.
+- **Startup log spam removed**: the hook installs looked up every address of a wrapped function to find its resume
+  entries, and `lookupFunction` logged "No exact recompiled function" for each address without one (2,681 lines at
+  boot). They use `replaceFunctionWithResumes` (`patches/0075`) now, which does the same quietly: 0 lines.

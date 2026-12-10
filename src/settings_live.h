@@ -8,6 +8,8 @@ namespace mksm_live
     bool applyAspect(const std::string &setting);      // "4:3", "16:9", any "<w>:<h>", or "window"
     void applyFilter(const std::string &setting);      // "bilinear" or "nearest"
     void applyDeinterlace(const std::string &setting); // "1" or "0"
+    void applyPicture();                               // super-sampling and progressive, as the settings now say
+    void applySkipMovies(const std::string &setting);  // "1" or "0"
     void holdGamePad(bool hold); // the game sees no button pressed while held (the menu takes the input)
 }
 
