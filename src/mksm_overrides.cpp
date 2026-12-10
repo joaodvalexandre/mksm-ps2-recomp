@@ -898,6 +898,7 @@ namespace
     constexpr uint32_t kTextDialogTitle = 1438u;
     constexpr uint32_t kTextFooterSelect = 1480u;
     constexpr uint32_t kLoadGameScreen = 0x005CA388u;
+    constexpr uint32_t kMainMenuScreen = 0x005CA578u;
     constexpr uint32_t kConfirmDialog = 0x005CA3C8u;
     constexpr uint32_t kScreenNext = 0x14u;
     constexpr uint32_t kScreenTransition = 0x18u;
@@ -950,12 +951,37 @@ namespace
         return buffer + kSaveSlotsOffset + row * kSaveSlotSize;
     }
 
+    // After the last saved game is deleted the list is empty: the game is given a Triangle on it (the user's request),
+    // so it goes back to the main menu its own way (sound, animation, the save buffer freed; Continue is then greyed).
+    bool g_backToMainMenu = false;
+    bool g_mainHighlightAgain = false; // the main menu highlights its cursor row again once it takes input
+    struct
+    {
+        uint32_t pressedAddress, pressed;
+        bool armed;
+    } g_backPress{};
+
+    bool anySavedGame(uint8_t *rdram)
+    {
+        for (uint32_t row = 0; row < kSaveSlotCount; ++row)
+            if (const uint32_t record = saveSlotRecord(rdram, row))
+                if (readU32(rdram, record + kSaveSlotUsedOffset) == 1u)
+                    return true;
+        return false;
+    }
+
     void beforeLoadGameInput(uint8_t *rdram, R5900Context *ctx)
     {
         if (g_deleteRow >= 0)
             restoreDialogTitle(rdram); // the list is live again: the dialog closed some other way
         const uint32_t screen = getRegU32(ctx, 4);
         const uint32_t pressedAddress = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        if (g_backToMainMenu && screen == kLoadGameScreen && pressedAddress != 0u && pressedAddress < 0x02000000u - 4u)
+        {
+            g_backPress = {pressedAddress, readU32(rdram, pressedAddress), true};
+            writeU32(rdram, pressedAddress, kButtonTriangle);
+            return;
+        }
         if (screen != kLoadGameScreen || g_deleteTitle == 0u || pressedAddress == 0u || pressedAddress >= 0x02000000u - 4u)
             return;
         const uint32_t pressed = readU32(rdram, pressedAddress);
@@ -976,6 +1002,19 @@ namespace
 
     void afterLoadGameInput(uint8_t *rdram, R5900Context *)
     {
+        if (g_backPress.armed)
+        {
+            g_backPress.armed = false;
+            writeU32(rdram, g_backPress.pressedAddress, g_backPress.pressed);
+            if (readU32(rdram, kLoadGameScreen + kScreenNext) == kMainMenuScreen &&
+                readU32(rdram, kLoadGameScreen + kScreenTransition) == 1u)
+            {
+                g_backToMainMenu = false;
+                writeU32(rdram, kMainMenuScreen + 0x34u, 0u); // its cursor off Load Game, greyed now: Single Player
+                g_mainHighlightAgain = true;
+                std::fprintf(stderr, "[mksm] no saved game left: back to the main menu\n");
+            }
+        }
         if (!g_squarePress.armed)
             return;
         g_squarePress.armed = false;
@@ -1011,8 +1050,9 @@ namespace
         if ((pressed & kButtonCross) != 0u)
         {
             const uint32_t options = readU32(rdram, kConfirmDialog + kDialogOptions) & 0x1FFFFFFFu;
-            if (options != 0u && options < 0x02000000u - 0x10u && readU32(rdram, options + kOptionsChoice) == 1u)
-                deleteSavedGame(rdram, static_cast<uint32_t>(g_deleteRow));
+            if (options != 0u && options < 0x02000000u - 0x10u && readU32(rdram, options + kOptionsChoice) == 1u &&
+                deleteSavedGame(rdram, static_cast<uint32_t>(g_deleteRow)) && !anySavedGame(rdram))
+                g_backToMainMenu = true;
         }
         // Back to the list, as the game's No: func_377FD8(dialog, list, 1) and the list's entry delay of 1.
         writeU32(rdram, kConfirmDialog + kScreenNext, kLoadGameScreen);
@@ -2563,8 +2603,9 @@ namespace
         ctx->pc = address;
         function(rdram, ctx, runtime);
         // the generated code can return to the dispatcher before the function is done (at a call it does not make
-        // directly): resume it where it stopped, as the runtime's own loop does
-        for (int resumes = 0; ctx->pc != kReturnMark && resumes < 4096; ++resumes)
+        // directly, or at a loop's branch back: the save file's checksum, a pass per byte): resume it where it stopped,
+        // as the runtime's own loop does
+        for (int resumes = 0; ctx->pc != kReturnMark && resumes < (1 << 24); ++resumes)
         {
             const PS2Runtime::RecompiledFunction next = runtime->lookupFunction(ctx->pc);
             if (!next)
@@ -3716,12 +3757,14 @@ namespace
     // first free), kept in continue.txt beside settings.ini; without it, the used one-player slot with the most play
     // time (+0, in frames). Ko-op slots are left out (they ask the second player to press Start). MKSM_CONTINUE=0
     // leaves the main menu as it is.
-    constexpr uint32_t kMainMenuScreen = 0x005CA578u;
     constexpr uint32_t kLoadGameRow = 0x005CA3BCu, kLoadGamePort = 0x005CA3F4u;
     constexpr uint32_t kLoadCallback = 0x00130470u;
     constexpr uint32_t kTextContinue = 420u;
-    constexpr uint32_t kMainRows = 6u, kMainLoadRow = 3u;
+    constexpr uint32_t kMainRows = 6u;
     constexpr uint32_t kSaveSlotCoopOffset = 0x88u;
+    constexpr uint32_t kSaveSlotPlayerOffset = 0xCCu;   // the character (game text kCharacterNames + it)
+    constexpr uint32_t kSaveSlotProgressOffset = 0xDCu; // percent
+    constexpr uint32_t kCharacterNames = 0x67Cu;        // 0x1E7130, as the Load Game list names a saved game's player
     GuestHook g_mainUpdateHook{0x00135528u, 0x00135C68u, 0x27BDFF40u, "the main menu update", nullptr, 0u};
     GuestHook g_slotLoadHook{0x001DAA18u, 0x001DAAF0u, 0x27BDFFC0u, "the saved game load", nullptr, 0u};
     GuestHook g_slotSaveHook{0x001D2618u, 0x001D2B20u, 0x27BDFF00u, "the game save", nullptr, 0u};
@@ -3730,7 +3773,11 @@ namespace
     uint32_t g_lastScreen = 0;      // the screen rendered last (the star's sparkle is drawn after it)
     bool g_mmOnContinue = false;    // Continue has the cursor
     bool g_mmEnabled = false;       // a saved game can be continued
-    bool g_mmLaunching = false;     // Cross on Continue was given to the game this update
+    bool g_mmLaunching = false;     // Cross on Continue: Continue starts after this update
+    bool g_mmClosing = false;       // the menu closes for Continue
+    bool g_mmLoadEnabled = true;    // a slot is used: Load Game can be chosen (greyed and skipped otherwise)
+    uint32_t g_mmPlayer = 0;        // the saved game Continue loads: its character and progress
+    uint32_t g_mmProgress = 0;
     float g_mmLevel = 0.0f;         // Continue's highlight, 0 idle to 1
     std::chrono::steady_clock::time_point g_mmLastUpdate;
     FeBox g_mmBoxes[kMainRows];     // the rows of this render
@@ -3833,7 +3880,16 @@ namespace
             complete = std::fread(file.data(), 1, file.size(), in) == file.size();
             std::fclose(in);
         }
-        return complete && pickContinueSlot(file.data()) != 0;
+        g_mmLoadEnabled = false;
+        for (uint32_t i = 0; complete && i < kSaveSlotCount; ++i)
+            g_mmLoadEnabled |= readU32(file.data() + kSaveSlotsOffset + i * kSaveSlotSize, kSaveSlotUsedOffset) == 1u;
+        const int slot = complete ? pickContinueSlot(file.data()) : 0;
+        if (slot == 0)
+            return false;
+        const uint8_t *record = file.data() + kSaveSlotsOffset + (slot - 1) * kSaveSlotSize;
+        g_mmPlayer = readU32(record, kSaveSlotPlayerOffset);
+        g_mmProgress = readU32(record, kSaveSlotProgressOffset);
+        return true;
     }
 
     void playScreenState(uint8_t *rdram, R5900Context *ctx, uint32_t screen, uint32_t state)
@@ -3880,26 +3936,42 @@ namespace
                    bool replace)
     {
         const float step = mainStep();
+        // the star, its streak and the curl move with the rows, but stay where the clip puts them for Single Player
+        // (the game's row) while Continue has the cursor: that is where Continue is drawn
+        const float starDy = g_mmOnContinue ? 0.0f : step;
         if (!g_renderingMain)
         {
-            // the sparkle clip, after the main menu's render: with the rows, or on Continue
-            if (star && g_lastScreen == kMainMenuScreen && step != 0.0f && !g_mmOnContinue)
-                setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + step * 20.0f);
+            // the sparkle clip, after the main menu's render
+            if (star && g_lastScreen == kMainMenuScreen && step != 0.0f && starDy != 0.0f)
+                setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + starDy * 20.0f);
             return false;
         }
         const int row = known ? mainRowOf(*known) : -1;
         if (row >= 0)
             g_mmBoxes[row] = {true, shape.left, shape.top, shape.bottom - shape.top, shape.alpha};
+        if (row == 0 && g_mmClosing)
+        {
+            // the select animation of row 0, where Continue is: it shows Continue
+            if (replace)
+            {
+                ctx->r[8] = _mm_setzero_si128();
+                drawLabelText(rdram, ctx, gameText(rdram, kTextContinue), shape.left, shape.top, shape.bottom - shape.top,
+                              false, shape.alpha);
+            }
+            return true;
+        }
         if (step == 0.0f)
             return false;
         mainSideBar(rdram, shape, step);
-        if ((star || shape.crc == kSideMarker) && !g_mmOnContinue)
-            setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + step * 20.0f);
+        if ((star || shape.crc == kSideMarker) && starDy != 0.0f)
+            setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + starDy * 20.0f);
         if (row < 0)
             return false;
         unsigned alpha = shape.alpha;
-        if (row == 0 && g_mmOnContinue) // Single Player is the game's row while Continue has the cursor: drawn idle
+        if (g_mmOnContinue && row == 0) // Single Player, the game's row, while Continue has the cursor: idle
             alpha = std::min(alpha, std::max(feRowAlpha(0.0f, mainFade(g_mmLast)), 1u));
+        if (row == 3 && !g_mmLoadEnabled) // Load Game with no saved game: greyed as Continue
+            alpha = std::max(1u, std::min(alpha, feRowAlpha(0.0f, mainFade(g_mmLast))) * 2u / 5u);
         if (replace)
         {
             ctx->r[8] = _mm_setzero_si128();
@@ -3920,12 +3992,30 @@ namespace
         const FeBox &first = g_mmBoxes[0];
         g_mmLevel = g_mmOnContinue ? std::min(1.0f, g_mmLevel + kFeLevelStep) : 0.0f;
         const float fade = mainFade(g_mmBoxes);
-        if (!first.seen || fade <= 0.0f || mainStep() == 0.0f)
+        if (!first.seen || fade <= 0.0f || mainStep() == 0.0f || g_mmClosing)
             return;
         unsigned alpha = feRowAlpha(g_mmEnabled ? g_mmLevel : 0.0f, fade);
         if (!g_mmEnabled)
             alpha = std::max(1u, alpha * 2u / 5u); // greyed out
-        drawLabelText(rdram, ctx, gameText(rdram, kTextContinue), first.left, first.top, first.height, false, alpha);
+        const std::string label = gameText(rdram, kTextContinue);
+        drawLabelText(rdram, ctx, label, first.left, first.top, first.height, false, alpha);
+        if (!g_mmEnabled || !g_mmOnContinue || g_mmPlayer > 0x100u || g_mmProgress > 100u)
+            return;
+        // in front of it while it has the cursor, smaller, as the Load Game list shows the saved game: its character
+        // and progress
+        const std::string name = gameText(rdram, kCharacterNames + g_mmPlayer);
+        if (name.empty())
+            return;
+        const uint32_t string = labelString(rdram, label);
+        const float k = first.height / 60.0f;
+        const float width = string ? static_cast<float>(static_cast<int32_t>(callGameFunctionF(
+                                         rdram, ctx, g_displayRuntime, kFontMeasure, {string, kFontFlags}))) *
+                                         g_labelScale * k
+                                   : 0.0f;
+        // three quarters of the size, on the same line as Continue's capitals (8 to 28 px down a 60 px picture)
+        const float small = first.height * 0.75f;
+        drawLabelText(rdram, ctx, name + "  " + std::to_string(g_mmProgress) + "%", first.left + width + 20.0f * k,
+                      first.top + 28.0f * (k - small / 60.0f), small, false, alpha);
     }
 
     void mainUpdateBefore(uint8_t *rdram, R5900Context *ctx)
@@ -3944,6 +4034,7 @@ namespace
         {
             g_mmEnabled = continueAvailable();
             g_mmOnContinue = false;
+            g_mmClosing = false;
         }
         g_mmLastUpdate = now;
         const uint32_t page = screenPage(rdram, self);
@@ -3951,6 +4042,17 @@ namespace
             return; // the game reads no input during its select and leave animations
         if (g_mmOnContinue && !g_mmEnabled)
             g_mmOnContinue = false;
+        if (!g_mmLoadEnabled && readU32(rdram, self + 0x34u) == 3u)
+        {
+            writeU32(rdram, self + 0x34u, 0u); // on Load Game with nothing to load: Single Player
+            g_mainHighlightAgain = true;
+        }
+        if (g_mainHighlightAgain)
+        {
+            // the clip came back with the highlight where the cursor was: on the cursor's row now
+            g_mainHighlightAgain = false;
+            playScreenState(rdram, ctx, self, readU32(rdram, self + 0x34u) + 1u);
+        }
         const uint32_t repeat = readU32(rdram, g_fePadAddress[0]);
         const uint32_t pressed = readU32(rdram, g_fePadAddress[1]);
         const uint32_t cursor = readU32(rdram, self + 0x34u);
@@ -3971,14 +4073,15 @@ namespace
             }
             else if (pressed & kPadCross)
             {
-                // the game's Cross on Load Game: the card read, the unlock lists, the select animation and sound
-                writeU32(rdram, self + 0x34u, kMainLoadRow);
-                feSetPad(rdram, 0u, kPadCross);
+                // the game sees no input this update; Continue starts after it (the cursor stays on row 0)
+                feSetPad(rdram, 0u, 0u);
                 g_mmLaunching = true;
             }
             else
                 feSetPad(rdram, 0u, 0u);
         }
+        else if (!g_mmLoadEnabled && (((repeat & kPadDown) && cursor == 2u) || ((repeat & kPadUp) && cursor == 4u)))
+            writeU32(rdram, self + 0x34u, 3u); // the game's step then goes past Load Game
         else if (g_mmEnabled && (((repeat & kPadUp) && cursor == 0u) || ((repeat & kPadDown) && cursor == kMainRows - 1u)))
         {
             g_mmOnContinue = true;
@@ -3990,31 +4093,64 @@ namespace
         }
     }
 
-    void mainUpdateAfter(uint8_t *rdram, R5900Context *ctx)
+    // Continue: what the game's Cross does on Load Game (the Cross prologue at 0x135828, then the row at 0x135A34:
+    // the card read, the unlock lists, the select animation, the Load background and its sound), without moving the
+    // cursor to Load Game nor opening its screen: the front end ends and loads the slot (0x377FF0(self, 0x130470))
+    void continueLaunch(uint8_t *rdram, R5900Context *ctx)
     {
-        optionsUpdateAfter(rdram, ctx); // the pad words back
-        if (!g_mmLaunching)
-            return;
-        g_mmLaunching = false;
+        PS2Runtime *runtime = g_displayRuntime;
+        auto call = [&](uint32_t address, std::initializer_list<uint32_t> arguments) {
+            return callGameFunctionF(rdram, ctx, runtime, address, arguments);
+        };
         const uint32_t self = kMainMenuScreen;
+        call(0x0012ADD0u, {});            // stops the error sound
+        call(0x00374D40u, {0x005C2520u});
+        writeU32(rdram, 0x004AEF00u, 0u);
+        playMenuSound(rdram, ctx, kSoundAccept);
+        call(0x001A72E8u, {});            // the card read
+        const uint32_t read = call(0x001A7B78u, {});
+        writeU32(rdram, 0x004AFE8Cu, read);
         const uint32_t buffer = readU32(rdram, kSaveBufferPointer) & 0x1FFFFFFFu;
-        if (readU32(rdram, self + 0x18u) != 2u || readU32(rdram, self + 0x14u) != kLoadGameScreen || buffer == 0u ||
-            buffer + kSaveFileSize > PS2_RAM_SIZE)
+        const bool bufferOk = buffer != 0u && buffer + kSaveFileSize <= PS2_RAM_SIZE;
+        if (read != 1u || !bufferOk)
         {
+            call(0x001A7408u, {call(0x001A72D8u, {})});
+            call(0x0012ACB0u, {});        // the error sound
             std::fprintf(stderr, "[mksm] Continue: the card read failed, the main menu stays\n");
             return;
         }
         const int slot = pickContinueSlot(rdram + buffer);
         if (slot == 0)
         {
-            std::fprintf(stderr, "[mksm] Continue: no saved game to continue, Load Game opens\n");
+            g_mmEnabled = false;
+            g_mmOnContinue = false;
+            playScreenState(rdram, ctx, self, 1u);
+            std::fprintf(stderr, "[mksm] Continue: no saved game to continue\n");
             return;
         }
+        call(0x0013AB20u, {});            // the unlock lists
+        call(0x0013ABF0u, {});
+        call(0x0013ACC8u, {});
+        call(0x0013AD88u, {});
+        playScreenState(rdram, ctx, self, 7u); // the select animation of row 0, where Continue is
+        call(0x00374D40u, {0x005C2520u});
+        call(0x0012A9D0u, {0x34u, 0x85u, 0x1Au}); // the Load background
         writeU32(rdram, kLoadGameRow, static_cast<uint32_t>(slot - 1));
         writeU32(rdram, kLoadGamePort, 0u);
-        writeU32(rdram, self + 4u, kLoadCallback); // 0x377FF0(self, 0x130470): the front end ends and loads the slot
+        call(0x0012ABA8u, {});            // its sound
+        writeU32(rdram, self + 4u, kLoadCallback);
         writeU32(rdram, self + 0x18u, 3u);
+        g_mmClosing = true;
         std::fprintf(stderr, "[mksm] Continue: loading saved game %d\n", slot);
+    }
+
+    void mainUpdateAfter(uint8_t *rdram, R5900Context *ctx)
+    {
+        optionsUpdateAfter(rdram, ctx); // the pad words back
+        if (!g_mmLaunching)
+            return;
+        g_mmLaunching = false;
+        continueLaunch(rdram, ctx);
     }
 
     uint32_t usedSlots(uint8_t *rdram)

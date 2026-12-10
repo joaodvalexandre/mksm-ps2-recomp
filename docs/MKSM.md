@@ -2183,3 +2183,19 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   Up/Down to and from it, Cross loaded saved game 2 (the longer of two saves) into Wu Shi Map 06 and the game played on.
   Not verified yet: the greyed state (a run without saves) and the slot recorded by a save. `MKSM_CONTINUE=0` leaves the
   menu as it is.
+  Reworked the same day (the user saw the cursor jump to Load Game): Cross on Continue now gives the game no input and,
+  after its update, runs what the Cross prologue (0x135828) and the Load row (0x135A34) do, called from the override:
+  `0x12ADD0`, `0x374D40(0x5C2520)`, `*0x4AEF00 = 0`, the accept sound, the card read `0x1A72E8` and `0x1A7B78` (result
+  at 0x4AFE8C; on failure `0x1A7408(0x1A72D8())` and the error sound `0x12ACB0`), the unlock lists `0x13AB20`,
+  `0x13ABF0`, `0x13ACC8`, `0x13AD88`, the select animation of row 0 (state 7, where Continue is drawn; the Load row's
+  is 0xD), `0x12A9D0(0x34, 0x85, 0x1A)` (the Load background) and its sound `0x12ABA8`, then the exit with the load
+  callback as before. The game's cursor stays on row 0. The host-call helper resumed generated code at most 4096
+  times: the card read's checksum (0x20CC20) returns to the dispatcher once per byte of the 198 KB file, so the limit
+  is now 2^24. During the close the clip's row-0 label is drawn as "Continue". While Continue is highlighted, the
+  slot's character (game text 0x67C + slot word +0xCC, as `0x1E7130` names it on the Load Game list) and progress
+  (+0xDC, percent) follow it at three quarters of the size. Load Game is greyed and skipped by Up and Down while no
+  slot is used (the game never greys it; with no save it opens an empty list), and deleting the last saved game sends
+  Load Game back to the main menu (Triangle injected) with the cursor on Single Player and its highlight played again.
+  Verified with screenshots: Continue loads saved game 2 with the cursor on it and the game's own close and Load
+  background (the game's Load close piles the labels up at the hook the same way); without saves Continue and Load
+  Game are greyed and skipped; both saves deleted in a row return to the menu on Single Player.

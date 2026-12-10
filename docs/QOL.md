@@ -4,6 +4,7 @@ Features to add once the room-by-room pass is done, built from the user's own re
 scope; nothing here is started yet unless the status says so. Movies come last (they are skipped for testing).
 
 Status: **have** = exists (often only as an environment variable), **part** = a piece exists, **new** = nothing yet.
+A finished item is ticked and its title crossed out (the user, 2026-12-10).
 
 ## 1. Graphics menu (first, the user's priority)
 
@@ -22,7 +23,7 @@ keeps the choices; the environment variables stay as overrides for testing.
   pictures are drawn in the font too (`MKSM_FONT_LABELS`, below). The F2 overlay (`src/z_settings_menu.cpp`,
   `patches/0076`) stays as a fallback with the volume row. Next: a volume row in the native pages; the language live;
   the Select pause menu entry (OpenShao's root rows design).
-- [x] **Menu labels in the font** (2026-12-10): every label picture of the front end (main menu, Options and its
+- [x] ~~**Menu labels in the font**~~ (2026-12-10): every label picture of the front end (main menu, Options and its
   pages, Kontent, the select screens' and Load Game's titles) is hidden and its word drawn in the game's font with
   the pictures' glow, at the picture's place and fade; words are the disc's strings where it has them, port strings
   (`label_*`) otherwise. New menu entries need no pictures. Disc languages other than English keep their pictures
@@ -102,17 +103,27 @@ keeps the choices; the environment variables stay as overrides for testing.
   cinematic bars, Enhanced Camera - new.
 - [ ] **Optional cinematic bars** - new.
 - [ ] **Ten pages of save slots** - new; the game shows one page of nine slots in one save directory.
-- [x] **Saved games kept loaded** (added 2026-12-10, the user's request) - done another way: the card answers at once
+- [x] ~~**Saved games kept loaded**~~ (added 2026-12-10, the user's request) - done another way: the card answers at once
   here, the time went into the checks' waits for the console's card (10 and 20 vertical blanks before each step, 60
   frames of box). Those are skipped: Load Game's check takes 15 ms (was 0.85 s, the menu stood still), the boot's
   0.05 s (was 0.7 s). Keeping the file in memory would gain nothing visible.
-- [x] **Continue** (added 2026-12-10, the user's request) - new. A first entry on the main menu that loads the most
+- [x] ~~**Continue**~~ (added 2026-12-10, the user's request) - done. A first entry on the main menu that loads the most
   recently played save (the newest written) straight into its level. The user's layout: the whole menu moves down
   one row and Continue goes above Single Player; with no save to continue it is greyed out, as Load Game is when
   there is no save data. Load Game stays for the others. Research: `docs/research/2026-12-10-main-menu-continue.md`.
   Done (2026-12-10): the row, the moved rows and side bar, the star on it; Cross loads the last loaded or saved slot
   (`continue.txt` beside `settings.ini`), else the one-player save with the most play time. Verified: it loaded saved
-  game 2 into Wu Shi Map 06. Not verified yet: the greyed state (needs a run without saves), Continue after a save.
+  game 2 into Wu Shi Map 06. Reworked the same day (the user's notes): Cross on Continue runs the Load row's steps
+  itself (card read, select animation, Load background) with the cursor left on Continue, never on Load Game; the
+  close animation shows Continue; while it is highlighted, the saved game's character and progress follow it, smaller
+  ("KUNG LAO 7%", as the Load Game list shows them). Verified with saves (loads saved game 2) and without (greyed,
+  skipped by Up and Down).
+- [x] ~~**Load Game with no saved game**~~ (added 2026-12-10, the user's request) - done. Deleting the last saved game
+  on Load Game goes back to the main menu; Load Game is greyed and skipped by the cursor while no slot is used (the
+  game itself never greys it: it opens an empty list), and the cursor comes back on Single Player. Verified: both
+  saves deleted in a row, back on the menu with Single Player highlighted.
+- [ ] **Quit Game on the main menu** (added 2026-12-10, the user's request) - new. A last row that closes the game
+  (a PC game needs one; the console had none).
 - [ ] **Restored missing and unused dialogue** (original recordings only, optional) - new, research (sound banks,
   triggers).
 - [ ] **Photo Mode** in the campaign and Survival, solo and Ko-op (not in Versus or Fatality scenes) - new. From the
@@ -127,7 +138,7 @@ keeps the choices; the environment variables stay as overrides for testing.
 
 - [ ] **Mono, stereo and discrete 5.1** - part (stereo 48 kHz). 5.1 would decode the game's matrix surround, if it
   has one.
-- [x] **Text packs (translations)** - have (2026-12-09). `MKSM_LANGUAGE=<code>` reads `Packs/lang/<code>.txt`, a
+- [x] ~~**Text packs (translations)**~~ - have (2026-12-09). `MKSM_LANGUAGE=<code>` reads `Packs/lang/<code>.txt`, a
   UTF-8 file of `<number> = <text>` lines over one of the disc's sets; strings can be any length; `MKSM_TEXT_EXPORT`
   writes the complete template. How-to for translators: [`docs/TRANSLATING.md`](TRANSLATING.md). Into the settings
   menu and the launcher later (a language list).
