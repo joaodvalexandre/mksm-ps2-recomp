@@ -235,7 +235,7 @@ Added on 2026-12-10 (evening). State: the PC Settings row and page in the main m
 the font are on `vu1-native` (`docs/MKSM.md`, "2026-12-10 - PC settings inside the game's menus"). On Windows, next:
 the PC Settings labels flicker (needs the game: not a cloud task), then the music crackle.
 
-19. [ ] **The game's icon (the owner's request).** The window, the taskbar and the executable should show the colour
+19. [x] **(done on Windows 2026-12-11: `tools/make_icon.py`, `assets/icon.ico`, `scripts/app-icon.cmake` (a CMake hook, no patch); the exe, the window and the taskbar checked) The game's icon (the owner's request).** The window, the taskbar and the executable should show the colour
    logo (`assets/logo-1024.png`, the shrine; not the black or white ones, see `assets/LOGO.md`). (a) A tool
    `tools/make_icon.py` that writes `assets/icon.ico` with 16, 24, 32, 48, 64, 128 and 256 px images from the PNG
    (Pillow if it can be imported; an ICO may hold PNG-compressed images, so a 256 px PNG entry plus BMP or PNG entries

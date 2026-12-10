@@ -19,7 +19,7 @@ keeps the choices; the environment variables stay as overrides for testing.
   page; Cross steps a value forward there) keeps the values in `settings.ini` beside the game folder
   (`src/z_settings.cpp`), Back or Triangle ("Cancel") restores them. The front end's label
   pictures are drawn in the font too (`MKSM_FONT_LABELS`, below). The F2 overlay (`src/z_settings_menu.cpp`,
-  `patches/0076`) stays as a fallback with the volume row. Next: the page's labels flicker now and then (`docs/MKSM.md`); a volume row in the native pages; super-sampling and
+  `patches/0076`) stays as a fallback with the volume row. Next: a volume row in the native pages; super-sampling and
   progressive live by restarting the GPU backend; the Select pause menu entry (OpenShao's root rows design).
 - [x] **Menu labels in the font** (2026-12-10): every label picture of the front end (main menu, Options and its
   pages, Kontent, the select screens' and Load Game's titles) is hidden and its word drawn in the game's font with

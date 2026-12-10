@@ -218,7 +218,12 @@ $common = @('-S', $rec, '-B', $bld, '-G', 'Ninja', '-DPS2X_BUILD_STUDIO=OFF', '-
 # The VU1 programs translated ahead of time (tools\vu1gen): the hook adds the translator's targets to the runtime's
 # CMakeLists without a patch, and the generated library, translated from the ELF during the build, to the runner.
 $vu1Hook = (Join-Path $RepoRoot 'tools\vu1gen\cmake\ps2recomp.cmake').Replace('\', '/')
-$common += @("-DCMAKE_PROJECT_PS2Runtime_INCLUDE=$vu1Hook", "-DVU1GEN_ELF=$($elf.Replace('\', '/'))")
+# The game's icon (assets\icon.ico) as the runner's resource GLFW_ICON: scripts\app-icon.cmake, also run at the end of
+# project(PS2Runtime).
+$iconHook = (Join-Path $PSScriptRoot 'app-icon.cmake').Replace('\', '/')
+$appIcon = (Join-Path $RepoRoot 'assets\icon.ico').Replace('\', '/')
+$common += @("-DCMAKE_PROJECT_PS2Runtime_INCLUDE=$vu1Hook;$iconHook", "-DVU1GEN_ELF=$($elf.Replace('\', '/'))",
+             "-DMKSM_APP_ICON=$appIcon")
 if ($Release) {
     Run 'cmake' ($common + @('-DCMAKE_BUILD_TYPE=Release'))
 } else {

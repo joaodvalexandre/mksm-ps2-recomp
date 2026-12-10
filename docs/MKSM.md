@@ -2061,8 +2061,22 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   sparkles and the curl on the selected row on both pages, Cross changing a value. `MKSM_TRACE_LABELS=2` dumps every
   shape of every Options frame (`[mksm-labels] frame ...` then one line a shape, ` outside` for shapes drawn after the
   screen render while the PC row or page is active).
-- **Open (next session): the PC Settings labels flicker** (the user saw it; one screenshot run showed the PC Settings
-  row of the top page missing for a frame while the native highlight moved, the next run did not). The per-frame dump
-  shows the native row boxes on every frame, so the boxes are not the cause. To check first: the font's text queue
-  (each label is nine font draws: four glow, four shadow and the word; the PC rows are queued last, after the screen
-  render, so a full queue would drop them first); then the label string ring (256 x 96 bytes, reused).
+- **The PC Settings labels flickered when the selection moved, and had no hover animation** (fixed 2026-12-11, the
+  user confirmed). Not the font queue: `0x37E878` keeps at most 127 strings (count at `0x6CC350`) and 0x3F00 bytes
+  of text a frame (it copies each string), and the Options frames queued at most 57. The cause: the PC rows took their
+  alpha from the brightest of the clip's rows. The clip's hover (per-frame dump, `MKSM_TRACE_LABELS=2`) drops the row
+  left to 38 at once and ramps the new one 38 -> 127 in six steps over twelve frames, while the star shape (the
+  streak behind the label) widens and flares and the sparkle bursts; so at each move every PC row dipped and came
+  back. Now each PC row has its own highlight level ramped as the clip's (dropped at once, 1/12 a frame up), scaled
+  by the page's fade taken from the least of the clip's row alphas (an idle row's, so the ramp does not move it); the
+  values' grey follows the level. Entering the PC row plays the top page's highlight state again (states 1, 3, 4 for
+  rows 0-2) and every move on the page plays `0x14 + row` again, also for the fourth window row and when the window
+  scrolls, so the streak and the sparkle animate on the row the star is moved to. Verified in screenshots every 0.1 s.
+  A value wider than its box (`On (next start)`) is scaled down to fit.
+- **The game's icon** (2026-12-11, the user's request: the colour logo, not the black or white one):
+  `tools/make_icon.py` writes `assets/icon.ico` (16 to 256 px, Lanczos) from `assets/logo-1024.png`;
+  `scripts/app-icon.cmake`, passed by `scripts/build.ps1` beside tools/vu1gen's hook as
+  `CMAKE_PROJECT_PS2Runtime_INCLUDE`, adds a resource script `GLFW_ICON ICON "<icon>"` to `ps2EntryRunner` (no patch;
+  not a C++ source, so the unity batches do not move). GLFW 3.4 in raylib 5.5 (`win32_window.c`) loads `GLFW_ICON`
+  from the executable for its window class. Checked: Explorer's icon of the executable and the window class icon
+  (`GetClassLongPtr(GCLP_HICON)`) are the logo.

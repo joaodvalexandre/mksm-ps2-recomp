@@ -2860,6 +2860,29 @@ namespace
         return top;
     }
 
+    // The clip draws its idle rows at alpha 38 and ramps the highlighted one from 38 to 127 (six steps in twelve
+    // frames; the row left drops at once), all scaled by the page's own fade. The least alpha of the rows is an idle
+    // one's, so it gives the fade without the highlight's ramp (with the brightest, every row dipped at each move).
+    constexpr float kFeIdleAlpha = 38.0f, kFeLevelStep = 1.0f / 12.0f;
+    constexpr uint32_t kTopHighlightStates[3] = {1u, 3u, 4u}; // the top page's highlights of its rows 0..2
+
+    float feFade(std::initializer_list<FeRole> roles, const FeBox *boxes)
+    {
+        unsigned least = 0xFFFFFFFFu;
+        for (FeRole role : roles)
+            if (boxes[role].seen)
+                least = std::min(least, boxes[role].alpha);
+        return least == 0xFFFFFFFFu ? 0.0f : std::min(1.0f, static_cast<float>(least) / kFeIdleAlpha);
+    }
+
+    unsigned feRowAlpha(float level, float fade)
+    {
+        return static_cast<unsigned>(std::lround((kFeIdleAlpha + (127.0f - kFeIdleAlpha) * level) * fade));
+    }
+
+    float g_fePcRowLevel = 0.0f;       // the PC row's highlight, 0 idle to 1 highlighted, ramped as the clip's
+    std::vector<float> g_fePageLevels; // the page rows' highlights
+
     // The page's layout is the game's: rows of the Gameplay page's size and step, four at a time as on the Audio page
     // (the window scrolls with the cursor; arrows show the rows above and below), the side bar stretched by one row as
     // on the top page, the values centred in the page's value boxes (a fourth box is the third one drawn again).
@@ -3049,7 +3072,7 @@ namespace
             if (g_fePcRow && topRow)
             {
                 // the PC row has the highlight: the row the clip highlights is drawn as the others
-                const unsigned idle = feAlpha({kFeBrightness, kFeAudio, kFeGameplay}, g_feLast) * 3u / 10u;
+                const unsigned idle = feRowAlpha(0.0f, feFade({kFeBrightness, kFeAudio, kFeGameplay}, g_feLast));
                 alpha = std::min(alpha, std::max(idle, 1u));
                 if (!replace && shape.alpha > 0u) // a picture: scale the colour transform's alpha for this shape
                     setShapeWord(rdram, kShapeColourMul + 24u,
@@ -3173,10 +3196,12 @@ namespace
         FeBox box;
         // the PC Settings row, with the top page's rows (also while they come and go)
         const unsigned topAlpha = feAlpha({kFeBrightness, kFeAudio, kFeGameplay}, g_feBoxes);
+        g_fePcRowLevel = g_fePcRow ? std::min(1.0f, g_fePcRowLevel + kFeLevelStep) : 0.0f;
         if (g_fePc && topAlpha != 0u && g_portTextBase != 0u && g_feBoxes[kFeGameplay].seen && fePcRowBox(-1, box))
             drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + kPortLabelPcSettings), box.left, box.top,
                           box.height, false,
-                          g_fePcRow ? topAlpha : std::max(topAlpha * 3u / 10u, 1u));
+                          std::max(feRowAlpha(g_fePcRowLevel, feFade({kFeBrightness, kFeAudio, kFeGameplay}, g_feBoxes)),
+                                   1u));
         // the page's rows, from the Gameplay page's
         const unsigned pageAlpha = feAlpha({kFeRounds, kFeTime, kFeCamera}, g_feBoxes);
         if (g_fePcClosing && !g_feBoxes[kFeRounds].seen && !g_feBoxes[kFeTime].seen && !g_feBoxes[kFeCamera].seen)
@@ -3184,26 +3209,44 @@ namespace
         if (((g_fePcPage && page == kOptionsGameplayPage) || g_fePcClosing) && pageAlpha != 0u)
         {
             const size_t visible = std::min(kPageRows, g_pcRows.size());
-            const unsigned scale = std::min(pageAlpha, 127u);
+            const float fade = feFade({kFeRounds, kFeTime, kFeCamera}, g_feBoxes);
+            const unsigned scale = std::min(feRowAlpha(1.0f, fade), 127u);
+            g_fePageLevels.resize(g_pcRows.size(), 0.0f);
+            for (size_t i = 0; i < g_fePageLevels.size(); ++i)
+                g_fePageLevels[i] = i == g_fePcCursor ? std::min(1.0f, g_fePageLevels[i] + kFeLevelStep) : 0.0f;
             for (size_t slot = 0; slot < visible; ++slot)
             {
                 const size_t i = g_fePcFirst + slot;
                 if (i >= g_pcRows.size() || !fePcRowBox(static_cast<int>(slot), box))
                     break;
-                const bool selected = i == g_fePcCursor;
+                const float level = g_fePageLevels[i];
                 drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + g_pcRows[i].label), box.left, box.top,
-                              box.height, false, selected ? pageAlpha : std::max(pageAlpha * 3u / 10u, 1u));
+                              box.height, false, std::max(feRowAlpha(level, fade), 1u));
                 // as the Gameplay page's values (0x135F88): grey 0x7F selected, 0x50 the others, scale 0.9, centred
                 // in the row's value box (x 0x184 without one), 8.5 pixels below the row's top
                 const FeValueBox &valueBox = g_feValueBoxes[std::min<size_t>(slot, 2u)];
                 const float centre = valueBox.seen ? (valueBox.left + valueBox.right) * 0.5f : 388.0f;
                 const uint32_t string = labelString(rdram, pcValueText(rdram, g_pcRows[i]));
-                const uint32_t grey = (selected ? 0x7Fu : 0x50u) * scale / 127u;
+                const uint32_t grey = static_cast<uint32_t>((0x50 + (0x7F - 0x50) * level) * scale / 127.0f);
                 if (string != 0u && grey != 0u)
+                {
+                    // a value wider than its box ("On (next start)") is scaled down to fit, on the same baseline
+                    float valueScale = 0.9f;
+                    if (valueBox.seen)
+                    {
+                        const float room = valueBox.right - valueBox.left - 8.0f;
+                        const float width = static_cast<float>(static_cast<int32_t>(callGameFunctionF(
+                                                rdram, ctx, g_displayRuntime, kFontMeasure, {string, kFontFlags}))) *
+                                            valueScale;
+                        if (room > 0.0f && width > room)
+                            valueScale *= room / width;
+                    }
                     callGameFunctionF(rdram, ctx, g_displayRuntime, kFontDraw,
                                       {static_cast<uint32_t>(std::lround(centre)),
-                                       static_cast<uint32_t>(std::lround(box.top + 8.5f)), grey, kFontFlags, string},
-                                      0.9f, 0.9f);
+                                       static_cast<uint32_t>(std::lround(box.top + 8.5f + (0.9f - valueScale) * 12.0f)),
+                                       grey, kFontFlags, string},
+                                      valueScale, valueScale);
+                }
             }
             // the rows above and below the window: the font's up and down arrows ("{" and "}") by the labels
             FeBox top, bottom;
@@ -3302,6 +3345,7 @@ namespace
         g_fePcClosing = true;
         g_fePcRow = true;
         g_feHighlight = 2u;
+        g_fePcRowLevel = 1.0f;
     }
 
     void optionsUpdateBefore(uint8_t *rdram, R5900Context *ctx)
@@ -3341,11 +3385,10 @@ namespace
                     g_fePcFirst = g_fePcCursor + 1u - visible;
                 playMenuSound(rdram, ctx, kSoundMove);
                 const uint32_t highlight = static_cast<uint32_t>(std::min<size_t>(g_fePcCursor - g_fePcFirst, 2u));
-                if (highlight != g_fePageHighlight)
-                {
-                    g_fePageHighlight = highlight; // the clip's own highlight for the first three rows
-                    playOptionsState(rdram, ctx, kStateGameplayRow + highlight);
-                }
+                // the clip's own highlight of the first three window rows, played again for the fourth (and when
+                // the window scrolls): its streak and sparkle animate on the row the star is moved to
+                g_fePageHighlight = highlight;
+                playOptionsState(rdram, ctx, kStateGameplayRow + highlight);
             }
             else if ((repeat & (kPadLeft | kPadRight)) || (pressed & kPadCross))
             {
@@ -3383,6 +3426,7 @@ namespace
                 g_fePcCursor = 0u;
                 g_fePcFirst = 0u;
                 g_fePageHighlight = 0u;
+                g_fePageLevels.assign(g_pcRows.size(), 0.0f);
                 for (FeValueBox &valueBox : g_feValueBoxes)
                     valueBox.seen = false;
             }
@@ -3395,6 +3439,8 @@ namespace
             g_feHighlight = cursor;
             feSetPad(rdram, 0u, 0u);
             playMenuSound(rdram, ctx, kSoundMove);
+            // the clip's highlight of that row played again: its streak and sparkle animate on the PC row
+            playOptionsState(rdram, ctx, kTopHighlightStates[std::min(cursor, 2u)]);
         }
     }
 
