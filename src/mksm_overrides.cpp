@@ -158,6 +158,35 @@ namespace
             std::fprintf(stderr, "[mksm] movies are skipped (MKSM_SKIP_MOVIES=1)\n");
     }
 
+    // A wrapped game function with its resume entries: the runtime resumes a function suspended at a call through
+    // the entry of the instruction after the call, which runs the same generated function. `after` work is done once
+    // the call that entered at the start returns to its caller.
+    struct GuestHook
+    {
+        uint32_t address;
+        uint32_t end; // the next function
+        uint32_t firstWord;
+        const char *name;
+        PS2Runtime::RecompiledFunction original;
+        uint32_t pendingReturn;
+    };
+
+    bool installGuestHook(PS2Runtime &runtime, GuestHook &hook, PS2Runtime::RecompiledFunction wrapper)
+    {
+        if (readU32(runtime.memory().getRDRAM(), hook.address) != hook.firstWord)
+        {
+            std::fprintf(stderr, "[mksm] %s not found at 0x%08X\n", hook.name, hook.address);
+            return false;
+        }
+        // with its resume entries (patches/0075)
+        if (runtime.replaceFunctionWithResumes(hook.address, hook.end, wrapper, &hook.original) == 0u)
+        {
+            std::fprintf(stderr, "[mksm] %s could not be wrapped\n", hook.name);
+            return false;
+        }
+        return true;
+    }
+
     // The save data is checked without message boxes (the user's request): the checks run as before, only their
     // dialogs are not built. The memory card start-up 0x218EA0 calls 0x216EE0, which only builds the autosave notice ("... uses
     // an Autosave feature ... Press X to continue", system message 81; 0x2F9808) and returns, and the boot's checks
@@ -165,6 +194,11 @@ namespace
     // 0x219A88 and 0x219EA4's). No caller uses what they return. A box is built again every frame while it is up
     // (the boot: about 240 frames of checking, 180 of loading). None of the three is shown, at boot or on Load Game.
     // MKSM_BOOT_MESSAGES=1 keeps them (the older pad scripts press Cross on the notice).
+    // The checks are also paced for the console's card: before each card step they wait 10 vertical blanks
+    // (`for 10: 0x24D050`, 20 before the second read) and they keep their box up for at least 60 frames, building it
+    // and presenting a frame (0x319CB8, the front end's frame) in a loop. The card answers at once here and the boxes
+    // are not shown, so those waits (by their call sites) and the frames of those loops are skipped: Load Game's
+    // check took about 0.75 s with the main menu standing still.
     struct BootDialog
     {
         uint32_t address;
@@ -178,6 +212,43 @@ namespace
         {0x00217508u, 0x002176A8u, "checking save data", nullptr},
         {0x002171E0u, 0x00217380u, "loading data", nullptr},
     };
+    GuestHook g_dialogFrameHook{0x00319CB8u, 0x00319F38u, 0x27BDFF70u, "the message box frame", nullptr, 0u};
+    // the calls of 0x319CB8 in the checks' box loops, and of the vsync wait in their card waits
+    constexpr uint32_t kBoxFrameCalls[] = {0x00218578u, 0x002185D0u, 0x00218654u, 0x002186A4u, 0x00218804u, 0x0021887Cu,
+                                           0x002188CCu, 0x00218B54u, 0x00218E24u, 0x0021E874u, 0x0021EBA4u};
+    constexpr uint32_t kCardWaitCalls[] = {0x00218AB8u, 0x00219B30u, 0x0021A028u, 0x0021A0B8u,
+                                           0x0021A418u, 0x0021A4A4u, 0x0021A850u, 0x0021B2C8u};
+    constexpr uint32_t kVsyncWait = 0x0024D050u;
+    PS2Runtime::RecompiledFunction g_originalCardVsyncWait = nullptr;
+
+    template <size_t N>
+    bool calledFrom(const uint32_t (&calls)[N], uint32_t returnAddress)
+    {
+        for (uint32_t call : calls)
+            if (returnAddress == call + 8u)
+                return true;
+        return false;
+    }
+
+    void dialogFrame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == g_dialogFrameHook.address && calledFrom(kBoxFrameCalls, getRegU32(ctx, 31)))
+        {
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+        g_dialogFrameHook.original(rdram, ctx, runtime);
+    }
+
+    void cardVsyncWait(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == kVsyncWait && calledFrom(kCardWaitCalls, getRegU32(ctx, 31)))
+        {
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+        g_originalCardVsyncWait(rdram, ctx, runtime);
+    }
 
     template <size_t Index>
     void bootDialog(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -190,6 +261,7 @@ namespace
         }
         ctx->pc = getRegU32(ctx, 31);
         setReturnU32(ctx, 0u);
+
     }
 
     void installBootMessageSkip(PS2Runtime &runtime)
@@ -207,6 +279,10 @@ namespace
                 runtime.replaceFunctionWithResumes(dialog.address, dialog.end, wrappers[i], &dialog.original) == 0u)
                 std::fprintf(stderr, "[mksm] %s dialog not found at 0x%08X, it is shown\n", dialog.name, dialog.address);
         }
+        installGuestHook(runtime, g_dialogFrameHook, dialogFrame);
+        g_originalCardVsyncWait = runtime.lookupFunction(kVsyncWait);
+        if (!g_originalCardVsyncWait || !runtime.replaceFunction(kVsyncWait, cardVsyncWait))
+            std::fprintf(stderr, "[mksm] the card checks' waits could not be skipped\n");
     }
 
     // The game's text. The disc holds five sets (0 English, 1 French, 2 Italian, 3 German, 4 Spanish), picked by
@@ -787,35 +863,6 @@ namespace
         }
         clearSaveSlot(record);
         std::fprintf(stderr, "[mksm] saved game %u deleted\n", slot + 1u);
-        return true;
-    }
-
-    // A wrapped game function with its resume entries: the runtime resumes a function suspended at a call through
-    // the entry of the instruction after the call, which runs the same generated function. `after` work is done once
-    // the call that entered at the start returns to its caller.
-    struct GuestHook
-    {
-        uint32_t address;
-        uint32_t end; // the next function
-        uint32_t firstWord;
-        const char *name;
-        PS2Runtime::RecompiledFunction original;
-        uint32_t pendingReturn;
-    };
-
-    bool installGuestHook(PS2Runtime &runtime, GuestHook &hook, PS2Runtime::RecompiledFunction wrapper)
-    {
-        if (readU32(runtime.memory().getRDRAM(), hook.address) != hook.firstWord)
-        {
-            std::fprintf(stderr, "[mksm] %s not found at 0x%08X\n", hook.name, hook.address);
-            return false;
-        }
-        // with its resume entries (patches/0075)
-        if (runtime.replaceFunctionWithResumes(hook.address, hook.end, wrapper, &hook.original) == 0u)
-        {
-            std::fprintf(stderr, "[mksm] %s could not be wrapped\n", hook.name);
-            return false;
-        }
         return true;
     }
 
@@ -3186,6 +3233,13 @@ namespace
         writeU32(rdram, address, bits);
     }
 
+    // the Continue row of the main menu (below)
+    bool mainShape(uint8_t *rdram, R5900Context *ctx, const ClipShape &shape, const MenuLabel *known, bool star,
+                   bool replace);
+    void mainRenderBegin(uint32_t screen);
+    void mainRenderEnd(uint8_t *rdram, R5900Context *ctx);
+    bool mainContinueOn();
+
     void shapeDrawBefore(uint8_t *rdram, R5900Context *ctx)
     {
         if (g_feInRedraw)
@@ -3215,6 +3269,8 @@ namespace
         const bool topRow = role == kFeBrightness || role == kFeAudio || role == kFeGameplay;
         const bool pageRow = role == kFeRounds || role == kFeTime || role == kFeCamera;
         const bool replace = g_fontLabels && english && known;
+        if (mainContinueOn() && !g_renderingOptions && mainShape(rdram, ctx, shape, known, star, replace))
+            return;
         const uint32_t page = optionsPage(rdram);
         const bool onPage = page == kOptionsGameplayPage;
         if (g_fePc && g_renderingOptions)
@@ -3348,7 +3404,8 @@ namespace
 
     void screenRenderBefore(uint8_t *rdram, R5900Context *ctx)
     {
-        g_renderingOptions = (getRegU32(ctx, 4) & 0x1FFFFFFFu) == kOptionsScreen;
+        mainRenderBegin(getRegU32(ctx, 4) & 0x1FFFFFFFu);
+        g_renderingOptions = g_fePc && (getRegU32(ctx, 4) & 0x1FFFFFFFu) == kOptionsScreen;
         if (!g_renderingOptions)
             return;
         for (FeBox &box : g_feBoxes)
@@ -3375,6 +3432,7 @@ namespace
 
     void screenRenderAfter(uint8_t *rdram, R5900Context *ctx)
     {
+        mainRenderEnd(rdram, ctx);
         if (!g_renderingOptions)
             return;
         g_renderingOptions = false;
@@ -3643,6 +3701,397 @@ namespace
         }
     }
 
+    // Continue on the main menu (the user's request, docs/QOL.md section 4; docs/research/2026-12-10-main-menu-continue.md).
+    // The main menu (screen 0x5CA578, update 0x135528, row at +0x34: Single Player, Ko-op, Versus Mode, Load Game,
+    // Options, Kontent) gets a first row "Continue" (game text 420, the pause menu's word): the six rows, the star,
+    // its streak and the curl move down one row step, the side bar's lower half with them (as on the Options page),
+    // and Continue is drawn where Single Player was, following that row's animations. It is greyed out when no saved
+    // game can be continued (as the game greys Load Game without save data) and the cursor then passes it by.
+    // Up from Single Player and Down from Kontent reach it; while it has the cursor the game's update sees no input and
+    // its own cursor stays on Single Player (drawn as an idle row). Cross gives the game a Cross on its Load Game row,
+    // which reads the card, rebuilds its unlock lists and asks for the Load Game screen (0x377FD8(this, 0x5CA388, 2));
+    // right after the update that request becomes the front end's exit with the load callback 0x130470 (what
+    // 0x377FF0(screen, 0x130470) does from the Load Game dialog's Yes), with the slot's row at 0x5CA3BC and port 0 at
+    // 0x5CA3F4. The slot is the last one loaded (0x1DAA18, slot in a1) or saved (0x1D2618, slot in a1 or -1 for the
+    // first free), kept in continue.txt beside settings.ini; without it, the used one-player slot with the most play
+    // time (+0, in frames). Ko-op slots are left out (they ask the second player to press Start). MKSM_CONTINUE=0
+    // leaves the main menu as it is.
+    constexpr uint32_t kMainMenuScreen = 0x005CA578u;
+    constexpr uint32_t kLoadGameRow = 0x005CA3BCu, kLoadGamePort = 0x005CA3F4u;
+    constexpr uint32_t kLoadCallback = 0x00130470u;
+    constexpr uint32_t kTextContinue = 420u;
+    constexpr uint32_t kMainRows = 6u, kMainLoadRow = 3u;
+    constexpr uint32_t kSaveSlotCoopOffset = 0x88u;
+    GuestHook g_mainUpdateHook{0x00135528u, 0x00135C68u, 0x27BDFF40u, "the main menu update", nullptr, 0u};
+    GuestHook g_slotLoadHook{0x001DAA18u, 0x001DAAF0u, 0x27BDFFC0u, "the saved game load", nullptr, 0u};
+    GuestHook g_slotSaveHook{0x001D2618u, 0x001D2B20u, 0x27BDFF00u, "the game save", nullptr, 0u};
+    bool g_mmOn = false;            // the Continue row is installed
+    bool g_renderingMain = false;   // the main menu screen is being rendered
+    uint32_t g_lastScreen = 0;      // the screen rendered last (the star's sparkle is drawn after it)
+    bool g_mmOnContinue = false;    // Continue has the cursor
+    bool g_mmEnabled = false;       // a saved game can be continued
+    bool g_mmLaunching = false;     // Cross on Continue was given to the game this update
+    float g_mmLevel = 0.0f;         // Continue's highlight, 0 idle to 1
+    std::chrono::steady_clock::time_point g_mmLastUpdate;
+    FeBox g_mmBoxes[kMainRows];     // the rows of this render
+    FeBox g_mmLast[kMainRows];      // those of the previous one
+    uint32_t g_saveUsedBefore = 0;  // the used slots before a save (bit per slot)
+
+    int mainRowOf(const MenuLabel &label)
+    {
+        if (label.title)
+            return -1;
+        if (!label.game)
+            return label.text == kPortLabelVersus ? 2 : -1;
+        switch (label.text)
+        {
+        case 1436u: return 0;
+        case 1437u: return 1;
+        case 1438u: return 3;
+        case 1439u: return 4;
+        case 1440u: return 5;
+        default: return -1;
+        }
+    }
+
+    // the row step and the fade of the six rows (from the previous render, which has them all)
+    float mainStep()
+    {
+        if (!g_mmLast[0].seen || !g_mmLast[1].seen)
+            return 0.0f;
+        const float step = g_mmLast[1].top - g_mmLast[0].top;
+        return step > 10.0f && step < 60.0f ? step : 0.0f;
+    }
+
+    float mainFade(const FeBox *boxes)
+    {
+        unsigned least = 0xFFFFFFFFu;
+        for (uint32_t r = 0; r < kMainRows; ++r)
+            if (boxes[r].seen)
+                least = std::min(least, boxes[r].alpha);
+        return least == 0xFFFFFFFFu ? 0.0f : std::min(1.0f, static_cast<float>(least) / kFeIdleAlpha);
+    }
+
+    std::filesystem::path continueFilePath()
+    {
+        return mksm_settings::path().parent_path() / "continue.txt";
+    }
+
+    int storedContinueSlot()
+    {
+        int slot = 0;
+        if (FILE *in = _wfopen(continueFilePath().c_str(), L"rb"))
+        {
+            if (std::fscanf(in, "slot=%d", &slot) != 1)
+                slot = 0;
+            std::fclose(in);
+        }
+        return slot >= 1 && slot <= static_cast<int>(kSaveSlotCount) ? slot : 0;
+    }
+
+    void storeContinueSlot(int slot)
+    {
+        if (slot < 1 || slot > static_cast<int>(kSaveSlotCount))
+            return;
+        if (FILE *out = _wfopen(continueFilePath().c_str(), L"wb"))
+        {
+            std::fprintf(out, "slot=%d\n", slot);
+            std::fclose(out);
+        }
+    }
+
+    // the slot (1-based) Continue loads from a save file image (header and nine slots), 0 if none
+    int pickContinueSlot(const uint8_t *save)
+    {
+        auto usable = [&](int slot) {
+            const uint8_t *record = save + kSaveSlotsOffset + (slot - 1) * kSaveSlotSize;
+            return readU32(record, kSaveSlotUsedOffset) == 1u && readU32(record, kSaveSlotCoopOffset) != 1u;
+        };
+        const int stored = storedContinueSlot();
+        if (stored != 0 && usable(stored))
+            return stored;
+        int best = 0;
+        uint32_t bestTime = 0;
+        for (int slot = 1; slot <= static_cast<int>(kSaveSlotCount); ++slot)
+            if (usable(slot))
+            {
+                const uint32_t time = readU32(save + kSaveSlotsOffset + (slot - 1) * kSaveSlotSize, 0u);
+                if (best == 0 || time > bestTime)
+                    best = slot, bestTime = time;
+            }
+        return best;
+    }
+
+    // whether the save file on disk holds a saved game to continue
+    bool continueAvailable()
+    {
+        const std::filesystem::path path = PS2Runtime::getIoPaths().mcRoot / kSaveDirectoryName / kSaveDirectoryName;
+        std::vector<uint8_t> file(kSaveFileSize);
+        bool complete = false;
+        if (FILE *in = _wfopen(path.c_str(), L"rb"))
+        {
+            complete = std::fread(file.data(), 1, file.size(), in) == file.size();
+            std::fclose(in);
+        }
+        return complete && pickContinueSlot(file.data()) != 0;
+    }
+
+    void playScreenState(uint8_t *rdram, R5900Context *ctx, uint32_t screen, uint32_t state)
+    {
+        const uint32_t player = readU32(rdram, screen + 8u);
+        if (g_feStateWord == 0u || player < 0x100000u || player >= 0x2000000u)
+            return;
+        writeU32(rdram, g_feStateWord, state);
+        callGameFunctionF(rdram, ctx, g_displayRuntime, kPlayState, {player, g_feStateWord});
+    }
+
+    uint32_t screenPage(uint8_t *rdram, uint32_t screen)
+    {
+        const uint32_t player = readU32(rdram, screen + 8u);
+        return player >= 0x100000u && player < 0x2000000u ? readU32(rdram, player + 0x2E4u) : 0xFFFFFFFFu;
+    }
+
+    // the side bar of the main menu: its lower half moves down one row step, the bar segments stretched between
+    void mainSideBar(uint8_t *rdram, const ClipShape &shape, float step)
+    {
+        const uint32_t crc = shape.crc;
+        if ((crc != kSideHook && crc != kSideBar && crc != kSideBottomGem) || !g_mmLast[2].seen || !g_mmLast[3].seen)
+            return;
+        const float middle = (g_mmLast[2].top + g_mmLast[3].top + g_mmLast[3].height) * 0.5f;
+        const bool lower = (shape.top + shape.bottom) * 0.5f > middle;
+        float m[6];
+        for (int i = 0; i < 6; ++i)
+            m[i] = readF32(rdram, kShapeMatrix + i * 4u);
+        if (crc == kSideBar)
+        {
+            const float height = shape.bottom - shape.top;
+            const float pivot = lower ? shape.top - height : shape.top;
+            const float scale = (2.0f * height + step) / (2.0f * height);
+            setShapeWord(rdram, kShapeMatrix + 12u, m[3] * scale);
+            setShapeWord(rdram, kShapeMatrix + 16u, m[4] * scale);
+            setShapeWord(rdram, kShapeMatrix + 20u, m[5] * scale + (pivot - pivot * scale) * 20.0f);
+        }
+        else if (crc == kSideBottomGem || lower)
+            setShapeWord(rdram, kShapeMatrix + 20u, m[5] + step * 20.0f);
+    }
+
+    // a shape of the main menu (or the star's sparkle drawn after it): returns true when the label was drawn here
+    bool mainShape(uint8_t *rdram, R5900Context *ctx, const ClipShape &shape, const MenuLabel *known, bool star,
+                   bool replace)
+    {
+        const float step = mainStep();
+        if (!g_renderingMain)
+        {
+            // the sparkle clip, after the main menu's render: with the rows, or on Continue
+            if (star && g_lastScreen == kMainMenuScreen && step != 0.0f && !g_mmOnContinue)
+                setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + step * 20.0f);
+            return false;
+        }
+        const int row = known ? mainRowOf(*known) : -1;
+        if (row >= 0)
+            g_mmBoxes[row] = {true, shape.left, shape.top, shape.bottom - shape.top, shape.alpha};
+        if (step == 0.0f)
+            return false;
+        mainSideBar(rdram, shape, step);
+        if ((star || shape.crc == kSideMarker) && !g_mmOnContinue)
+            setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + step * 20.0f);
+        if (row < 0)
+            return false;
+        unsigned alpha = shape.alpha;
+        if (row == 0 && g_mmOnContinue) // Single Player is the game's row while Continue has the cursor: drawn idle
+            alpha = std::min(alpha, std::max(feRowAlpha(0.0f, mainFade(g_mmLast)), 1u));
+        if (replace)
+        {
+            ctx->r[8] = _mm_setzero_si128();
+            drawLabelText(rdram, ctx, menuLabelText(rdram, *known), shape.left, shape.top + step,
+                          shape.bottom - shape.top, false, alpha);
+            return true;
+        }
+        setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + step * 20.0f);
+        if (alpha != shape.alpha && shape.alpha > 0u)
+            setShapeWord(rdram, kShapeColourMul + 24u,
+                         readF32(rdram, kShapeColourMul + 24u) * static_cast<float>(alpha) / static_cast<float>(shape.alpha));
+        return true;
+    }
+
+    // Continue itself, after the main menu's render: where Single Player is drawn by the clip
+    void drawContinueRow(uint8_t *rdram, R5900Context *ctx)
+    {
+        const FeBox &first = g_mmBoxes[0];
+        g_mmLevel = g_mmOnContinue ? std::min(1.0f, g_mmLevel + kFeLevelStep) : 0.0f;
+        const float fade = mainFade(g_mmBoxes);
+        if (!first.seen || fade <= 0.0f || mainStep() == 0.0f)
+            return;
+        unsigned alpha = feRowAlpha(g_mmEnabled ? g_mmLevel : 0.0f, fade);
+        if (!g_mmEnabled)
+            alpha = std::max(1u, alpha * 2u / 5u); // greyed out
+        drawLabelText(rdram, ctx, gameText(rdram, kTextContinue), first.left, first.top, first.height, false, alpha);
+    }
+
+    void mainUpdateBefore(uint8_t *rdram, R5900Context *ctx)
+    {
+        if (!g_mmOn)
+            return;
+        const uint32_t self = getRegU32(ctx, 4) & 0x1FFFFFFFu;
+        g_fePadAddress[0] = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+        g_fePadAddress[1] = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        g_fePadSwapped = false;
+        if (self != kMainMenuScreen || g_fePadAddress[0] >= PS2_RAM_SIZE || g_fePadAddress[1] >= PS2_RAM_SIZE)
+            return;
+        // back on the main menu after another screen (or at the first update): look at the save file again
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_mmLastUpdate > std::chrono::milliseconds(500))
+        {
+            g_mmEnabled = continueAvailable();
+            g_mmOnContinue = false;
+        }
+        g_mmLastUpdate = now;
+        const uint32_t page = screenPage(rdram, self);
+        if (page != 0u && page != 2u)
+            return; // the game reads no input during its select and leave animations
+        if (g_mmOnContinue && !g_mmEnabled)
+            g_mmOnContinue = false;
+        const uint32_t repeat = readU32(rdram, g_fePadAddress[0]);
+        const uint32_t pressed = readU32(rdram, g_fePadAddress[1]);
+        const uint32_t cursor = readU32(rdram, self + 0x34u);
+        if (g_mmOnContinue)
+        {
+            if (repeat & kPadDown)
+            {
+                g_mmOnContinue = false; // the game's cursor is already on Single Player
+                feSetPad(rdram, 0u, 0u);
+                playMenuSound(rdram, ctx, kSoundMove);
+                playScreenState(rdram, ctx, self, 1u); // Single Player's highlight
+            }
+            else if (repeat & kPadUp)
+            {
+                g_mmOnContinue = false; // the game's Up from Single Player wraps to Kontent
+                writeU32(rdram, self + 0x34u, 0u);
+                feSetPad(rdram, kPadUp, 0u);
+            }
+            else if (pressed & kPadCross)
+            {
+                // the game's Cross on Load Game: the card read, the unlock lists, the select animation and sound
+                writeU32(rdram, self + 0x34u, kMainLoadRow);
+                feSetPad(rdram, 0u, kPadCross);
+                g_mmLaunching = true;
+            }
+            else
+                feSetPad(rdram, 0u, 0u);
+        }
+        else if (g_mmEnabled && (((repeat & kPadUp) && cursor == 0u) || ((repeat & kPadDown) && cursor == kMainRows - 1u)))
+        {
+            g_mmOnContinue = true;
+            g_mmLevel = 0.0f;
+            writeU32(rdram, self + 0x34u, 0u);
+            feSetPad(rdram, 0u, 0u);
+            playMenuSound(rdram, ctx, kSoundMove);
+            playScreenState(rdram, ctx, self, 1u); // the clip's highlight of Single Player, its star moved to Continue
+        }
+    }
+
+    void mainUpdateAfter(uint8_t *rdram, R5900Context *ctx)
+    {
+        optionsUpdateAfter(rdram, ctx); // the pad words back
+        if (!g_mmLaunching)
+            return;
+        g_mmLaunching = false;
+        const uint32_t self = kMainMenuScreen;
+        const uint32_t buffer = readU32(rdram, kSaveBufferPointer) & 0x1FFFFFFFu;
+        if (readU32(rdram, self + 0x18u) != 2u || readU32(rdram, self + 0x14u) != kLoadGameScreen || buffer == 0u ||
+            buffer + kSaveFileSize > PS2_RAM_SIZE)
+        {
+            std::fprintf(stderr, "[mksm] Continue: the card read failed, the main menu stays\n");
+            return;
+        }
+        const int slot = pickContinueSlot(rdram + buffer);
+        if (slot == 0)
+        {
+            std::fprintf(stderr, "[mksm] Continue: no saved game to continue, Load Game opens\n");
+            return;
+        }
+        writeU32(rdram, kLoadGameRow, static_cast<uint32_t>(slot - 1));
+        writeU32(rdram, kLoadGamePort, 0u);
+        writeU32(rdram, self + 4u, kLoadCallback); // 0x377FF0(self, 0x130470): the front end ends and loads the slot
+        writeU32(rdram, self + 0x18u, 3u);
+        std::fprintf(stderr, "[mksm] Continue: loading saved game %d\n", slot);
+    }
+
+    uint32_t usedSlots(uint8_t *rdram)
+    {
+        const uint32_t buffer = readU32(rdram, kSaveBufferPointer) & 0x1FFFFFFFu;
+        if (buffer == 0u || buffer + kSaveFileSize > PS2_RAM_SIZE)
+            return 0u;
+        uint32_t used = 0u;
+        for (uint32_t i = 0; i < kSaveSlotCount; ++i)
+            if (readU32(rdram + buffer + kSaveSlotsOffset + i * kSaveSlotSize, kSaveSlotUsedOffset) == 1u)
+                used |= 1u << i;
+        return used;
+    }
+
+    void slotLoadBefore(uint8_t *, R5900Context *ctx)
+    {
+        const int32_t slot = static_cast<int32_t>(getRegU32(ctx, 5));
+        storeContinueSlot(slot);
+    }
+
+    void slotLoadAfter(uint8_t *, R5900Context *) {}
+
+    int32_t g_saveSlotArgument = 0;
+
+    void slotSaveBefore(uint8_t *rdram, R5900Context *ctx)
+    {
+        g_saveSlotArgument = static_cast<int32_t>(getRegU32(ctx, 5));
+        g_saveUsedBefore = usedSlots(rdram);
+    }
+
+    void slotSaveAfter(uint8_t *rdram, R5900Context *)
+    {
+        int slot = g_saveSlotArgument;
+        if (slot < 1 || slot > static_cast<int>(kSaveSlotCount))
+        {
+            const uint32_t added = usedSlots(rdram) & ~g_saveUsedBefore;
+            slot = 0;
+            for (uint32_t i = 0; i < kSaveSlotCount && slot == 0; ++i)
+                if (added & (1u << i))
+                    slot = static_cast<int>(i) + 1;
+        }
+        storeContinueSlot(slot);
+    }
+
+    bool mainContinueOn() { return g_mmOn; }
+
+    void mainRenderBegin(uint32_t screen)
+    {
+        g_lastScreen = screen;
+        g_renderingMain = g_mmOn && screen == kMainMenuScreen;
+        if (g_renderingMain)
+            for (FeBox &box : g_mmBoxes)
+                box.seen = false;
+    }
+
+    void mainRenderEnd(uint8_t *rdram, R5900Context *ctx)
+    {
+        if (!g_renderingMain)
+            return;
+        drawContinueRow(rdram, ctx);
+        std::copy(std::begin(g_mmBoxes), std::end(g_mmBoxes), std::begin(g_mmLast));
+        g_renderingMain = false;
+    }
+
+    void installContinue(PS2Runtime &runtime)
+    {
+        const char *flag = std::getenv("MKSM_CONTINUE");
+        if (flag && *flag == '0')
+            return;
+        g_mmOn = installGuestHook(runtime, g_mainUpdateHook,
+                                  hookedCall<mainUpdateBefore, mainUpdateAfter, &g_mainUpdateHook>) &&
+                 installGuestHook(runtime, g_slotLoadHook, hookedCall<slotLoadBefore, slotLoadAfter, &g_slotLoadHook>) &&
+                 installGuestHook(runtime, g_slotSaveHook, hookedCall<slotSaveBefore, slotSaveAfter, &g_slotSaveHook>);
+        if (g_mmOn)
+            std::fprintf(stderr, "[mksm] main menu: a Continue row\n");
+    }
+
     void installFontLabels(PS2Runtime &runtime)
     {
         const char *trace = std::getenv("MKSM_TRACE_LABELS");
@@ -3653,7 +4102,9 @@ namespace
         g_fePc = !(pc && std::strcmp(pc, "0") == 0);
         if (const char *tune = std::getenv("MKSM_LABEL_TUNE")) // scale,title scale,row y,title y (calibration)
             std::sscanf(tune, "%f,%f,%f,%f", &g_labelScale, &g_labelTitleScale, &g_labelNudgeY, &g_labelTitleNudgeY);
-        if (!g_traceLabels && !g_fontLabels && !g_fePc)
+        const char *continueFlag = std::getenv("MKSM_CONTINUE");
+        const bool wantContinue = !(continueFlag && std::strcmp(continueFlag, "0") == 0);
+        if (!g_traceLabels && !g_fontLabels && !g_fePc && !wantContinue)
             return;
         g_labelText = runtime.guestMalloc(kLabelTextSlots * kLabelTextSlotSize, 16u);
         g_feStateWord = runtime.guestMalloc(16u, 16u);
@@ -3661,9 +4112,12 @@ namespace
             g_fontLabels = g_fePc = false;
         if (!installGuestHook(runtime, g_shapeDrawHook, hookedCall<shapeDrawBefore, shapeDrawAfter, &g_shapeDrawHook>))
             return;
-        if (g_fePc && (!installGuestHook(runtime, g_screenRenderHook,
-                                         hookedCall<screenRenderBefore, screenRenderAfter, &g_screenRenderHook>) ||
-                       !installGuestHook(runtime, g_optionsUpdateHook,
+        if (wantContinue && g_labelText != 0u && g_feStateWord != 0u)
+            installContinue(runtime);
+        if ((g_fePc || g_mmOn) && !installGuestHook(runtime, g_screenRenderHook,
+                                                    hookedCall<screenRenderBefore, screenRenderAfter, &g_screenRenderHook>))
+            g_fePc = g_mmOn = false;
+        if (g_fePc && (!installGuestHook(runtime, g_optionsUpdateHook,
                                          hookedCall<optionsUpdateBefore, optionsUpdateAfter, &g_optionsUpdateHook>) ||
                        !installGuestHook(runtime, g_optionsOverlayHook, optionsOverlayWrapper)))
             g_fePc = false;

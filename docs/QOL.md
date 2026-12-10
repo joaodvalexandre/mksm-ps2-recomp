@@ -102,12 +102,17 @@ keeps the choices; the environment variables stay as overrides for testing.
   cinematic bars, Enhanced Camera - new.
 - [ ] **Optional cinematic bars** - new.
 - [ ] **Ten pages of save slots** - new; the game shows one page of nine slots in one save directory.
-- [ ] **Saved games kept loaded** (added 2026-12-10, the user's request) - new. Read the save file once at boot,
-  while the intros play, and keep it in memory, so Load Game opens at once instead of reading the card (about 2 s
-  now). Writes still go to `game\mc0` as now.
-- [ ] **Continue** (added 2026-12-10, the user's request) - new. A first entry on the main menu that loads the most
-  recently played save (the newest written) straight into its level; hidden when there is no save. Load Game stays
-  for the others.
+- [x] **Saved games kept loaded** (added 2026-12-10, the user's request) - done another way: the card answers at once
+  here, the time went into the checks' waits for the console's card (10 and 20 vertical blanks before each step, 60
+  frames of box). Those are skipped: Load Game's check takes 15 ms (was 0.85 s, the menu stood still), the boot's
+  0.05 s (was 0.7 s). Keeping the file in memory would gain nothing visible.
+- [x] **Continue** (added 2026-12-10, the user's request) - new. A first entry on the main menu that loads the most
+  recently played save (the newest written) straight into its level. The user's layout: the whole menu moves down
+  one row and Continue goes above Single Player; with no save to continue it is greyed out, as Load Game is when
+  there is no save data. Load Game stays for the others. Research: `docs/research/2026-12-10-main-menu-continue.md`.
+  Done (2026-12-10): the row, the moved rows and side bar, the star on it; Cross loads the last loaded or saved slot
+  (`continue.txt` beside `settings.ini`), else the one-player save with the most play time. Verified: it loaded saved
+  game 2 into Wu Shi Map 06. Not verified yet: the greyed state (needs a run without saves), Continue after a save.
 - [ ] **Restored missing and unused dialogue** (original recordings only, optional) - new, research (sound banks,
   triggers).
 - [ ] **Photo Mode** in the campaign and Survival, solo and Ko-op (not in Versus or Fatality scenes) - new. From the

@@ -2156,3 +2156,30 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   snapshots, the SPU2 counters clean. The user listened to the run and heard no crackle. `MKSM_STALL`'s single hook
   (`0x24D050`) does not run in the menus (their loops call `sceGsSyncV`, a runtime function the generated code calls
   directly), so the slowdowns of these runs were the game's own loading hitches.
+- **The save checks no longer wait for a console card** (the user asked for saved games "always loaded, for faster
+  loading"). A temporary trace of the game's libmc calls (removed) showed that the runtime answers every card call at
+  once (the card is the folder `game/mc0`), and that Load Game's check still took 0.85 s with the main menu standing
+  still. The card code (0x2184F8, 0x218A40, 0x219A88, 0x219C00, 0x219F78, 0x21A370, 0x21A768, 0x21B290) waits 10
+  vertical blanks before each step (`for 10: 0x24D050`, call sites 0x218AB8, 0x219B30, 0x21A028, 0x21A0B8, 0x21A418,
+  0x21A4A4, 0x21A850, 0x21B2C8), and its box loops keep the box up for at least 60 frames, building it and presenting
+  the front end's frame 0x319CB8 (calls 0x218578 ... 0x21EBA4; 0x319CB8 is also the front end's every-frame draw, from
+  0x1291BC, so it is skipped only from those calls). With the boxes hidden (`MKSM_BOOT_MESSAGES`), the override module
+  skips those waits and frames by their call sites. Measured (card trace, screenshots every 0.25 s): Load Game's card
+  steps went from 33.667-34.351 s to 33.519-33.534 s, the frame counter kept 60 a second through the press, and the
+  boot's check from 0.70 s to 0.05 s. `MKSM_BOOT_MESSAGES=1` keeps the boxes and the waits.
+- **Continue on the main menu** (the user's request and layout: the rows move down one step, Continue above Single
+  Player, the side bar longer, Continue greyed out with nothing to continue). The main menu (screen 0x5CA578, update
+  0x135528, row at +0x34, six clip highlight states, labels drawn in the font by CRC) was mapped from the code by a
+  background agent (`docs/research/2026-12-10-main-menu-continue.md`). Continue is a virtual row as PC Settings is in
+  Options: the shape hook draws the six rows one row step (28 px) lower and moves the star, its streak and the curl
+  with them, stretches the side bar's lower half down by the step, and draws "Continue" (game text 420) where the clip
+  draws Single Player. The cursor reaches it with Up from Single Player and Down from Kontent; while it is there the
+  game's update sees no input. Cross gives the game a Cross on its Load Game row (it reads the card, rebuilds its
+  unlock lists and asks for the Load Game screen with `0x377FD8(this, 0x5CA388, 2)`); right after the update, that
+  request is turned into the front end's exit with the load callback (`this+4 = 0x130470`, `this+0x18 = 3`, what
+  `0x377FF0` does from the Load Game dialog's Yes), with the slot's row at 0x5CA3BC and port 0 at 0x5CA3F4. The slot is
+  the last one loaded (0x1DAA18) or saved (0x1D2618), kept in `continue.txt` beside `settings.ini`; without it, the
+  one-player save with the most play time; Ko-op saves are left out. Verified: the row and the layout on screen,
+  Up/Down to and from it, Cross loaded saved game 2 (the longer of two saves) into Wu Shi Map 06 and the game played on.
+  Not verified yet: the greyed state (a run without saves) and the slot recorded by a save. `MKSM_CONTINUE=0` leaves the
+  menu as it is.

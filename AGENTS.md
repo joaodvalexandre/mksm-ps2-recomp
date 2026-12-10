@@ -74,7 +74,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    The window title shows the displayed frames and their rate (`patches/0003`); `F1` hides and shows upstream's
    runtime debug panel (registers, threads, IOP, RPC history, GS, logs), which starts hidden (`patches/0012`).
    The game's movies (CRI Sofdec) play, decoded by FFmpeg (`patches/0072`, `0073`); `MKSM_SKIP_MOVIES=1` skips
-   them, as the pad scripts below expect. The boot and Load Game show no message boxes (autosave notice, save data checks;
+   them, as the pad scripts below expect. The boot and Load Game show no message boxes and skip the waits made for a console card (autosave notice, save data checks;
    `MKSM_BOOT_MESSAGES=1` keeps them, as the pad scripts below, written before 2026-12-11, expect: their second Cross
    closes the notice). Diagnostics
    of the override module (`MKSM_TRACE_*`, `MKSM_PROFILE`, `MKSM_PAD_SCRIPT`) are described in `docs/MKSM.md`.
@@ -99,7 +99,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    The game's text is reworded for a PC game where it names the PS2's hardware (memory card, MEMORY CARD slot, console,
    DUALSHOCK 2); `MKSM_PC_TEXT=0` keeps the original. `MKSM_LANGUAGE=en|fr|it|de|es` picks one of the disc's text sets;
    any other code reads the text pack `Packs/lang/<code>.txt` (a translation, any string length; `MKSM_LANG_DIR` moves
-   the folder), and `MKSM_TEXT_EXPORT=<absolute file>` writes the loaded text as a pack template (`docs/TRANSLATING.md`). Square on the Load Game screen deletes the highlighted saved game
+   the folder), and `MKSM_TEXT_EXPORT=<absolute file>` writes the loaded text as a pack template (`docs/TRANSLATING.md`). The main menu has a Continue row that loads the last played saved game (`continue.txt` beside `settings.ini`; `MKSM_CONTINUE=0` removes it). Square on the Load Game screen deletes the highlighted saved game
    (after a No/Yes dialog; the file in `game\mc0` is rewritten).
    `MKSM_DISCORD_APP_ID=<id>` shows the game in Discord's Rich Presence (`patches/0067`). Diagnostics from the cloud
    runs: `PS2X_TRACE_GUEST_WRITES=1` (what wrote near a bad branch target, `patches/0064`), `PS2X_TRACE_EE_TRANSFERS=1`
