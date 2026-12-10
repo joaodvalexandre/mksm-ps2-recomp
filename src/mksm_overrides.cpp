@@ -23,6 +23,7 @@
 #include "runtime/gs/gs_types.h"
 #include "ps2_host_aspect.h"
 #include "ps2_frame_counter.h"
+#include "ps2_host_pacing.h"
 #include "text_pack.h"
 #include "settings_live.h"
 #include "settings_file.h"
@@ -4758,6 +4759,12 @@ namespace
         // The window title: the port's name alone (patches/0023, 0079; the frame rate is in MKSM_FRAME_INFO's panel).
         ps2_frame_counter::titleName() = "WuShi Recomp";
         ps2_frame_counter::plainTitle() = true;
+        // The window draws once per vertical blank of the game, with vertical sync (patches/0080): no game frame shown
+        // twice or skipped against raylib's 60 Hz timer, no tearing. MKSM_PACING=timer keeps the timer.
+        {
+            const char *pacing = std::getenv("MKSM_PACING");
+            ps2HostPaceToGame() = !(pacing && std::string(pacing) == "timer");
+        }
         // The runtime's own guest allocations (SIF command packets, GS upload packets...) go below the ELF, which
         // loads at 0x100000: the heap SetupHeap names is the one the game's own malloc manages (patches/0020).
         runtime.setPrivateGuestHeap(0x000A0000u, 0x00100000u);

@@ -35,8 +35,8 @@ keeps the choices; the environment variables stay as overrides for testing.
   off (`MKSM_DEINTERLACE`). Anisotropic filtering: new (paraLLEl-GS samples like the GS; would need a change there).
 - [ ] **HD textures on/off** - new. PCSX2-format replacement packs (`Packs/replacements`, never committed): hash the
   textures as PCSX2 does and substitute at upload in the GS backend.
-- [ ] **V-Sync** - new. The window presents with `SetTargetFPS(60)` and no vsync, apart from the emulated 59.94 Hz;
-  a vsync option (and frame pacing, postponed earlier) belongs here.
+- [ ] **V-Sync** - part (2026-12-10): the window is paced to the game with vertical sync by default (section 2);
+  left: a settings row (on, or the old timer).
 - [ ] **Widescreen and ultrawide, 4:3 default** - have (`MKSM_ASPECT=16:9`, any `w:h`, `window`): into the menu;
   check the HUD and the 2D screens at wide ratios.
 - [ ] Direct3D 12 - not planned (Vulkan through paraLLEl-GS; a CPU fallback exists).
@@ -46,9 +46,15 @@ keeps the choices; the environment variables stay as overrides for testing.
 Tools for this phase (2026-12-10): `MKSM_FRAME_INFO=1` draws a frame panel (game flips and window presents, timed on
 the host: `patches/0079`), removed when the section is done. The window title is now "WuShi Recomp" alone.
 
-- [ ] **Output above 60 fps (up to 240) with the simulation at 60 Hz** - new, research. The game runs one fixed step
-  per frame (no delta time; `docs/MKSM.md`, 2026-12-07): more frames shown means interpolating between game frames
-  (positions and camera) or frame generation. Menus stay at 60.
+- [x] ~~**Output above 60 fps (up to 240) with the simulation at 60 Hz**~~ - decided (2026-12-10): dropped. Frame
+  generation from the pictures (GPU block matching, frames at any phase between the game's last two) was built and
+  ran at 143 fps on a 144 Hz monitor with the game at 60, but the user saw many glitches (the menus, the blinking
+  "Press Start", in the levels); true interpolation in the game would take months. Replaced by the game's own 60
+  frames paced on the monitor (next item). `docs/MKSM.md` has the details.
+- [x] ~~**Even pacing of the 60 frames on high-refresh monitors**~~ (2026-12-10, the user's choice) - done: the window
+  draws once per vertical blank of the game, with vertical sync and no frame cap (`patches/0080`; `MKSM_PACING=timer`
+  keeps raylib's 60 Hz timer). Smooth on a variable-refresh (FreeSync, G-Sync) or 120 Hz monitor; on a fixed 144 Hz
+  one frames last two or three refreshes, without tearing.
 
 ## 3. Controls
 

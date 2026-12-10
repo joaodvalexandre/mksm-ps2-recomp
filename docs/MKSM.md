@@ -2230,3 +2230,19 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   it. A diagnostic of this phase, to be removed after it. First reading, the first level after Continue: game 60 fps
   (worst 18.0 ms), window 60 fps (worst 16.7 ms). The window's spikes come from clicking or dragging the window, which
   stops the window loop in Windows' move/size loop (seen by the user).
+- **Frame generation, tried and dropped; the window paced to the game instead** (2026-12-10). The user asked for more
+  than 60 frames a second with the game kept at 60 (its speed is tied to its frame rate) and picked frame generation
+  for a 144 Hz monitor. Built: a presenter hook in the window loop (the picture drawn by the override) and a generator
+  in raylib/OpenGL shaders: each new game picture copied, reduced to brightness at 1/2, 1/4 and 1/8, block matching
+  coarse to fine both ways (5x5 then 3x3 patches, the coarser vectors as guesses, half-pixel refinement, a small cost
+  for moving so that still parts stay still), and at each window frame the picture at phase t between the last two,
+  each pixel taking the forward, backward or still candidate whose two ends agree best, the nearer picture where they
+  disagree. Result: 143 fps on the 144 Hz monitor, game 60, the shaders compiled at once; the user saw many glitches
+  (the front end, the blinking "Press Start", the levels) and chose to drop it (other options offered: switching it
+  off on menus and mismatched pictures, a fixed 2x at 120 fps, motion vectors from the GS draws). The code was removed.
+  In its place `patches/0080` paces the window to the game: with `ps2HostPaceToGame()` (set by the override,
+  `MKSM_PACING=timer` keeps the old way) the loop waits for the game's next vertical blank (at most 50 ms), presents
+  with vertical sync and no frame cap. Before, raylib's 60 Hz timer drifted against the game's 59.94 Hz (a frame shown
+  twice or skipped every ~17 s) and the picture could tear. Measured with `MKSM_FRAME_INFO`: menu game 60 / window 60,
+  the first level game 60 / window 61, the window's intervals alternating about 14 and 21 ms (two or three refreshes of
+  the 144 Hz monitor, worst 21.8 ms), as expected without variable refresh.
