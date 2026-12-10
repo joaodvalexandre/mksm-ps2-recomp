@@ -158,30 +158,69 @@ namespace
             std::fprintf(stderr, "[mksm] movies are skipped (MKSM_SKIP_MOVIES=1)\n");
     }
 
-    // The boot's autosave notice ("... uses an Autosave feature ... Press X to continue", system message 81) is not
-    // shown: the memory card start-up 0x218EA0 calls 0x216EE0, which only builds that dialog (0x2F9808) and returns;
-    // the caller ignores its result. MKSM_AUTOSAVE_NOTICE=1 keeps it (the older pad scripts press Cross on it).
-    constexpr uint32_t kAutosaveNoticeAddress = 0x00216EE0u;
-    constexpr uint32_t kAutosaveNoticeFirstWords[2] = {0x27BDFDF0u, 0x3C02004Fu}; // addiu sp, sp, -0x210; lui v0, 0x4f
-
-    void skippedAutosaveNotice(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    // The boot shows no message boxes (the user's request): the save data is checked as before, only its dialogs are
+    // not built. The memory card start-up 0x218EA0 calls 0x216EE0, which only builds the autosave notice ("... uses
+    // an Autosave feature ... Press X to continue", system message 81; 0x2F9808) and returns, and the boot's checks
+    // call 0x217508 ("Checking save data", message 48) and 0x2171E0 ("Loading data", message 20, its one caller
+    // 0x219A88 and 0x219EA4's). No caller uses what they return. A box is built again every frame while it is up
+    // (the boot: about 240 frames of checking, 180 of loading). The notice is never shown; the other two are skipped
+    // until their calls stop for more than 2 s (the boot's checks are over), so that Load Game still shows them.
+    // MKSM_BOOT_MESSAGES=1 keeps all three (the older pad scripts press Cross on the notice).
+    struct BootDialog
     {
-        (void)rdram;
-        (void)runtime;
+        uint32_t address;
+        uint32_t end; // the next function
+        const char *name;
+        PS2Runtime::RecompiledFunction original;
+    };
+    constexpr uint32_t kBootDialogFirstWords[2] = {0x27BDFDF0u, 0x3C02004Fu}; // addiu sp, sp, -0x210; lui v0, 0x4f
+    BootDialog g_bootDialogs[3] = {
+        {0x00216EE0u, 0x00217068u, "autosave notice", nullptr},
+        {0x00217508u, 0x002176A8u, "checking save data", nullptr},
+        {0x002171E0u, 0x00217380u, "loading data", nullptr},
+    };
+    std::atomic<bool> g_bootPhase{true};
+    double g_lastBootDialog = 0.0;         // steady clock, seconds (the game thread only)
+    constexpr double kBootDialogGap = 2.0; // the boot builds its boxes every frame; Load Game comes much later
+
+    template <size_t Index>
+    void bootDialog(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        BootDialog &dialog = g_bootDialogs[Index];
+        if (Index != 0 && ctx->pc == dialog.address && g_bootPhase.load(std::memory_order_relaxed))
+        {
+            const double now =
+                std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (g_lastBootDialog != 0.0 && now - g_lastBootDialog > kBootDialogGap)
+                g_bootPhase = false; // a later check (Load Game): shown
+            else
+                g_lastBootDialog = now;
+        }
+        const bool skip = ctx->pc == dialog.address && (Index == 0 || g_bootPhase.load(std::memory_order_relaxed));
+        if (!skip)
+        {
+            dialog.original(rdram, ctx, runtime);
+            return;
+        }
         ctx->pc = getRegU32(ctx, 31);
         setReturnU32(ctx, 0u);
     }
 
-    void installAutosaveNoticeSkip(PS2Runtime &runtime)
+    void installBootMessageSkip(PS2Runtime &runtime)
     {
-        const char *keep = std::getenv("MKSM_AUTOSAVE_NOTICE");
+        const char *keep = std::getenv("MKSM_BOOT_MESSAGES");
         if (keep && *keep == '1')
             return;
+        const PS2Runtime::RecompiledFunction wrappers[3] = {bootDialog<0>, bootDialog<1>, bootDialog<2>};
         const uint8_t *rdram = runtime.memory().getRDRAM();
-        if (readU32(rdram, kAutosaveNoticeAddress) != kAutosaveNoticeFirstWords[0] ||
-            readU32(rdram, kAutosaveNoticeAddress + 4u) != kAutosaveNoticeFirstWords[1] ||
-            !runtime.replaceFunction(kAutosaveNoticeAddress, skippedAutosaveNotice))
-            std::fprintf(stderr, "[mksm] autosave notice not found at 0x%08X, it is shown\n", kAutosaveNoticeAddress);
+        for (size_t i = 0; i < std::size(g_bootDialogs); ++i)
+        {
+            BootDialog &dialog = g_bootDialogs[i];
+            if (readU32(rdram, dialog.address) != kBootDialogFirstWords[0] ||
+                readU32(rdram, dialog.address + 4u) != kBootDialogFirstWords[1] ||
+                runtime.replaceFunctionWithResumes(dialog.address, dialog.end, wrappers[i], &dialog.original) == 0u)
+                std::fprintf(stderr, "[mksm] %s dialog not found at 0x%08X, it is shown\n", dialog.name, dialog.address);
+        }
     }
 
     // The game's text. The disc holds five sets (0 English, 1 French, 2 Italian, 3 German, 4 Spanish), picked by
@@ -3827,7 +3866,7 @@ namespace
         configureDebugMenu(runtime);
         replaceSbrk(runtime);
         installMovieSkip(runtime);
-        installAutosaveNoticeSkip(runtime);
+        installBootMessageSkip(runtime);
         installGameText(runtime);
         installSaveDeletion(runtime);
         installPcOptionRows(runtime);

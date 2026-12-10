@@ -2090,13 +2090,17 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   at each change); in a level, the pause menu's Super-sampling row stepped Off, 2x, 8x and the 3D went on. The user
   confirmed by eye that the picture sharpens when the rate is changed while playing. Still at the
   next start: the language (the text is loaded at boot and the menus keep pointers into it).
-- **Boot autosave notice removed** (2026-12-11, the user's request; the game's saving is unchanged). The memory card
-  start-up `0x218EA0` calls `0x216EE0`, which only builds the dialog of system message 81 ("... uses an Autosave
-  feature ... Press X to continue", `0x2F9808`) and returns; its caller ignores the result. The override replaces it
-  with a return. The boot now goes from "Checking save data" and "Loading data" to the legal screen and Press Start
-  (screenshots every second) and the main menu; a saved game loaded from Load Game into its level. Writing a save
-  without the notice is not checked yet.
-  `MKSM_AUTOSAVE_NOTICE=1` keeps the notice for the older pad scripts.
+- **Boot message boxes removed** (2026-12-11, the user's request: no text at the start; the game's saving is
+  unchanged). The memory card start-up `0x218EA0` calls `0x216EE0`, which only builds the dialog of system message 81
+  ("... uses an Autosave feature ... Press X to continue", `0x2F9808`) and returns; the boot's checks then build
+  "Checking save data" (`0x217508`, message 48) and "Loading data" (`0x2171E0`, message 20) again every frame while
+  they run (about 240 and 180 frames, `MKSM_TRACE_DIALOGS` trace since removed). No caller uses what the builders
+  return. The override replaces them with a return: the notice always, the other two until their calls stop for more
+  than 2 s, so Load Game still shows them. The checks still run, only their boxes are not drawn. The boot now goes
+  from black to the legal screen and Press Start at about 8 s (screenshots every second); Load Game showed
+  "Checking save data" and "Loading data", its list, and the load dialog. With the notice only removed, a saved game
+  loaded into its level. Writing a save is not checked yet. `MKSM_BOOT_MESSAGES=1` keeps all three boxes for the
+  older pad scripts.
 - **Startup log spam removed**: the hook installs looked up every address of a wrapped function to find its resume
   entries, and `lookupFunction` logged "No exact recompiled function" for each address without one (2,681 lines at
   boot). They use `replaceFunctionWithResumes` (`patches/0075`) now, which does the same quietly: 0 lines.
