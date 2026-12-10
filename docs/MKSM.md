@@ -2104,3 +2104,15 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
 - **Startup log spam removed**: the hook installs looked up every address of a wrapped function to find its resume
   entries, and `lookupFunction` logged "No exact recompiled function" for each address without one (2,681 lines at
   boot). They use `replaceFunctionWithResumes` (`patches/0075`) now, which does the same quietly: 0 lines.
+- **Music crackle, measurements** (2026-12-11; the user hears crackle after a slowdown, on louder and higher notes).
+  `MKSM_STALL=<start>:<length>[:<every>]` (seconds, new) sleeps the game thread 40 ms at each vsync wait (`0x24D050`)
+  inside the windows, about 20 frames a second, to reproduce a slowdown. A 5-minute front-end run (moving through
+  Options and its pages, Load Game, Kontent; `MKSM_STALL=60:1:45`, `MKSM_TRACE_AUDIO=1`, `MKSM_AUDIO_WAV`): the
+  `[mksm-audio]` lines show `repeated=0 hold_timeouts=0 missing=0 gaps=0 discarded=0 overflowed=0` throughout, ring
+  level 1920-2880 of 2880 frames also in the slow seconds, fps 42-50 in the 5 s lines that hold a stall. The WAV (what
+  the SPU2 mixed, written as it enters the output ring) has no sample at full scale (peak 14268), no clicks beyond
+  a periodic jump every 3.38 s that matches the music's beat, and no rise of the energy above 12 kHz after any stall
+  (2-170 ppm, the peaks at menu sound effects). The user heard crackle during that run. So the mixed sound and the
+  ring are clean: the crackle is added after them (raylib's stream mixing, miniaudio, WASAPI or the device). The game
+  used about one core of 16 in the menu. Next: a loopback recording of the device output (Audacity, WASAPI loopback)
+  against the WAV, to see where the crackle starts.

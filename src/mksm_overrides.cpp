@@ -1065,6 +1065,47 @@ namespace
         std::fprintf(stderr, "[mksm-syncv] tracing the vsync wait wrapper at 0x%08X\n", kSyncVWrapperAddress);
     }
 
+    // MKSM_STALL=<start>:<length>[:<every>] (seconds): a test for the sound when the game slows down. From <start>
+    // for <length> seconds, repeated every <every> seconds if given, the game thread sleeps 40 ms at each vsync wait
+    // (0x24D050), which drops the game to about 20 frames a second; outside the windows it runs normally.
+    PS2Runtime::RecompiledFunction g_originalStallSyncV = nullptr;
+    double g_stallStart = 0.0, g_stallLength = 0.0, g_stallEvery = 0.0;
+    std::chrono::steady_clock::time_point g_stallEpoch;
+
+    void stallingSyncVWrapper(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == kSyncVWrapperAddress)
+        {
+            double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_stallEpoch).count() - g_stallStart;
+            if (t >= 0.0 && g_stallEvery > 0.0)
+                t = std::fmod(t, g_stallEvery);
+            if (t >= 0.0 && t < g_stallLength)
+                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        }
+        g_originalStallSyncV(rdram, ctx, runtime);
+    }
+
+    void installStall(PS2Runtime &runtime)
+    {
+        const char *setting = std::getenv("MKSM_STALL");
+        if (!setting || !*setting)
+            return;
+        if (std::sscanf(setting, "%lf:%lf:%lf", &g_stallStart, &g_stallLength, &g_stallEvery) < 2 || g_stallLength <= 0.0)
+        {
+            std::fprintf(stderr, "[mksm-stall] MKSM_STALL=<start>:<length>[:<every>] (seconds), not '%s'\n", setting);
+            return;
+        }
+        g_originalStallSyncV = runtime.lookupFunction(kSyncVWrapperAddress);
+        if (!g_originalStallSyncV || !runtime.replaceFunction(kSyncVWrapperAddress, stallingSyncVWrapper))
+        {
+            std::fprintf(stderr, "[mksm-stall] cannot hook the vsync wait at 0x%08X\n", kSyncVWrapperAddress);
+            return;
+        }
+        g_stallEpoch = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "[mksm-stall] the game slows to about 20 fps from %.1f s for %.1f s%s\n", g_stallStart,
+                     g_stallLength, g_stallEvery > 0.0 ? ", repeated" : "");
+    }
+
     // MKSM_TRACE_THREADS=1: logs the arguments and results of the game's CreateThread (0x47FF20) and StartThread
     // (0x47FF40) syscall wrappers, to see why the worker threads of the streaming system do not appear.
     constexpr uint32_t kCreateThreadWrapper = 0x0047FF20u;
@@ -3859,6 +3900,7 @@ namespace
         installFontLabels(runtime);
         installSpu2Trace(runtime);
         installSyncVTrace(runtime);
+        installStall(runtime);
         installThreadTrace(runtime);
         installNodeLoopGuard(runtime);
         parseWatches();
