@@ -391,8 +391,8 @@ independent of that runtime:
   `scePadPortOpen` now writes a pad at rest (buttons released, sticks centred) into both 128-byte halves, and
   `scePadRead` copies its 32 bytes there, as the IOP's pad driver keeps them on the console.
 - **Scripted pad** (`MKSM_PAD_SCRIPT`, override module): `<seconds>:<buttons>[:<hold>],...`, buttons joined with `+`
-  (cross, circle, square, triangle, start, select, up, down, left, right, l1, l2, r1, r2, l3, r3), held 0.25 s by
-  default, tagged `[mksm-pad]`. A host thread sets the runtime's pad override for each press, which every port reads;
+  (cross, circle, square, triangle, start, select, up, down, left, right, l1, l2, r1, r2, l3, r3), held 0.08 s by
+  default (a longer hold repeats in the menus; the save list needs `:0.15` on Cross), tagged `[mksm-pad]`. A host thread sets the runtime's pad override for each press, which every port reads;
   a press waits until 0.1 s after the one before is released (logged as late), and the keyboard and gamepad work in
   between. Keyboard (upstream's mapping): X or Space cross, C circle, Z square, V triangle, Enter start, Tab select,
   the arrows or WASD, Q and E L1 and R1, the Shift keys L2 and R2; Esc closes the window.
@@ -2010,3 +2010,33 @@ include is untested there.
   says so).
 - Not done yet: the override module still uses its own `installGuestHook` rather than 0075's
   `replaceFunctionWithResumes`; the second-monitor runs the research note asks for.
+
+## 2026-12-10 - PC settings inside the game's menus; the menu labels in the font
+
+Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_SHOT_DIR`, pad scripts):
+
+- **Pause menu, Game Options**: seven PC rows after the game's six (Aspect Ratio, Scaling, Deinterlace,
+  Super-sampling, Progressive, Skip Movies, Language). The list is drawn through a six-row window that follows the
+  cursor: the list draw `0x1981A8` is wrapped, and for the descriptor `0x4C7F28` the row table (`+0x54`), the cursor
+  (`+0x6C`) and the row count it places (`+0x64`, set to 6; with the table's count the first slot showed junk) are
+  swapped for the call. Left/Right change a value (aspect 16:10 logged by `[mksm-aspect]`), Accept writes
+  `settings.ini`, Back restores; values are drawn with `0x2F53A0`, the description box shows the row's name.
+- **Front end, label pictures**: the Flash clips draw each shape through `0x22F510` (one bitmap, n triangles, straight
+  into the GIF packet; `docs/research/2026-12-10-frontend-labels.md`). The bitmap's CRC (from the clip's CRC
+  section, the game's texture-cache key) identifies a label; `MKSM_TRACE_LABELS=1` logged the English ones, and they
+  equal those OpenShao catalogued for the Xbox release (same assets), whose lists for the five languages are used.
+  A label shape is given 0 triangles and its word is queued with the font draw `0x2F5778` (text in `t0`; the third
+  argument is a grey level, or minus a packed `0xAARRGGBB` colour; vertex colours are modulated, 0x80 = full) at the
+  picture's box and fade, with a dark red-brown glow and a shadow; titles gold. Calibrated against screenshots of the
+  pictures (`MKSM_FONT_LABELS=0`): rows scale 1.17, titles 1.8. The font call can return to the dispatcher before it
+  is done (15 of a few thousand calls): host calls now resume the function until it returns.
+- **Front end, Options**: a fourth row "PC Settings" under Gameplay (the clip's star moved to it by shifting the
+  element matrix `0x4F45D0` for the star's shapes, the highlighted row dimmed); Cross opens a page with the same PC
+  rows in the menu's style ("PC Settings" title, `< value >` on the selected row, values at x 0x1A5 as the Audio
+  page's). The Options update `0x136560` is wrapped: while the row or the page has the input its pad words are
+  cleared for the call; leaving the row gives the game the Up or Down that puts its cursor on Gameplay or
+  Brightness. Cross (Square since, at the user's request: "Save and go back"; Triangle "Back without saving", in the
+  page's own footer) saved `aspect = 16:10` to a test `settings.ini` (`MKSM_SETTINGS`), Triangle restored 4:3 and
+  Deinterlace On. Not checked yet: other languages and text packs, the Kontent pages and the select screens' titles
+  in the font, a gamepad by hand.
+- The pad script's default hold is now 0.08 s (0.25 s repeated in the menus).

@@ -25,3 +25,7 @@ Thumbs.db
 desktop.ini
 Packs/
 saves/
+
+# The PC settings the game writes (src/z_settings.cpp)
+settings.ini
+settings.ini.tmp

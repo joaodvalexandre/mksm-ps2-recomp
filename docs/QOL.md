@@ -10,11 +10,21 @@ Status: **have** = exists (often only as an environment variable), **part** = a 
 Inside the game's own Options menu: resolution, quality, HD textures on or off. One settings file next to the game
 keeps the choices; the environment variables stay as overrides for testing.
 
-- [ ] **Settings menu in the game** (also reachable from the Select pause menu) - new.
-  The game's menus are tables of {text id, handler} (the pause menu at 0x4C72C8, the debug menu at 0x4C7520): an
-  entry can be added or repointed from the override module. New entries need new strings (the game's text table) or
-  a menu drawn by the port. To decide: the game's own menu style, or an overlay (the runtime already has an ImGui
-  debug panel, F1).
+- [ ] **Settings menu in the game** (also reachable from the Select pause menu) - part (2026-12-10).
+  Decided (the user, 2026-12-10): native, inside the game's own menus, in its font, so that a text pack translates
+  every word. Done: the pause menu's Game Options has seven PC rows after the game's six (scrolling six-row window);
+  the main menu's Options has a fourth row "PC Settings" opening a page of the same rows in the menu's style; both
+  apply aspect, scaling and deinterlace live, the others at the next start; Accept (pause list) or Square ("Save and
+  go back", the page) keeps the values in `settings.ini` beside the game folder (`src/z_settings.cpp`), Back or
+  Triangle ("Back without saving") restores them. The front end's label
+  pictures are drawn in the font too (`MKSM_FONT_LABELS`, below). The F2 overlay (`src/z_settings_menu.cpp`,
+  `patches/0076`) stays as a fallback with the volume row. Next: a volume row in the native pages; super-sampling and
+  progressive live by restarting the GPU backend; the Select pause menu entry (OpenShao's root rows design).
+- [x] **Menu labels in the font** (2026-12-10): every label picture of the front end (main menu, Options and its
+  pages, Kontent, the select screens' and Load Game's titles) is hidden and its word drawn in the game's font with
+  the pictures' glow, at the picture's place and fade; words are the disc's strings where it has them, port strings
+  (`label_*`) otherwise. New menu entries need no pictures. Disc languages other than English keep their pictures
+  unless a text pack is loaded.
 - [ ] **Resolution / render scale** - part. `PS2X_GS_SSAA=4 PS2X_GS_PROGRESSIVE=1` gives 2x (1280x896) at 60 fps in
   the first level; check the occasional 3-pixel vertical jump (field parity); look at more than 2x (paraLLEl-GS's
   high-resolution scanout is 2x; beyond needs work in the backend).

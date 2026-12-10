@@ -12,7 +12,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 | `PS2Recomp/` | upstream PS2Recomp, submodule pinned at the commit in `scripts/common.ps1` (`$PS2RecompCommit`) |
 | `patches/` | small patches applied on the submodule at build time, in name order (`NNNN-topic.patch`), each with a test in `ps2xTest` (the IOP's also in `ps2xIOP/tests`; `scripts\build.cmd -Tests` runs both, and `tools/vu1gen`'s `vu1n_tests`) |
 | `config/recomp.toml` | the recompiler configuration for `SLES_535.24` (`@ELF@`, `@MAP@`, `@OUT@` are filled by the build) |
-| `src/` | the game override module, copied next to the generated code: `mksm_overrides.cpp` (bindings, replacements, diagnostics), `vu1_runtime.cpp` (runs the translated VU1 programs), `vu0_runtime.cpp` (the translated VU0 microprograms), `trace_gs_dump.cpp` (`MKSM_GS_DUMP`), `z_discord_presence.cpp` (`MKSM_DISCORD_APP_ID`). The runner compiles the folder in unity batches in name order: give a new file a name that sorts after `sub_*`, or every batch shifts and the whole game recompiles |
+| `src/` | the game override module, copied next to the generated code: `mksm_overrides.cpp` (bindings, replacements, diagnostics), `vu1_runtime.cpp` (runs the translated VU1 programs), `vu0_runtime.cpp` (the translated VU0 microprograms), `trace_gs_dump.cpp` (`MKSM_GS_DUMP`), `z_discord_presence.cpp` (`MKSM_DISCORD_APP_ID`), `z_settings.cpp` (`settings.ini`), `z_settings_menu.cpp`
+  (the F2 overlay menu). The runner compiles the folder in unity batches in name order: give a new file a name that sorts after `sub_*`, or every batch shifts and the whole game recompiles |
 | `scripts/` | `build.cmd` (everything), `run.cmd` (run with a time limit) |
 | `game/` | the extracted PAL disc (git-ignored): `SLES_535.24`, `SYSTEM.CNF`, `IOP\`, the data files |
 | `docs/MKSM.md` | research log: what was tried, with what result, and the next steps |
@@ -22,6 +23,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 | `tools/save_tool.py` | inspects and repairs the save file `BESLES-53524`: `info`, `verify`, `fix-crc`, `delete <n>`, `backup` (every write makes a `.bak-<time>` copy first); tests in `tools/tests/` (`python -m unittest discover -s tools/tests`) |
 | `tools/text_pack.py` | checks a text pack (`check <pack> [--base <template>]`) and lists changed ids between two templates (`diff`); tests in `tools/tests/` (`python -m unittest discover -s tools/tests`) |
 | `src/text_pack.h` | the text pack parser (decode/encode of a value, `parseTextPack`), no Windows dependencies; included by `mksm_overrides.cpp`; tested on Linux by `tools/tests/text_pack_test.cpp` (`g++ -std=c++17 -I src tools/tests/text_pack_test.cpp`) |
+| `tools/menu_labels.py` | builds menu label pictures in the game's lettering for any text (translations, new menu entries): letters cut from an HD pack's labels (`Packs/replacements`), a fallback font for the missing ones (`Packs/fonts/Cinzel.ttf`); `glyphs`, `render`, `compare`, `sheet`; the output is game art, kept in `Packs/` (see `docs/research/2026-12-10-menu-labels-and-font.md`) |
 | `tools/return_targets.py` | lists the return addresses of calls that fall inside another function without a resume point (run after a build; fix with an entry point in `config/recomp.toml`) |
 | `tools/vif1_dump.py` | decodes a recording of raw VIF1 data (the `MKVD` format): the commands, a summary, and the UNPACKs between program launches (`--launches`) |
 | `tools/gs_dump.py` | decodes a `MKSM_GS_DUMP` recording: the uploads and the draw batches of a frame with their GS state, the mipmap state (`--mip`), the vertices of a batch (`--verts`), and as pictures the textures (`--textures`) and the buffers drawn into (`--targets`) |
@@ -84,6 +86,11 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `MKSM_VU0_IMAGE_DIR=<folder>` saves any VU0 micro memory that is not translated, to add it to `config/vu0_images.txt`.
    `MKSM_TRACE_ROOM=1` logs every room change (`[mksm-room]`: map number, area, name).
    `MKSM_TRACE_NODE_LOOP=1` guards the two bone-parent walks against a looping list (`[mksm-nodeloop]`, see `docs/MKSM.md`).
+   PC settings live in `settings.ini` beside the game folder (`MKSM_SETTINGS=<file>` names another; environment
+   variables still override it): the pause menu's Game Options has PC rows after the game's own, the main menu's
+   Options a "PC Settings" row and page (`MKSM_PC_OPTIONS=0` removes both), F2 opens the port's overlay menu
+   (`patches/0076`). The front end's label pictures are drawn as text in the game's font (`MKSM_FONT_LABELS=0` keeps
+   the pictures; `MKSM_TRACE_LABELS=1` logs each clip bitmap drawn, `[mksm-labels]`: clip, bitmap, CRC, box).
    `MKSM_HOST_PAD=0` makes the game ignore the real controller and keyboard (a pad script still presses), for test runs beside another program.
    The game's text is reworded for a PC game where it names the PS2's hardware (memory card, MEMORY CARD slot, console,
    DUALSHOCK 2); `MKSM_PC_TEXT=0` keeps the original. `MKSM_LANGUAGE=en|fr|it|de|es` picks one of the disc's text sets;

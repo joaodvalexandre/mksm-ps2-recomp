@@ -1,0 +1,99 @@
+diff --git a/ps2xRuntime/include/ps2_host_overlay.h b/ps2xRuntime/include/ps2_host_overlay.h
+new file mode 100644
+index 0000000..2d5cc0d
+--- /dev/null
++++ b/ps2xRuntime/include/ps2_host_overlay.h
+@@ -0,0 +1,31 @@
++#pragma once
++
++#include <atomic>
++
++#include "ps2_host_aspect.h"
++
++// MKSM: a game override can draw over the picture (a settings screen, a notice): the window loop calls the overlay on
++// the window's thread after the picture and the debug panel, between BeginDrawing and EndDrawing, with the window's
++// size and the rectangle the picture fills in it. The overlay draws with raylib and reads the keyboard, mouse and pads
++// itself; keeping that input from the game is the override's business.
++using Ps2HostOverlayFn = void (*)(float windowWidth, float windowHeight, const Ps2HostPictureRect &picture);
++
++inline std::atomic<Ps2HostOverlayFn> &ps2HostOverlaySlot()
++{
++    static std::atomic<Ps2HostOverlayFn> overlay{nullptr};
++    return overlay;
++}
++
++// nullptr removes the overlay.
++inline void ps2SetHostOverlay(Ps2HostOverlayFn overlay)
++{
++    ps2HostOverlaySlot().store(overlay, std::memory_order_release);
++}
++
++inline void ps2DrawHostOverlay(float windowWidth, float windowHeight, const Ps2HostPictureRect &picture)
++{
++    if (const Ps2HostOverlayFn overlay = ps2HostOverlaySlot().load(std::memory_order_acquire))
++    {
++        overlay(windowWidth, windowHeight, picture);
++    }
++}
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index c04c47d..a6d8c42 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -21,6 +21,7 @@
+ #include "ps2_picture_shots.h" // MKSM
+ #include <thread>
+ #include "ps2_host_aspect.h"
++#include "ps2_host_overlay.h" // MKSM: a game override's overlay over the picture
+ #include "ps2_iop_host.h"
+ #include "runtime/ps2_iop_clock.h" // MKSM
+ #include "Kernel/Stubs/SIF.h"      // MKSM
+@@ -2963,6 +2964,7 @@ void PS2Runtime::run()
+         {
+             m_debugUiDrawCallback(*this, m_debugUiUserData);
+         }
++        ps2DrawHostOverlay(screenWidth, screenHeight, picture); // MKSM: a game override's overlay, last
+         EndDrawing();
+ 
+         if (WindowShouldClose())
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+index 23988e3..0186dff 100644
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -13,6 +13,7 @@
+ #include "Stubs/Helpers/Support.h"
+ #include "Stubs/GS.h"
+ #include "ps2_host_aspect.h"
++#include "ps2_host_overlay.h"
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -4653,6 +4654,29 @@ void register_ps2_gs_tests()
+                      "aspect 0 fills the window");
+         });
+ 
++        // MKSM: a game override draws over the picture through ps2SetHostOverlay; the window loop calls it with the
++        // window's size and the picture's rectangle.
++        tc.Run("the host overlay is called with the window and the picture, and can be removed", [](TestCase &t)
++        {
++            static int calls = 0;
++            static float seenWidth = 0.0f, seenPictureX = 0.0f;
++            calls = 0;
++            ps2DrawHostOverlay(800.0f, 600.0f, Ps2HostPictureRect{});
++            t.Equals(calls, 0, "no overlay: nothing is called");
++            ps2SetHostOverlay([](float windowWidth, float, const Ps2HostPictureRect &picture)
++                              {
++                                  ++calls;
++                                  seenWidth = windowWidth;
++                                  seenPictureX = picture.x;
++                              });
++            ps2DrawHostOverlay(1920.0f, 1080.0f, ps2HostPictureRect(1920.0f, 1080.0f, 4.0f / 3.0f));
++            t.Equals(calls, 1, "the overlay is called once a frame");
++            t.IsTrue(seenWidth == 1920.0f && seenPictureX == 240.0f, "it gets the window's width and the picture's rectangle");
++            ps2SetHostOverlay(nullptr);
++            ps2DrawHostOverlay(1920.0f, 1080.0f, Ps2HostPictureRect{});
++            t.Equals(calls, 1, "a removed overlay is not called");
++        });
++
+         // MKSM: upstream's GPU backend (paraLLEl-GS, feature/performance-patch-1) takes the GS commands raw: the frontend
+         // hands it every GIF packet with its PATH and every register write, decodes nothing itself, and leaves SIGNAL,
+         // FINISH and LABEL to it. Its pictures come deinterlaced: the frontend's field weave leaves them alone.

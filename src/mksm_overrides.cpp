@@ -6,7 +6,9 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <cmath>
 #include <map>
+#include <mutex>
 #include <windows.h>
 #include <dbghelp.h>
 #include <tlhelp32.h>
@@ -20,6 +22,8 @@
 #include "ps2_host_aspect.h"
 #include "ps2_frame_counter.h"
 #include "text_pack.h"
+#include "settings_live.h"
+#include "settings_file.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -219,6 +223,32 @@ namespace
     constexpr PortString kPortStrings[] = {
         {"delete_title", "Delete saved game?"},
         {"delete_label", "* Delete"},
+        // the PC rows of the pause menu's Game Options (installPcOptionRows)
+        {"pc_aspect", "Aspect Ratio"},
+        {"pc_scaling", "Scaling"},
+        {"pc_deinterlace", "Deinterlace"},
+        {"pc_supersampling", "Super-sampling"},
+        {"pc_progressive", "Progressive"},
+        {"pc_skip_movies", "Skip Movies"},
+        {"pc_language", "Language"},
+        {"pc_fill_window", "Fill Window"},
+        {"pc_smooth", "Smooth"},
+        {"pc_sharp", "Sharp"},
+        {"pc_next_start", "%s (next start)"},
+        // the front end's menu labels, drawn in the font in place of their pictures (installFontLabels)
+        {"label_versus", "Versus Mode"},
+        {"label_controller", "Controller"},
+        {"label_audio", "Audio"},
+        {"label_gameplay", "Gameplay"},
+        {"label_mode", "Mode"},
+        {"label_match_time", "Vs Match Time"},
+        {"label_rounds", "Vs Rounds"},
+        {"label_concept_art", "Concept Art"},
+        {"label_character_select", "Character Select"},
+        {"label_level_select", "Level Select"},
+        {"label_pc_settings", "PC Settings"},
+        {"pc_back_no_save", "Back without saving"},
+        {"pc_save_back", "Save and go back"},
     };
     constexpr uint32_t kTextFooterSelectId = 1480u;
     constexpr uint32_t kPortKey = 0xFFFFFFFFu; // the key of the appended strings (the disc's keys are hashes)
@@ -226,8 +256,34 @@ namespace
     {
         kPortDeleteTitle,
         kPortDeleteFooter,
+        kPortPcAspect,
+        kPortPcScaling,
+        kPortPcDeinterlace,
+        kPortPcSupersampling,
+        kPortPcProgressive,
+        kPortPcSkipMovies,
+        kPortPcLanguage,
+        kPortPcFillWindow,
+        kPortPcSmooth,
+        kPortPcSharp,
+        kPortPcNextStart,
+        kPortLabelVersus,
+        kPortLabelController,
+        kPortLabelAudio,
+        kPortLabelGameplay,
+        kPortLabelMode,
+        kPortLabelMatchTime,
+        kPortLabelRounds,
+        kPortLabelConceptArt,
+        kPortLabelCharacterSelect,
+        kPortLabelLevelSelect,
+        kPortLabelPcSettings,
+        kPortPcBackNoSave,
+        kPortPcSaveBack,
         kPortTextCount
     };
+    static_assert(kPortTextCount == std::size(kPortStrings), "one id per port string");
+    void pcOptionRowsTextLoaded(uint8_t *rdram); // the Game Options rows take the port strings' ids
 
     constexpr uint32_t kLanguageAddress = 0x004E5C08u;   // the disc set in use
     constexpr uint32_t kPickLanguageAddress = 0x00227378u; // returns the disc set from the system language
@@ -367,6 +423,8 @@ namespace
         const std::string select = kTextFooterSelectId < entries.size() ? entries[kTextFooterSelectId].second : "";
         entries.emplace_back(kPortKey, g_portValues[0]);                       // kPortDeleteTitle
         entries.emplace_back(kPortKey, select + "  " + g_portValues[1]);       // kPortDeleteFooter
+        for (size_t i = kPortPcAspect; i < std::size(kPortStrings); ++i)          // the others as they are
+            entries.emplace_back(kPortKey, g_portValues[i]);
     }
 
     struct RebuiltAsset
@@ -501,6 +559,7 @@ namespace
         {
             g_deleteTitle = readU32(rdram, table + (g_portTextBase + kPortDeleteTitle) * 4u) & 0x1FFFFFFFu;
             g_deleteFooter = readU32(rdram, table + (g_portTextBase + kPortDeleteFooter) * 4u) & 0x1FFFFFFFu;
+            pcOptionRowsTextLoaded(rdram);
         }
         if (!g_textExportPath.empty())
             exportLoadedText(rdram, index);
@@ -1614,14 +1673,14 @@ namespace
     }
 
     // MKSM_PAD_SCRIPT=<seconds>:<buttons>[:<hold>],... presses pad buttons at the given times after start: a host
-    // thread sets the runtime's pad override for the hold time (0.25 s by default), and the keyboard and gamepad work
+    // thread sets the runtime's pad override for the hold time (0.08 s by default: a longer hold repeats in the menus), and the keyboard and gamepad work
     // as usual in between. Buttons are joined with '+': cross, circle, square, triangle, start, select, up, down, left,
     // right, l1, l2, r1, r2, l3, r3, and the left stick pushed all the way: lup, ldown, lleft, lright (some dialogs,
     // such as the memory card ones, move their cursor with the stick only). Example: MKSM_PAD_SCRIPT=40:cross,50:start:0.5
     struct PadPress
     {
         double at = 0.0;
-        double hold = 0.25;
+        double hold = 0.08;
         uint16_t mask = 0u;
         uint8_t lx = 0x80;
         uint8_t ly = 0x80;
@@ -1962,8 +2021,29 @@ namespace
             std::thread(placeWindowLoop, static_cast<unsigned>(monitor)).detach();
     }
 
+    PS2Runtime *g_displayRuntime = nullptr; // for the settings menu's live changes (mksm_live)
+
+    // The aspect a setting names: <w>:<h>, or 0 for "window" (the picture fills the window); -1 when it is neither.
+    float aspectOfSetting(const char *setting)
+    {
+        if (!setting || !*setting)
+            return 4.0f / 3.0f;
+        if (std::strcmp(setting, "window") == 0)
+            return 0.0f;
+        return parseAspect(setting);
+    }
+
     void configureDisplay(PS2Runtime &runtime)
     {
+        g_displayRuntime = &runtime;
+        // The 3D view follows the aspect in use from the start, 4:3 included (a scale of 1.0, the ELF's own, and the
+        // replaced test then answers as the game's), so that the settings menu can change the aspect while the game
+        // runs.
+        if (readU32(runtime.memory().getRDRAM(), kWidescreenTestAddress) == kWidescreenTestFirstWord &&
+            runtime.replaceFunction(kWidescreenTestAddress, widescreenTest))
+            std::fprintf(stderr, "[mksm-aspect] the 16:9 camera tuning applies to pictures wider than about 3:2\n");
+        std::thread(aspectLoop, &runtime).detach();
+
         const char *filter = std::getenv("MKSM_FILTER");
         if (filter && std::strcmp(filter, "nearest") == 0)
         {
@@ -1979,25 +2059,1124 @@ namespace
         const char *setting = std::getenv("MKSM_ASPECT");
         if (!setting || !*setting)
             return;
-        float aspect = 0.0f; // "window": the picture fills the window
-        if (std::strcmp(setting, "window") != 0)
+        const float aspect = aspectOfSetting(setting);
+        if (aspect < 0.0f)
         {
-            aspect = parseAspect(setting);
-            if (aspect <= 0.0f)
-            {
-                std::fprintf(stderr, "[mksm] MKSM_ASPECT=%s is not <w>:<h> or window; the picture stays 4:3\n", setting);
-                return;
-            }
+            std::fprintf(stderr, "[mksm] MKSM_ASPECT=%s is not <w>:<h> or window; the picture stays 4:3\n", setting);
+            return;
         }
         runtime.setDisplayAspect(aspect);
         std::fprintf(stderr, "[mksm] display aspect %s\n", setting);
-        const float fourThirds = 4.0f / 3.0f;
-        if (aspect != 0.0f && aspect < fourThirds + 0.001f && aspect > fourThirds - 0.001f)
-            return; // 4:3: the game's own 3D view
-        if (readU32(runtime.memory().getRDRAM(), kWidescreenTestAddress) == kWidescreenTestFirstWord &&
-            runtime.replaceFunction(kWidescreenTestAddress, widescreenTest))
-            std::fprintf(stderr, "[mksm-aspect] the 16:9 camera tuning applies to pictures wider than about 3:2\n");
-        std::thread(aspectLoop, &runtime).detach();
+    }
+
+    // PC settings as rows of the pause menu's Game Options (Select in a level, then Options; docs/QOL.md section 1,
+    // docs/research/2026-12-10-options-menu.md section 6). That list is the game's generic text menu: its descriptor
+    // (0x4C7F28) points at a row table of {text id, 0} ended by 0xFFFFFFFF (+0x54), a draw callback (+0x58) and an
+    // event callback (+0x60), and keeps the cursor at +0x6C. The six rows of the game are followed here by the PC rows
+    // (labels are port strings, so a text pack translates them): the row table is rebuilt in guest memory, the event
+    // callback is wrapped to change a PC row's value on Left/Right (events 2 and 3), keep it on Accept (4: written to
+    // settings.ini) and restore it on Back (6), and the draw callback to draw the selected PC row's value as the game
+    // draws the camera row's. The game's callbacks do nothing for rows past the sixth. The description box shows game
+    // text 0x593 + cursor (the row's own label for the first five): while it is drawn for a PC row, that entry of the
+    // text table points at the row's label. The display rows apply at once; the others at the next start.
+    // The engine's list drawing (0x1981A8: manager, descriptor) measures the rows (0x198EE0) and draws them (0x1988D8)
+    // from the descriptor's table, every row from the first: the game's lists never had more than fit. While it draws
+    // this list, the descriptor points at a table of the six rows of a window that follows the cursor, and the cursor
+    // is the one within the window.
+    constexpr uint32_t kOptionListDescriptor = 0x004C7F28u;
+    constexpr uint32_t kOptionListRows = kOptionListDescriptor + 0x54u;
+    constexpr uint32_t kOptionListCursor = kOptionListDescriptor + 0x6Cu;
+    constexpr uint32_t kOptionGameRowTable = 0x004C7EF0u;
+    constexpr uint32_t kOptionGameRows = 6u;
+    constexpr uint32_t kOptionDescriptionText = 0x593u;
+    constexpr uint32_t kDrawCenteredText = 0x002F53A0u; // (x, y, alpha, 1, text), as the camera row's value
+    constexpr uint32_t kTextOn = 1481u;
+    constexpr uint32_t kTextOff = 1482u;
+    enum : uint32_t
+    {
+        kOptionEventLeft = 2u,
+        kOptionEventRight = 3u,
+        kOptionEventAccept = 4u,
+        kOptionEventBack = 6u
+    };
+
+    struct PcChoice
+    {
+        const char *value; // as settings.ini holds it
+        const char *text;  // shown as it is (Latin-1), when no id below
+        uint32_t port;     // a port string, or kTextOn / kTextOff + 0x80000000 for the game's On and Off
+    };
+    constexpr uint32_t kGameText = 0x80000000u;
+    constexpr uint32_t kNoText = 0xFFFFFFFFu;
+
+    struct PcRow
+    {
+        const char *key;
+        uint32_t label; // port string
+        bool live;      // applies at once; otherwise at the next start
+        std::vector<PcChoice> choices;
+        size_t current = 0;
+        size_t kept = 0;  // the value of the last Accept (or of the start)
+        size_t start = 0; // the value in force since the start
+    };
+
+    std::vector<PcRow> g_pcRows;
+    uint32_t g_pcRowTable = 0;   // the rebuilt row table in guest memory
+    uint32_t g_pcValueText = 0;  // a guest buffer for the value drawn
+    GuestHook g_optionEventHook{0x001A91F0u, 0x001A9748u, 0x27BDFF60u, "the Game Options events", nullptr, 0u};
+    GuestHook g_optionDrawHook{0x001A8D20u, 0x001A9048u, 0x27BDFFA0u, "the Game Options drawing", nullptr, 0u};
+    GuestHook g_optionDescriptionHook{0x001A9048u, 0x001A91F0u, 0x27BDFF70u, "the Game Options description", nullptr,
+                                      0u};
+    GuestHook g_listDrawHook{0x001981A8u, 0x001985C0u, 0x27BDFF40u, "the menu list drawing", nullptr, 0u};
+    constexpr uint32_t kOptionVisibleRows = 6u; // as many as the game's list, which its box fits
+    uint32_t g_windowTable = 0;   // the rows of the window, in guest memory
+    uint32_t g_windowStart = 0;   // the first row of the window
+    bool g_windowDrawn = false;   // the descriptor points at the window
+    uint32_t g_windowSavedCursor = 0;
+    uint32_t g_windowSavedVisible = 0;
+    constexpr uint32_t kOptionListVisible = kOptionListDescriptor + 0x64u; // the rows the drawing places
+    uint32_t g_descriptionSwap = 0;     // the text table entry pointed at a PC row's label, 0 when none
+    uint32_t g_descriptionOriginal = 0; // its value before
+
+    void buildPcRows()
+    {
+        g_pcRows = {
+            {"display.aspect", kPortPcAspect, true,
+             {{"4:3", "4:3", kNoText}, {"16:10", "16:10", kNoText}, {"16:9", "16:9", kNoText}, {"21:9", "21:9", kNoText},
+              {"window", nullptr, kPortPcFillWindow}}},
+            {"display.filter", kPortPcScaling, true, {{"bilinear", nullptr, kPortPcSmooth}, {"nearest", nullptr, kPortPcSharp}}},
+            {"display.deinterlace", kPortPcDeinterlace, true, {{"1", nullptr, kGameText | kTextOn}, {"0", nullptr, kGameText | kTextOff}}},
+            {"display.supersampling", kPortPcSupersampling, false,
+             {{"1", nullptr, kGameText | kTextOff}, {"2", "2x", kNoText}, {"4", "4x", kNoText}, {"8", "8x", kNoText}, {"16", "16x", kNoText}}},
+            {"display.progressive", kPortPcProgressive, false, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
+            {"game.skip_movies", kPortPcSkipMovies, false, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
+            {"game.language", kPortPcLanguage, false,
+             {{"en", "English", kNoText}, {"fr", "Fran\xE7" "ais", kNoText}, {"it", "Italiano", kNoText},
+              {"de", "Deutsch", kNoText}, {"es", "Espa\xF1ol", kNoText}}},
+        };
+        for (PcRow &row : g_pcRows)
+        {
+            const std::string value = mksm_settings::value(row.key);
+            bool found = false;
+            for (size_t i = 0; i < row.choices.size() && !found; ++i)
+                if (value == row.choices[i].value)
+                    row.current = i, found = true;
+            if (!found && !value.empty())
+            {
+                // a value set by hand (another aspect, a text pack) keeps its place; its text must outlive the rows
+                static std::vector<std::unique_ptr<std::string>> kept;
+                kept.push_back(std::make_unique<std::string>(value));
+                row.choices.push_back({kept.back()->c_str(), kept.back()->c_str(), kNoText});
+                row.current = row.choices.size() - 1u;
+            }
+            row.kept = row.start = row.current;
+        }
+    }
+
+    // The text of a game or port string id, as loaded (Latin-1)
+    std::string gameText(uint8_t *rdram, uint32_t id)
+    {
+        const uint32_t table = readU32(rdram, kTextTablePointer) & 0x1FFFFFFFu;
+        if (table == 0u || id >= readU32(rdram, kTextCount))
+            return {};
+        const uint32_t text = readU32(rdram, table + id * 4u) & 0x1FFFFFFFu;
+        if (text == 0u || text >= PS2_RAM_SIZE)
+            return {};
+        const char *start = reinterpret_cast<const char *>(rdram + text);
+        return std::string(start, strnlen(start, PS2_RAM_SIZE - text));
+    }
+
+    std::string pcValueText(uint8_t *rdram, const PcRow &row)
+    {
+        const PcChoice &choice = row.choices[row.current];
+        std::string text;
+        if (choice.port == kNoText)
+            text = choice.text;
+        else if (choice.port & kGameText)
+            text = gameText(rdram, choice.port & ~kGameText);
+        else if (g_portTextBase != 0u)
+            text = gameText(rdram, g_portTextBase + choice.port);
+        if (!row.live && row.current != row.start && g_portTextBase != 0u)
+        {
+            const std::string format = gameText(rdram, g_portTextBase + kPortPcNextStart);
+            const size_t at = format.find("%s");
+            if (at != std::string::npos)
+                text = format.substr(0, at) + text + format.substr(at + 2u);
+        }
+        return text;
+    }
+
+    void applyPcRow(const PcRow &row)
+    {
+        const std::string value = row.choices[row.current].value;
+        mksm_settings::setValue(row.key, value);
+        if (!row.live)
+            return;
+        const std::string key = row.key;
+        if (key == "display.aspect")
+            mksm_live::applyAspect(value);
+        else if (key == "display.filter")
+            mksm_live::applyFilter(value);
+        else if (key == "display.deinterlace")
+            mksm_live::applyDeinterlace(value);
+    }
+
+    void pcOptionRowsTextLoaded(uint8_t *rdram)
+    {
+        if (g_pcRowTable == 0u)
+            return;
+        for (size_t i = 0; i < g_pcRows.size(); ++i)
+            writeU32(rdram, g_pcRowTable + (kOptionGameRows + i) * 8u, g_portTextBase + g_pcRows[i].label);
+    }
+
+    PcRow *selectedPcRow(uint8_t *rdram)
+    {
+        const uint32_t cursor = readU32(rdram, kOptionListCursor);
+        if (cursor < kOptionGameRows || cursor - kOptionGameRows >= g_pcRows.size())
+            return nullptr;
+        return &g_pcRows[cursor - kOptionGameRows];
+    }
+
+    void stepPcRow(PcRow &row, bool forward)
+    {
+        const size_t count = row.choices.size();
+        row.current = forward ? (row.current + 1u) % count : (row.current + count - 1u) % count;
+        applyPcRow(row);
+    }
+
+    void acceptPcRows()
+    {
+        bool changed = false;
+        for (PcRow &row : g_pcRows)
+        {
+            changed = changed || row.current != row.kept;
+            row.kept = row.current;
+        }
+        if (changed)
+            std::fprintf(stderr, "[mksm] PC settings %s %s\n", mksm_settings::save() ? "saved to" : "could not be saved to",
+                         mksm_settings::path().string().c_str());
+    }
+
+    void revertPcRows()
+    {
+        for (PcRow &row : g_pcRows)
+            if (row.current != row.kept)
+            {
+                row.current = row.kept;
+                applyPcRow(row);
+            }
+    }
+
+    void optionEventBefore(uint8_t *rdram, R5900Context *ctx)
+    {
+        const uint32_t event = getRegU32(ctx, 5);
+        if (event == kOptionEventLeft || event == kOptionEventRight)
+        {
+            if (PcRow *row = selectedPcRow(rdram))
+                stepPcRow(*row, event == kOptionEventRight);
+        }
+        else if (event == kOptionEventAccept)
+            acceptPcRows();
+        else if (event == kOptionEventBack)
+            revertPcRows();
+    }
+
+    void optionEventAfter(uint8_t *, R5900Context *) {}
+
+    // Calls a game function from host code at a point where the game's state is that of a call (after a wrapped
+    // function returned): arguments in a0-a3 and t0, the return address a word no code is at; the registers are restored
+    // afterwards. For short leaf-like work (drawing a string), which does not reach a scheduler checkpoint.
+    void callGameFunction(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t address,
+                          std::initializer_list<uint32_t> arguments)
+    {
+        const PS2Runtime::RecompiledFunction function = runtime->lookupFunction(address);
+        if (!function)
+            return;
+        const R5900Context saved = *ctx;
+        static const int kArgumentRegisters[] = {4, 5, 6, 7, 8};
+        size_t i = 0;
+        for (uint32_t argument : arguments)
+            if (i < std::size(kArgumentRegisters))
+                ctx->r[kArgumentRegisters[i++]] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(argument)));
+        constexpr uint32_t kReturnMark = 0x00000008u; // inside the kernel's first words: no game code returns there
+        ctx->r[31] = _mm_set_epi64x(0, kReturnMark);
+        ctx->pc = address;
+        function(rdram, ctx, runtime);
+        if (ctx->pc != kReturnMark)
+            std::fprintf(stderr, "[mksm] a call to 0x%08X from host code stopped at 0x%08X\n", address, ctx->pc);
+        *ctx = saved;
+    }
+
+    uint32_t callGameFunctionF(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t address,
+                               std::initializer_list<uint32_t> arguments, float f12 = 0.0f, float f13 = 0.0f)
+    {
+        const PS2Runtime::RecompiledFunction function = runtime ? runtime->lookupFunction(address) : nullptr;
+        if (!function)
+            return 0u;
+        const R5900Context saved = *ctx;
+        static const int kArgumentRegisters[] = {4, 5, 6, 7, 8};
+        size_t i = 0;
+        for (uint32_t argument : arguments)
+            if (i < std::size(kArgumentRegisters))
+                ctx->r[kArgumentRegisters[i++]] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(argument)));
+        ctx->f[12] = f12;
+        ctx->f[13] = f13;
+        constexpr uint32_t kReturnMark = 0x00000008u;
+        ctx->r[31] = _mm_set_epi64x(0, kReturnMark);
+        ctx->pc = address;
+        function(rdram, ctx, runtime);
+        // the generated code can return to the dispatcher before the function is done (at a call it does not make
+        // directly): resume it where it stopped, as the runtime's own loop does
+        for (int resumes = 0; ctx->pc != kReturnMark && resumes < 4096; ++resumes)
+        {
+            const PS2Runtime::RecompiledFunction next = runtime->lookupFunction(ctx->pc);
+            if (!next)
+                break;
+            next(rdram, ctx, runtime);
+        }
+        if (ctx->pc != kReturnMark)
+            std::fprintf(stderr, "[mksm] a call to 0x%08X from host code stopped at 0x%08X\n", address, ctx->pc);
+        const uint32_t result = getRegU32(ctx, 2);
+        *ctx = saved;
+        return result;
+    }
+
+    void optionDrawBefore(uint8_t *, R5900Context *) {}
+
+    void listDrawBefore(uint8_t *rdram, R5900Context *ctx)
+    {
+        const uint32_t descriptor = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+        if (descriptor != kOptionListDescriptor || g_pcRowTable == 0u || g_windowTable == 0u ||
+            readU32(rdram, kOptionListRows) != g_pcRowTable)
+            return;
+        const uint32_t rows = kOptionGameRows + static_cast<uint32_t>(g_pcRows.size());
+        const uint32_t cursor = std::min(readU32(rdram, kOptionListCursor), rows - 1u);
+        if (cursor < g_windowStart)
+            g_windowStart = cursor;
+        else if (cursor >= g_windowStart + kOptionVisibleRows)
+            g_windowStart = cursor + 1u - kOptionVisibleRows;
+        g_windowStart = std::min(g_windowStart, rows - kOptionVisibleRows);
+        std::memcpy(rdram + g_windowTable, rdram + g_pcRowTable + g_windowStart * 8u, kOptionVisibleRows * 8u);
+        writeU32(rdram, g_windowTable + kOptionVisibleRows * 8u, 0xFFFFFFFFu);
+        writeU32(rdram, g_windowTable + kOptionVisibleRows * 8u + 4u, 0u);
+        writeU32(rdram, kOptionListRows, g_windowTable);
+        g_windowSavedCursor = readU32(rdram, kOptionListCursor);
+        writeU32(rdram, kOptionListCursor, cursor - g_windowStart);
+        g_windowSavedVisible = readU32(rdram, kOptionListVisible);
+        writeU32(rdram, kOptionListVisible, kOptionVisibleRows); // the window's rows, from its first
+        g_windowDrawn = true;
+    }
+
+    void listDrawAfter(uint8_t *rdram, R5900Context *)
+    {
+        if (g_windowDrawn)
+        {
+            writeU32(rdram, kOptionListRows, g_pcRowTable);
+            writeU32(rdram, kOptionListCursor, g_windowSavedCursor);
+            writeU32(rdram, kOptionListVisible, g_windowSavedVisible);
+            g_windowDrawn = false;
+        }
+    }
+
+    void optionDrawAfter(uint8_t *rdram, R5900Context *ctx)
+    {
+        const PcRow *row = selectedPcRow(rdram);
+        if (!row || g_pcValueText == 0u)
+            return;
+        std::string text = pcValueText(rdram, *row);
+        text.resize(std::min<size_t>(text.size(), 63u));
+        std::memcpy(rdram + g_pcValueText, text.c_str(), text.size() + 1u);
+        callGameFunction(rdram, ctx, g_displayRuntime, kDrawCenteredText, {0x140u, 0x12Cu, 0x7Fu, 1u, g_pcValueText});
+    }
+
+    void optionDescriptionBefore(uint8_t *rdram, R5900Context *)
+    {
+        const PcRow *row = selectedPcRow(rdram);
+        const uint32_t table = readU32(rdram, kTextTablePointer) & 0x1FFFFFFFu;
+        if (!row || table == 0u || g_portTextBase == 0u)
+            return;
+        const uint32_t cursor = readU32(rdram, kOptionListCursor);
+        const uint32_t id = kOptionDescriptionText + cursor;
+        if (id >= readU32(rdram, kTextCount))
+            return;
+        g_descriptionSwap = table + id * 4u;
+        g_descriptionOriginal = readU32(rdram, g_descriptionSwap);
+        writeU32(rdram, g_descriptionSwap, readU32(rdram, table + (g_portTextBase + row->label) * 4u));
+    }
+
+    void optionDescriptionAfter(uint8_t *rdram, R5900Context *)
+    {
+        if (g_descriptionSwap != 0u)
+        {
+            writeU32(rdram, g_descriptionSwap, g_descriptionOriginal);
+            g_descriptionSwap = 0u;
+        }
+    }
+
+    void installPcOptionRows(PS2Runtime &runtime)
+    {
+        if (const char *setting = std::getenv("MKSM_PC_OPTIONS"); setting && std::strcmp(setting, "0") == 0)
+            return;
+        uint8_t *rdram = runtime.memory().getRDRAM();
+        if (readU32(rdram, kOptionListRows) != kOptionGameRowTable || readU32(rdram, kOptionGameRowTable) != 0x593u ||
+            readU32(rdram, kOptionGameRowTable + kOptionGameRows * 8u) != 0xFFFFFFFFu)
+        {
+            std::fprintf(stderr, "[mksm] the Game Options list is not as expected; no PC rows\n");
+            return;
+        }
+        buildPcRows();
+        const uint32_t rows = kOptionGameRows + static_cast<uint32_t>(g_pcRows.size());
+        g_pcRowTable = runtime.guestMalloc(rows * 8u + 8u, 16u);
+        g_pcValueText = runtime.guestMalloc(64u, 16u);
+        g_windowTable = runtime.guestMalloc(kOptionVisibleRows * 8u + 8u, 16u);
+        if (g_pcRowTable == 0u || g_pcValueText == 0u || g_windowTable == 0u)
+        {
+            std::fprintf(stderr, "[mksm] no guest memory for the PC rows of the Game Options\n");
+            return;
+        }
+        std::memcpy(rdram + g_pcRowTable, rdram + kOptionGameRowTable, kOptionGameRows * 8u);
+        for (uint32_t i = kOptionGameRows; i < rows; ++i)
+        {
+            writeU32(rdram, g_pcRowTable + i * 8u, 0x593u); // until the port strings have ids
+            writeU32(rdram, g_pcRowTable + i * 8u + 4u, 0u);
+        }
+        writeU32(rdram, g_pcRowTable + rows * 8u, 0xFFFFFFFFu);
+        writeU32(rdram, g_pcRowTable + rows * 8u + 4u, 0u);
+        if (!installGuestHook(runtime, g_optionEventHook,
+                              hookedCall<optionEventBefore, optionEventAfter, &g_optionEventHook>) ||
+            !installGuestHook(runtime, g_optionDrawHook, hookedCall<optionDrawBefore, optionDrawAfter, &g_optionDrawHook>) ||
+            !installGuestHook(runtime, g_optionDescriptionHook,
+                              hookedCall<optionDescriptionBefore, optionDescriptionAfter, &g_optionDescriptionHook>) ||
+            !installGuestHook(runtime, g_listDrawHook, hookedCall<listDrawBefore, listDrawAfter, &g_listDrawHook>))
+            return;
+        writeU32(rdram, kOptionListRows, g_pcRowTable);
+        std::fprintf(stderr, "[mksm] Game Options: %zu PC rows after the game's six\n", g_pcRows.size());
+    }
+
+    // MKSM_TRACE_LABELS=1: the front end's Flash clips draw every shape through 0x22F510 (one bitmap, n triangles,
+    // straight into the GIF packet; see docs/research/2026-12-10-frontend-labels.md). Logs each bitmap the first time
+    // it is drawn, and again the first time it is drawn fully opaque: the clip id, the bitmap id, the bitmap's CRC
+    // (the game's texture-cache key, from the clip's CRC section), the box in frame pixels and the colour.
+    constexpr uint32_t kShapeDraw = 0x0022F510u;
+    constexpr uint32_t kShapeMatrix = 0x004F45D0u;     // 6 floats: element matrix x stage fit
+    constexpr uint32_t kShapeColourMul = 0x004F45E8u;  // {mulR, addR, mulG, addG, mulB, addB, mulA, addA}
+    float g_labelScale = 1.17f, g_labelTitleScale = 1.8f, g_labelNudgeY = -6.5f, g_labelTitleNudgeY = -12.0f; // MKSM_LABEL_TUNE
+    GuestHook g_shapeDrawHook{kShapeDraw, 0x0022FF50u, 0x27BDFF00u, "the clip shape drawing", nullptr, 0u};
+
+    float readF32(const uint8_t *rdram, uint32_t address)
+    {
+        const uint32_t bits = readU32(rdram, address);
+        float value;
+        std::memcpy(&value, &bits, sizeof(value));
+        return value;
+    }
+
+    struct ClipShape
+    {
+        uint32_t clip = 0, bitmap = 0, crc = 0;
+        bool valid = false;
+        float left = 0, top = 0, right = 0, bottom = 0;
+        unsigned alpha = 0; // 0..255 after the colour transform
+        uint32_t rgba = 0;
+    };
+
+    ClipShape readClipShape(const uint8_t *rdram, const R5900Context *ctx)
+    {
+        ClipShape shape;
+        const uint32_t player = getRegU32(ctx, 16);
+        const uint32_t vertices = getRegU32(ctx, 4);
+        const uint32_t uv = getRegU32(ctx, 7);
+        const int32_t triangles = static_cast<int32_t>(getRegU32(ctx, 8));
+        if (triangles <= 0 || triangles > 4096 || player < 0x100000u || player >= 0x2000000u || uv < 0x100004u ||
+            uv >= 0x2000000u)
+            return shape;
+        shape.clip = readU32(rdram, player + 0x1Cu);
+        shape.bitmap = readU32(rdram, uv - 4u);
+        const uint32_t library = readU32(rdram, player + 0x2E8u);
+        if (library >= 0x100000u && library < 0x2000000u)
+        {
+            const uint32_t count = readU32(rdram, library + 8u);
+            const uint32_t entries = readU32(rdram, library + 0xCu);
+            const uint32_t entry = shape.bitmap + 4u;
+            if (entry >= 4u && entry < count && entries >= 0x100000u && entries < 0x2000000u)
+                shape.crc = readU32(rdram, entries + entry * 16u + 0xCu);
+        }
+        float m[6];
+        for (int i = 0; i < 6; ++i)
+            m[i] = readF32(rdram, kShapeMatrix + i * 4u);
+        float left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+        for (int32_t v = 0; v < triangles * 3; ++v)
+        {
+            const float x = static_cast<float>(static_cast<int32_t>(readU32(rdram, vertices + v * 8u)));
+            const float y = static_cast<float>(static_cast<int32_t>(readU32(rdram, vertices + v * 8u + 4u)));
+            const float X = (m[0] * x + m[1] * y + m[2]) / 20.0f, Y = (m[3] * x + m[4] * y + m[5]) / 20.0f;
+            left = std::min(left, X), right = std::max(right, X), top = std::min(top, Y), bottom = std::max(bottom, Y);
+        }
+        if (!std::isfinite(left + top + right + bottom))
+            return shape;
+        shape.left = left, shape.top = top, shape.right = right, shape.bottom = bottom;
+        shape.rgba = readU32(rdram, getRegU32(ctx, 5));
+        const float a = static_cast<float>(shape.rgba >> 24) * readF32(rdram, kShapeColourMul + 24u) +
+                        readF32(rdram, kShapeColourMul + 28u);
+        shape.alpha = static_cast<unsigned>(std::clamp(a, 0.0f, 255.0f));
+        shape.valid = true;
+        return shape;
+    }
+
+    // The menu labels in the font: each label picture of the front end's clips is recognised by its bitmap's CRC (one
+    // per language: the clips are localized), not drawn, and its word is queued in the game's font instead, at the
+    // picture's box and with its fade, with a soft red halo and a shadow as the pictures have; titles are gold. The
+    // words are the disc's own strings where it has the same word (the main menu's rows, the Audio rows, ...) and port
+    // strings (label_*) for the others, so a text pack translates them all; with a disc set other than English and no
+    // pack the pictures stay (they are translated already). The CRCs are the same as those of the game's Xbox release, which OpenShao (an Xbox recompilation
+    // of the game) catalogued for all five languages; the English ones were checked here with MKSM_TRACE_LABELS.
+    // MKSM_FONT_LABELS=0 keeps the pictures.
+    struct MenuLabel
+    {
+        uint32_t crc;
+        uint32_t text; // the word: a disc text id, or a port string
+        bool game;     // text is a disc text id
+        bool title;    // gold, larger
+    };
+    constexpr MenuLabel kMenuLabels[] = {
+        {0xD760EEC1u, 1436u, true, false},
+        {0x7402188Au, 1436u, true, false},
+        {0x8066004Fu, 1436u, true, false},
+        {0x68ECE04Eu, 1436u, true, false},
+        {0x37F34776u, 1436u, true, false},
+        {0x1C583DCEu, 1437u, true, false},
+        {0x43219FDFu, 1437u, true, false},
+        {0xFA996EADu, kPortLabelVersus, false, false},
+        {0x391182DCu, kPortLabelVersus, false, false},
+        {0x01F330A4u, kPortLabelVersus, false, false},
+        {0x970C4DC2u, kPortLabelVersus, false, false},
+        {0x7BDAED3Du, kPortLabelVersus, false, false},
+        {0xAF16F1ABu, 1438u, true, false},
+        {0x89C36E5Fu, 1438u, true, false},
+        {0x4E014705u, 1438u, true, false},
+        {0x94DAB74Cu, 1438u, true, false},
+        {0x5EC71291u, 1438u, true, false},
+        {0x6D70E55Eu, 1439u, true, false},
+        {0x4238BA41u, 1439u, true, false},
+        {0x3B242351u, 1439u, true, false},
+        {0x4FA3AF02u, 1439u, true, false},
+        {0xF063C950u, 1440u, true, false},
+        {0xCED20CEDu, 1440u, true, false},
+        {0x02BDA339u, 1440u, true, false},
+        {0x875951BEu, 1440u, true, false},
+        {0xCA9D96F6u, 1440u, true, false},
+        {0x2CC0BFA5u, 1431u, true, false},
+        {0xD2FE5024u, 1431u, true, false},
+        {0xC9E8E609u, 1431u, true, false},
+        {0xC8163E1Eu, 1431u, true, false},
+        {0xEC4946DBu, 1431u, true, false},
+        {0x6DB17E79u, kPortLabelController, false, false},
+        {0x3F7E1B8Bu, kPortLabelController, false, false},
+        {0xE2D47A9Cu, kPortLabelController, false, false},
+        {0xD78B2BAFu, kPortLabelAudio, false, false},
+        {0xB341BB40u, kPortLabelGameplay, false, false},
+        {0x6ECB1645u, kPortLabelGameplay, false, false},
+        {0xC70C96CEu, kPortLabelGameplay, false, false},
+        {0x000FFAE9u, kPortLabelGameplay, false, false},
+        {0xFB75A7ECu, kPortLabelGameplay, false, false},
+        {0xC7AE190Cu, 1439u, true, true},
+        {0x9A215138u, 1439u, true, true},
+        {0x4B5C6182u, 1439u, true, true},
+        {0x3229F592u, 1439u, true, true},
+        {0x8D55F342u, kPortLabelMode, false, false},
+        {0xF34F6A1Eu, kPortLabelMode, false, false},
+        {0xACD8D248u, kPortLabelMode, false, false},
+        {0xE205E22Fu, kPortLabelMode, false, false},
+        {0x64E46E7Eu, kPortLabelAudio, false, true},
+        {0x29B6A038u, 1429u, true, false},
+        {0xAD3CB06Bu, 1429u, true, false},
+        {0x5C05B98Fu, 1429u, true, false},
+        {0x0CD2F8DAu, 1429u, true, false},
+        {0x514024F7u, 1429u, true, false},
+        {0x3973BDEDu, 1428u, true, false},
+        {0x5DDC7818u, 1428u, true, false},
+        {0x28AE1EC7u, 1428u, true, false},
+        {0x2F665D59u, 1428u, true, false},
+        {0xF7F057F3u, 1428u, true, false},
+        {0xF7900E18u, 1427u, true, false},
+        {0x6FF01755u, 1427u, true, false},
+        {0x36925D79u, 1427u, true, false},
+        {0xB3DB17D3u, 1427u, true, false},
+        {0xC3BE01F7u, 1427u, true, false},
+        {0xDA6ACBC4u, kPortLabelGameplay, false, true},
+        {0xF0E02B7Eu, kPortLabelGameplay, false, true},
+        {0x149F33AFu, kPortLabelGameplay, false, true},
+        {0xEA3522ADu, kPortLabelGameplay, false, true},
+        {0x25875423u, kPortLabelGameplay, false, true},
+        {0x1768A9E3u, 1492u, true, false},
+        {0x74A8115Fu, 1492u, true, false},
+        {0x271C51DAu, 1492u, true, false},
+        {0xA2A2CD19u, 1492u, true, false},
+        {0x2FB14607u, 1492u, true, false},
+        {0x30F2B293u, kPortLabelMatchTime, false, false},
+        {0x849643CDu, kPortLabelMatchTime, false, false},
+        {0x362E6F2Du, kPortLabelMatchTime, false, false},
+        {0xFD603CBAu, kPortLabelMatchTime, false, false},
+        {0xAAB38482u, kPortLabelMatchTime, false, false},
+        {0xA8F464B5u, kPortLabelRounds, false, false},
+        {0x3E05E04Eu, kPortLabelRounds, false, false},
+        {0x3E07543Eu, kPortLabelRounds, false, false},
+        {0xBD345FC0u, kPortLabelRounds, false, false},
+        {0xF6A84A88u, kPortLabelRounds, false, false},
+        {0x71A6F7C9u, 1512u, true, false},
+        {0xC8429457u, 1512u, true, false},
+        {0x20738434u, 1512u, true, false},
+        {0x67CA72CFu, 1512u, true, false},
+        {0xE9D0E703u, 1512u, true, false},
+        {0x521BAF35u, 1510u, true, false},
+        {0xA1909599u, 1510u, true, false},
+        {0x860C2580u, 1510u, true, false},
+        {0x87FEDFB2u, 1510u, true, false},
+        {0x86B4BBACu, 1509u, true, false},
+        {0x90F0948Fu, 1509u, true, false},
+        {0x26E44BCAu, 1509u, true, false},
+        {0x87CBF81Du, 1509u, true, false},
+        {0x7E6E7624u, 1509u, true, false},
+        {0x534AAC71u, kPortLabelConceptArt, false, false},
+        {0x3C5EFE0Eu, kPortLabelConceptArt, false, false},
+        {0x04B878F5u, kPortLabelConceptArt, false, false},
+        {0x80B1D0C8u, kPortLabelConceptArt, false, false},
+        {0xA7BF0582u, kPortLabelConceptArt, false, false},
+        {0xC093E14Au, 1507u, true, false},
+        {0x21547B3Du, 1507u, true, false},
+        {0xDD1CC55Bu, 1507u, true, false},
+        {0x4678F5BFu, 1507u, true, false},
+        {0xA7BE574Au, 1440u, true, true},
+        {0xCB309BAFu, 1440u, true, true},
+        {0x61294267u, 1440u, true, true},
+        {0x589B23B0u, 1440u, true, true},
+        {0x841D66DDu, 1440u, true, true},
+        {0x36C56E9Du, kPortLabelCharacterSelect, false, true},
+        {0xB93C5700u, kPortLabelCharacterSelect, false, true},
+        {0x01B10FB6u, kPortLabelCharacterSelect, false, true},
+        {0xF69EA3C7u, kPortLabelCharacterSelect, false, true},
+        {0x109641AAu, kPortLabelCharacterSelect, false, true},
+        {0x86ABCE30u, kPortLabelLevelSelect, false, true},
+        {0x18CCA08Du, kPortLabelLevelSelect, false, true},
+        {0xD68317BDu, kPortLabelLevelSelect, false, true},
+        {0xF0B9B9A1u, kPortLabelLevelSelect, false, true},
+        {0xB447C0FBu, kPortLabelLevelSelect, false, true},
+        {0x0D41E9C5u, 1438u, true, true},
+        {0xDD2C827Du, 1438u, true, true},
+        {0x4F74CB0Eu, 1438u, true, true},
+        {0xAAEA16E1u, 1438u, true, true},
+        {0xC8BCDE15u, 1438u, true, true},
+    };
+    constexpr uint32_t kFontDraw = 0x002F5778u;    // (x, y, colour, flags, t0 text, f12 scale x, f13 scale y), queued
+    constexpr uint32_t kFontMeasure = 0x002F5F90u; // (text, flags): width in pixels at scale 1
+    constexpr uint32_t kFontFlags = 2u;            // the font of the front end's values (Options overlay)
+    bool g_fontLabels = false;
+    bool g_traceLabels = false;
+    uint32_t g_labelText = 0;       // a guest ring of string slots for the font queue
+    uint32_t g_labelTextSlot = 0;
+    constexpr uint32_t kLabelTextSlots = 256u, kLabelTextSlotSize = 96u;
+
+    std::mutex g_labelTraceMutex;
+    std::map<uint64_t, unsigned> g_labelTraceSeen; // key (clip, bitmap, crc) -> 1 seen, 2 seen opaque
+
+    const MenuLabel *findMenuLabel(uint32_t crc)
+    {
+        for (const MenuLabel &label : kMenuLabels)
+            if (label.crc == crc)
+                return &label;
+        return nullptr;
+    }
+
+    uint32_t labelString(uint8_t *rdram, const std::string &text)
+    {
+        if (g_labelText == 0u || text.empty())
+            return 0u;
+        const uint32_t slot = g_labelText + (g_labelTextSlot++ % kLabelTextSlots) * kLabelTextSlotSize;
+        const size_t length = std::min<size_t>(text.size(), kLabelTextSlotSize - 1u);
+        std::memcpy(rdram + slot, text.data(), length);
+        rdram[slot + length] = 0;
+        return slot;
+    }
+
+    // One string in the font at (left, top) in frame pixels: the font centres on x, so x is moved by half the width.
+    void fontText(uint8_t *rdram, R5900Context *ctx, const std::string &text, float left, float top, float scale,
+                  uint32_t rgb, unsigned alpha)
+    {
+        if (alpha == 0u)
+            return;
+        const uint32_t string = labelString(rdram, text);
+        if (string == 0u)
+            return;
+        const uint32_t width = callGameFunctionF(rdram, ctx, g_displayRuntime, kFontMeasure, {string, kFontFlags});
+        const float centre = left + static_cast<float>(static_cast<int32_t>(width)) * scale * 0.5f;
+        const uint32_t colour = (std::min(alpha, 128u) << 24) | (rgb & 0xFFFFFFu);
+        callGameFunctionF(rdram, ctx, g_displayRuntime, kFontDraw,
+                          {static_cast<uint32_t>(std::lround(centre)), static_cast<uint32_t>(std::lround(top)),
+                           static_cast<uint32_t>(-static_cast<int32_t>(colour)), kFontFlags, string},
+                          scale, scale);
+    }
+
+    // A word in the style of the label pictures, for a picture box (left, top, height) in frame pixels.
+    void drawLabelText(uint8_t *rdram, R5900Context *ctx, std::string text, float boxLeft, float boxTop, float boxHeight,
+                       bool title, unsigned alpha)
+    {
+        while (!text.empty() && text.back() == ' ')
+            text.pop_back();
+        const float k = boxHeight / 60.0f; // the label bitmaps are 60 pixels high
+        // the pictures' words: rows from 4.5 px in, capitals 20 px high from 8 px down; titles 26 px from 5 px down
+        const float left = boxLeft + (title ? 5.0f : 4.5f) * k;
+        const float top = boxTop + (title ? 5.0f + g_labelTitleNudgeY : 8.0f + g_labelNudgeY) * k;
+        const float scale = (title ? g_labelTitleScale : g_labelScale) * k;
+        const unsigned a = std::min(alpha, 128u);
+        // the pictures' glow: dark red-brown, wide and faint outside, denser near the letters (font colours: 0x80 is
+        // full intensity, the glyphs are modulated by them)
+        for (const auto &offset : {std::pair{-2.0f, -2.0f}, std::pair{2.0f, -2.0f}, std::pair{-2.0f, 2.0f},
+                                   std::pair{2.0f, 2.0f}})
+            fontText(rdram, ctx, text, left + offset.first * k, top + offset.second * k, scale, 0x100806u, a / 5u);
+        for (const auto &offset : {std::pair{-1.0f, 0.0f}, std::pair{1.0f, 0.0f}, std::pair{0.0f, -1.0f},
+                                   std::pair{0.0f, 1.0f}})
+            fontText(rdram, ctx, text, left + offset.first * k, top + offset.second * k, scale, 0x2A1814u,
+                     a * 45u / 100u);
+        fontText(rdram, ctx, text, left, top, scale, title ? 0x766624u : 0x7C7C7Du, a * 9u / 10u);
+    }
+
+    std::string menuLabelText(uint8_t *rdram, const MenuLabel &label)
+    {
+        if (g_portTextBase == 0u)
+            return {};
+        return gameText(rdram, label.game ? label.text : g_portTextBase + label.text);
+    }
+
+    // PC Settings in the front end's Options (the screen object 0x5CA5B8, update 0x136560, page 3 = its top page with
+    // Brightness, Audio and Gameplay; docs/research/2026-12-10-options-menu.md): a fourth row "PC Settings" under
+    // Gameplay, drawn in the font one row step below it, with the clip's star and highlight moved onto it and the other
+    // rows dimmed as the game dims them; Cross on it opens a page of the PC rows (those of the pause list), drawn in
+    // the font where the top page's rows are, under the title "PC Settings". Left and Right change a value (applied
+    // at once where it can be), Square keeps the values (settings.ini) and goes back, Triangle restores them and goes
+    // back; the page's footer says so (the Options overlay 0x135F88, which draws the footer, is skipped meanwhile).
+    // The game's update sees no input while the row or the page has it (its pad words are cleared for the call), and
+    // is given the press that puts its own cursor back on Gameplay or Brightness when the row is left.
+    constexpr uint32_t kOptionsScreen = 0x005CA5B8u;
+    constexpr uint32_t kOptionsTopPage = 3u;
+    constexpr uint32_t kSoundMove = 0x0052AD00u, kSoundAccept = 0x0052ACF8u, kSoundBack = 0x0052ACFCu;
+    constexpr uint32_t kPadUp = 0x1000u, kPadRight = 0x2000u, kPadDown = 0x4000u, kPadLeft = 0x8000u;
+    constexpr uint32_t kPadTriangle = 0x10u, kPadCross = 0x40u, kPadSquare = 0x80u;
+    constexpr uint32_t kFooterGlyph = 0x002F5188u; // (x, y, grey, flags, t0 text): a button glyph of the footer
+    constexpr uint32_t kFooterText = 0x002F6638u;  // (x, y, grey, flags, t0 text, f12, f13): its word, from x
+    constexpr uint32_t kPalFlag = 0x004E5CACu;
+    GuestHook g_screenRenderHook{0x00377EB8u, 0x00377F80u, 0x27BDFFC0u, "the front-end screen render", nullptr, 0u};
+    GuestHook g_optionsUpdateHook{0x00136560u, 0x001374B0u, 0x27BDFEF0u, "the front-end Options update", nullptr, 0u};
+    GuestHook g_optionsOverlayHook{0x00135F88u, 0x00136560u, 0x27BDFF60u, "the front-end Options overlay", nullptr, 0u};
+    constexpr uint32_t kStarCrcs[] = {0x54811410u, 0x00017E4Au}; // the highlight's star and its sparkle
+
+    enum FeRole
+    {
+        kFeBrightness,
+        kFeAudio,
+        kFeGameplay,
+        kFeTitle,
+        kFeRoles,
+        kFeStar = kFeRoles,
+        kFeNone
+    };
+    struct FeBox
+    {
+        bool seen = false;
+        float left = 0, top = 0, height = 60;
+        unsigned alpha = 0; // as the clip draws it, before any dimming
+    };
+    bool g_fePc = false;          // the PC Settings row and page are installed
+    bool g_renderingOptions = false;
+    FeBox g_feBoxes[kFeRoles];    // the boxes of this render of the Options screen
+    FeBox g_feLast[kFeRoles];     // those of the previous one
+    bool g_fePcRow = false;       // the cursor is on the PC Settings row
+    bool g_fePcPage = false;      // the PC Settings page is open
+    size_t g_fePcCursor = 0;
+    uint32_t g_feHighlight = 0;   // the row the clip highlights (the game's cursor) while the PC row is selected
+    uint32_t g_fePadAddress[2] = {}, g_fePadSaved[2] = {};
+    bool g_fePadSwapped = false;
+    uint32_t g_shapeRestoreAddress = 0, g_shapeRestoreValue = 0; // a matrix or colour word changed for one shape
+
+    FeRole feRoleOf(const MenuLabel &label, uint32_t crc)
+    {
+        for (uint32_t star : kStarCrcs)
+            if (crc == star)
+                return kFeStar;
+        if (label.title)
+            return label.game && label.text == 1439u ? kFeTitle : kFeNone;
+        if (label.game && label.text == 1431u)
+            return kFeBrightness;
+        if (!label.game && label.text == kPortLabelAudio)
+            return kFeAudio;
+        if (!label.game && label.text == kPortLabelGameplay)
+            return kFeGameplay;
+        return kFeNone;
+    }
+
+    unsigned feRowAlpha(const FeBox *boxes)
+    {
+        unsigned top = 0;
+        for (int role : {kFeBrightness, kFeAudio, kFeGameplay})
+            if (boxes[role].seen)
+                top = std::max(top, boxes[role].alpha);
+        return top;
+    }
+
+    // The box of PC row i: below Gameplay (row 3) on the top page; on the page, from Brightness down, closer together
+    bool fePcRowBox(int row, FeBox &box)
+    {
+        const FeBox *b = g_feBoxes[kFeGameplay].seen ? g_feBoxes : g_feLast;
+        if (!b[kFeBrightness].seen || !b[kFeAudio].seen || !b[kFeGameplay].seen)
+            return false;
+        const float step = b[kFeAudio].top - b[kFeBrightness].top;
+        box = b[kFeBrightness];
+        if (row < 0) // the PC Settings row
+            box.top = b[kFeGameplay].top + (b[kFeGameplay].top - b[kFeAudio].top);
+        else
+        {
+            const float pageStep = step * 0.9f;
+            box.height = b[kFeBrightness].height * 0.8f;
+            box.top = b[kFeBrightness].top - step * 0.5f + row * pageStep;
+        }
+        return true;
+    }
+
+    void playMenuSound(uint8_t *rdram, R5900Context *ctx, uint32_t pointer)
+    {
+        const uint32_t function = readU32(rdram, pointer);
+        if (function >= 0x100000u && function < 0x2000000u)
+            callGameFunctionF(rdram, ctx, g_displayRuntime, function, {});
+    }
+
+    void shapeDrawBefore(uint8_t *rdram, R5900Context *ctx)
+    {
+        const ClipShape shape = readClipShape(rdram, ctx);
+        if (!shape.valid)
+            return;
+        const bool english = readU32(rdram, kLanguageAddress) == 0u || g_textPack;
+        uint32_t crc = shape.crc;
+        const MenuLabel *known = findMenuLabel(crc);
+        bool star = false;
+        for (uint32_t s : kStarCrcs)
+            star = star || crc == s;
+        static const MenuLabel kNoLabel{0u, 0u, false, false};
+        // the star's sparkle is a clip of its own, drawn outside the Options screen's render
+        const FeRole role = g_fePc && (g_renderingOptions || (star && (g_fePcRow || g_fePcPage)))
+                                && (known || star)
+                                ? feRoleOf(known ? *known : kNoLabel, crc)
+                                : kFeNone;
+        if (role < kFeRoles)
+            g_feBoxes[role] = {true, shape.left, shape.top, shape.bottom - shape.top, shape.alpha};
+        const bool row = role == kFeBrightness || role == kFeAudio || role == kFeGameplay;
+        const bool replace = g_fontLabels && english && known;
+        if (g_fePcPage && (row || role == kFeTitle))
+        {
+            ctx->r[8] = _mm_setzero_si128(); // the page draws its own rows; the title becomes "PC Settings"
+            if (role == kFeTitle && g_portTextBase != 0u)
+                drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + kPortLabelPcSettings), shape.left, shape.top,
+                              shape.bottom - shape.top, true, shape.alpha);
+        }
+        else
+        {
+            unsigned alpha = shape.alpha;
+            if (g_fePcRow && row)
+            {
+                // the PC row has the highlight: the row the clip highlights is drawn as the others
+                const unsigned idle = feRowAlpha(g_feLast) * 3u / 10u;
+                alpha = std::min(alpha, std::max(idle, 1u));
+                if (!replace && shape.alpha > 0u) // a picture: scale the colour transform's alpha for this shape
+                {
+                    const float factor = static_cast<float>(alpha) / static_cast<float>(shape.alpha);
+                    g_shapeRestoreAddress = kShapeColourMul + 24u;
+                    g_shapeRestoreValue = readU32(rdram, g_shapeRestoreAddress);
+                    const float mul = readF32(rdram, g_shapeRestoreAddress) * factor;
+                    uint32_t bits;
+                    std::memcpy(&bits, &mul, sizeof(bits));
+                    writeU32(rdram, g_shapeRestoreAddress, bits);
+                }
+            }
+            if ((g_fePcRow || g_fePcPage) && role == kFeStar)
+            {
+                // the star moves to the PC row or the page's selected row: shift the element's matrix (twips)
+                FeBox target;
+                const FeBox &from = g_feLast[std::min<uint32_t>(g_feHighlight, 2u)];
+                if (fePcRowBox(g_fePcPage ? static_cast<int>(g_fePcCursor) : -1, target) && from.seen)
+                {
+                    g_shapeRestoreAddress = kShapeMatrix + 20u;
+                    g_shapeRestoreValue = readU32(rdram, g_shapeRestoreAddress);
+                    const float dy = (target.top + target.height * 0.5f) - (from.top + from.height * 0.5f);
+                    const float m5 = readF32(rdram, g_shapeRestoreAddress) + dy * 20.0f;
+                    uint32_t bits;
+                    std::memcpy(&bits, &m5, sizeof(bits));
+                    writeU32(rdram, g_shapeRestoreAddress, bits);
+                }
+            }
+            if (replace)
+            {
+                ctx->r[8] = _mm_setzero_si128(); // no triangles: the shape draws nothing
+                drawLabelText(rdram, ctx, menuLabelText(rdram, *known), shape.left, shape.top, shape.bottom - shape.top,
+                              known->title, alpha);
+            }
+        }
+        if (!g_traceLabels)
+            return;
+        const uint64_t key = (static_cast<uint64_t>(shape.clip & 0xFFFFu) << 48) ^
+                             (static_cast<uint64_t>(shape.bitmap & 0xFFFFu) << 32) ^ shape.crc;
+        const unsigned level = shape.alpha >= 120u ? 2u : 1u;
+        {
+            std::lock_guard<std::mutex> lock(g_labelTraceMutex);
+            unsigned &seen = g_labelTraceSeen[key];
+            if (seen >= level)
+                return;
+            seen = level;
+        }
+        std::fprintf(stderr,
+                     "[mksm-labels] clip 0x%X bitmap %u crc %08X box %.1f,%.1f-%.1f,%.1f (%.0fx%.0f) rgba %08X "
+                     "alpha %u%s%s\n",
+                     shape.clip, shape.bitmap, shape.crc, shape.left, shape.top, shape.right, shape.bottom,
+                     shape.right - shape.left, shape.bottom - shape.top, shape.rgba, shape.alpha,
+                     level == 2u ? " opaque" : "", replace ? " (font label)" : "");
+    }
+
+    void shapeDrawAfter(uint8_t *rdram, R5900Context *)
+    {
+        if (g_shapeRestoreAddress != 0u)
+        {
+            writeU32(rdram, g_shapeRestoreAddress, g_shapeRestoreValue);
+            g_shapeRestoreAddress = 0u;
+        }
+    }
+
+    uint32_t optionsPage(uint8_t *rdram)
+    {
+        const uint32_t player = readU32(rdram, kOptionsScreen + 8u);
+        return player >= 0x100000u && player < 0x2000000u ? readU32(rdram, player + 0x2E4u) : 0xFFFFFFFFu;
+    }
+
+    void screenRenderBefore(uint8_t *, R5900Context *ctx)
+    {
+        g_renderingOptions = (getRegU32(ctx, 4) & 0x1FFFFFFFu) == kOptionsScreen;
+        if (g_renderingOptions)
+            for (FeBox &box : g_feBoxes)
+                box.seen = false;
+    }
+
+    void drawPcPageFooter(uint8_t *rdram, R5900Context *ctx);
+
+    void screenRenderAfter(uint8_t *rdram, R5900Context *ctx)
+    {
+        if (!g_renderingOptions)
+            return;
+        g_renderingOptions = false;
+        if (optionsPage(rdram) != kOptionsTopPage)
+        {
+            g_fePcRow = g_fePcPage = false;
+            return;
+        }
+        const unsigned pageAlpha = feRowAlpha(g_feBoxes);
+        const unsigned idle = std::max(pageAlpha * 3u / 10u, pageAlpha ? 1u : 0u);
+        FeBox box;
+        if (!g_fePcPage)
+        {
+            if (pageAlpha != 0u && g_portTextBase != 0u && fePcRowBox(-1, box))
+                drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + kPortLabelPcSettings), box.left, box.top,
+                              box.height, false, g_fePcRow ? pageAlpha : idle);
+        }
+        else if (pageAlpha != 0u || g_feBoxes[kFeTitle].seen)
+        {
+            const unsigned full = std::max(pageAlpha, g_feBoxes[kFeTitle].alpha);
+            for (size_t i = 0; i < g_pcRows.size(); ++i)
+            {
+                if (!fePcRowBox(static_cast<int>(i), box))
+                    break;
+                const bool selected = i == g_fePcCursor;
+                drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + g_pcRows[i].label), box.left, box.top,
+                              box.height, false, selected ? full : std::max(full * 3u / 10u, 1u));
+                std::string value = pcValueText(rdram, g_pcRows[i]);
+                if (selected)
+                    value = "< " + value + " >";
+                const uint32_t string = labelString(rdram, value);
+                const float k = box.height / 60.0f;
+                if (string != 0u)
+                    callGameFunctionF(rdram, ctx, g_displayRuntime, kFontDraw,
+                                      {0x1A5u, static_cast<uint32_t>(std::lround(box.top + 9.0f * k)),
+                                       selected ? 0x7Fu : 0x50u, kFontFlags, string},
+                                      0.85f, 0.85f);
+            }
+            drawPcPageFooter(rdram, ctx);
+        }
+        std::memcpy(g_feLast, g_feBoxes, sizeof(g_feLast));
+    }
+
+    // The page's footer as the game draws its own (0x135F88): "~ Back without saving" on the left, "* Save and go back"
+    // ending at the right margin ("~" is the Triangle glyph, "*" Square)
+    void drawPcPageFooter(uint8_t *rdram, R5900Context *ctx)
+    {
+        if (g_portTextBase == 0u)
+            return;
+        const uint32_t y = readU32(rdram, kPalFlag) != 0u ? 0x1B8u : 0x19Au;
+        constexpr float kScale = 0.9f;
+        const auto pair = [&](uint32_t x, const char *glyph, uint32_t port)
+        {
+            const uint32_t g = labelString(rdram, glyph);
+            const uint32_t t = labelString(rdram, gameText(rdram, g_portTextBase + port));
+            if (g == 0u || t == 0u)
+                return;
+            callGameFunctionF(rdram, ctx, g_displayRuntime, kFooterGlyph, {x, y, 0x60u, 2u, g});
+            callGameFunctionF(rdram, ctx, g_displayRuntime, kFooterText, {x + 0x16u, y, 0x60u, 2u, t}, kScale, kScale);
+        };
+        pair(0x5Fu, "~", kPortPcBackNoSave);
+        const std::string save = gameText(rdram, g_portTextBase + kPortPcSaveBack);
+        const uint32_t measured = labelString(rdram, save);
+        const int32_t width = measured != 0u ? static_cast<int32_t>(callGameFunctionF(
+                                                   rdram, ctx, g_displayRuntime, kFontMeasure, {measured, 2u}))
+                                             : 0;
+        const int32_t right = 0x24A; // the right margin of the game's footer (586)
+        const int32_t x = std::max(0x140, right - static_cast<int32_t>(width * kScale) - 0x16);
+        pair(static_cast<uint32_t>(x), "*", kPortPcSaveBack);
+    }
+
+    // The Options overlay draws nothing while the PC page is open (its footer would be the top page's)
+    void optionsOverlayWrapper(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == g_optionsOverlayHook.address && g_fePcPage)
+        {
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+        g_optionsOverlayHook.original(rdram, ctx, runtime);
+    }
+
+    void feSetPad(uint8_t *rdram, uint32_t repeat, uint32_t pressed)
+    {
+        if (!g_fePadSwapped)
+        {
+            g_fePadSaved[0] = readU32(rdram, g_fePadAddress[0]);
+            g_fePadSaved[1] = readU32(rdram, g_fePadAddress[1]);
+            g_fePadSwapped = true;
+        }
+        writeU32(rdram, g_fePadAddress[0], repeat);
+        writeU32(rdram, g_fePadAddress[1], pressed);
+    }
+
+    void optionsUpdateBefore(uint8_t *rdram, R5900Context *ctx)
+    {
+        const uint32_t self = getRegU32(ctx, 4) & 0x1FFFFFFFu;
+        g_fePadAddress[0] = getRegU32(ctx, 5) & 0x1FFFFFFFu;
+        g_fePadAddress[1] = getRegU32(ctx, 6) & 0x1FFFFFFFu;
+        g_fePadSwapped = false;
+        if (self != kOptionsScreen || g_fePadAddress[0] >= PS2_RAM_SIZE || g_fePadAddress[1] >= PS2_RAM_SIZE)
+            return;
+        if (optionsPage(rdram) != kOptionsTopPage || g_pcRows.empty())
+        {
+            g_fePcRow = g_fePcPage = false;
+            return;
+        }
+        const uint32_t repeat = readU32(rdram, g_fePadAddress[0]);
+        const uint32_t pressed = readU32(rdram, g_fePadAddress[1]);
+        const uint32_t cursor = readU32(rdram, self + 0x34u);
+        if (g_fePcPage)
+        {
+            feSetPad(rdram, 0u, 0u);
+            const size_t count = g_pcRows.size();
+            if (repeat & (kPadUp | kPadDown))
+            {
+                g_fePcCursor = (repeat & kPadDown) ? (g_fePcCursor + 1u) % count : (g_fePcCursor + count - 1u) % count;
+                playMenuSound(rdram, ctx, kSoundMove);
+            }
+            else if (repeat & (kPadLeft | kPadRight))
+            {
+                stepPcRow(g_pcRows[std::min(g_fePcCursor, count - 1u)], (repeat & kPadRight) != 0u);
+                playMenuSound(rdram, ctx, kSoundMove);
+            }
+            else if (pressed & kPadSquare)
+            {
+                acceptPcRows();
+                g_fePcPage = false;
+                playMenuSound(rdram, ctx, kSoundAccept);
+            }
+            else if (pressed & kPadTriangle)
+            {
+                revertPcRows();
+                g_fePcPage = false;
+                playMenuSound(rdram, ctx, kSoundBack);
+            }
+        }
+        else if (g_fePcRow)
+        {
+            if (repeat & kPadUp)
+            {
+                g_fePcRow = false; // the game's Up from Brightness wraps to Gameplay
+                writeU32(rdram, self + 0x34u, 0u);
+                feSetPad(rdram, kPadUp, 0u);
+            }
+            else if (repeat & kPadDown)
+            {
+                g_fePcRow = false; // the game's Down from Gameplay wraps to Brightness
+                writeU32(rdram, self + 0x34u, 2u);
+                feSetPad(rdram, kPadDown, 0u);
+            }
+            else if (pressed & kPadTriangle)
+                g_fePcRow = false; // the game leaves Options
+            else
+            {
+                feSetPad(rdram, 0u, 0u);
+                if (pressed & kPadCross)
+                {
+                    g_fePcPage = true;
+                    g_fePcCursor = 0u;
+                    playMenuSound(rdram, ctx, kSoundAccept);
+                }
+            }
+        }
+        else if (((repeat & kPadDown) && cursor == 2u) || ((repeat & kPadUp) && cursor == 0u))
+        {
+            g_fePcRow = true;
+            g_feHighlight = cursor;
+            feSetPad(rdram, 0u, 0u);
+            playMenuSound(rdram, ctx, kSoundMove);
+        }
+    }
+
+    void optionsUpdateAfter(uint8_t *rdram, R5900Context *)
+    {
+        if (g_fePadSwapped)
+        {
+            writeU32(rdram, g_fePadAddress[0], g_fePadSaved[0]);
+            writeU32(rdram, g_fePadAddress[1], g_fePadSaved[1]);
+            g_fePadSwapped = false;
+        }
+    }
+
+    void installFontLabels(PS2Runtime &runtime)
+    {
+        const char *trace = std::getenv("MKSM_TRACE_LABELS");
+        g_traceLabels = trace && std::atoi(trace) != 0;
+        const char *labels = std::getenv("MKSM_FONT_LABELS");
+        g_fontLabels = !(labels && std::strcmp(labels, "0") == 0);
+        const char *pc = std::getenv("MKSM_PC_OPTIONS");
+        g_fePc = !(pc && std::strcmp(pc, "0") == 0);
+        if (const char *tune = std::getenv("MKSM_LABEL_TUNE")) // scale,title scale,row y,title y (calibration)
+            std::sscanf(tune, "%f,%f,%f,%f", &g_labelScale, &g_labelTitleScale, &g_labelNudgeY, &g_labelTitleNudgeY);
+        if (!g_traceLabels && !g_fontLabels && !g_fePc)
+            return;
+        g_labelText = runtime.guestMalloc(kLabelTextSlots * kLabelTextSlotSize, 16u);
+        if (g_labelText == 0u)
+            g_fontLabels = g_fePc = false;
+        if (!installGuestHook(runtime, g_shapeDrawHook, hookedCall<shapeDrawBefore, shapeDrawAfter, &g_shapeDrawHook>))
+            return;
+        if (g_fePc && (!installGuestHook(runtime, g_screenRenderHook,
+                                         hookedCall<screenRenderBefore, screenRenderAfter, &g_screenRenderHook>) ||
+                       !installGuestHook(runtime, g_optionsUpdateHook,
+                                         hookedCall<optionsUpdateBefore, optionsUpdateAfter, &g_optionsUpdateHook>) ||
+                       !installGuestHook(runtime, g_optionsOverlayHook, optionsOverlayWrapper)))
+            g_fePc = false;
+        if (g_traceLabels)
+            std::fprintf(stderr, "[mksm-labels] tracing the front end's clip bitmaps\n");
+        if (g_fontLabels)
+            std::fprintf(stderr, "[mksm] menu labels drawn in the font (%zu pictures known)\n", std::size(kMenuLabels));
+        if (g_fePc)
+            std::fprintf(stderr, "[mksm] Options: a PC Settings row and page\n");
     }
 
     // MKSM_TRACE_AUDIO=1 (with the runtime's own [mksm-audio] line about the output ring): every five seconds, how the
@@ -2306,6 +3485,7 @@ namespace
             std::fprintf(stderr, "[mksm] the runtime guest area was refused\n");
         configureDiscImage();
         configureDisplay(runtime);
+        mksmInstallSettingsMenu(); // the PC settings menu over the picture (z_settings_menu.cpp)
         startWindowPlacement();
         startVolume();
         configureVideoMode(runtime);
@@ -2314,6 +3494,8 @@ namespace
         installMovieSkip(runtime);
         installGameText(runtime);
         installSaveDeletion(runtime);
+        installPcOptionRows(runtime);
+        installFontLabels(runtime);
         installSpu2Trace(runtime);
         installSyncVTrace(runtime);
         installThreadTrace(runtime);
@@ -2326,6 +3508,35 @@ namespace
         startRoomTrace(runtime);
         startThreadWatch(runtime);
         std::fprintf(stderr, "[mksm] overrides applied: MKSM (SLES-53524)\n");
+    }
+}
+
+// The settings menu's live changes (settings_live.h); called on the window's thread.
+namespace mksm_live
+{
+    bool applyAspect(const std::string &setting)
+    {
+        const float aspect = aspectOfSetting(setting.c_str());
+        if (aspect < 0.0f || !g_displayRuntime)
+            return false;
+        g_displayRuntime->setDisplayAspect(aspect); // the aspect loop brings the 3D view in step
+        return true;
+    }
+
+    void applyFilter(const std::string &setting) { ps2SetHostSmoothScaling(setting != "nearest"); }
+
+    void applyDeinterlace(const std::string &setting)
+    {
+        if (g_displayRuntime)
+            g_displayRuntime->gs().setFieldBlending(setting != "0");
+    }
+
+    void holdGamePad(bool hold)
+    {
+        if (hold)
+            ps2_stubs::setPadOverrideState(0xFFFFu, 0x80, 0x80, 0x80, 0x80);
+        else
+            releasePad();
     }
 }
 
