@@ -385,6 +385,7 @@ namespace
         {"label_pc_settings", "PC Settings"},
         {"pc_save", "Save"},
         {"pc_change", "Change"},
+        {"label_quit_game", "Quit Game"},
     };
     constexpr uint32_t kTextFooterSelectId = 1480u;
     constexpr uint32_t kPortKey = 0xFFFFFFFFu; // the key of the appended strings (the disc's keys are hashes)
@@ -416,6 +417,7 @@ namespace
         kPortLabelPcSettings,
         kPortPcSave,
         kPortPcChange,
+        kPortLabelQuitGame,
         kPortTextCount
     };
     static_assert(kPortTextCount == std::size(kPortStrings), "one id per port string");
@@ -3772,6 +3774,8 @@ namespace
     bool g_renderingMain = false;   // the main menu screen is being rendered
     uint32_t g_lastScreen = 0;      // the screen rendered last (the star's sparkle is drawn after it)
     bool g_mmOnContinue = false;    // Continue has the cursor
+    bool g_mmOnQuit = false;        // Quit Game (a last row under Kontent) has it
+    float g_mmQuitLevel = 0.0f;     // its highlight
     bool g_mmEnabled = false;       // a saved game can be continued
     bool g_mmLaunching = false;     // Cross on Continue: Continue starts after this update
     bool g_mmClosing = false;       // the menu closes for Continue
@@ -3907,7 +3911,8 @@ namespace
         return player >= 0x100000u && player < 0x2000000u ? readU32(rdram, player + 0x2E4u) : 0xFFFFFFFFu;
     }
 
-    // the side bar of the main menu: its lower half moves down one row step, the bar segments stretched between
+    // the side bar of the main menu: its lower half moves down two row steps (Continue above, Quit Game below), the bar
+    // segments stretched between
     void mainSideBar(uint8_t *rdram, const ClipShape &shape, float step)
     {
         const uint32_t crc = shape.crc;
@@ -3937,8 +3942,9 @@ namespace
     {
         const float step = mainStep();
         // the star, its streak and the curl move with the rows, but stay where the clip puts them for Single Player
-        // (the game's row) while Continue has the cursor: that is where Continue is drawn
-        const float starDy = g_mmOnContinue ? 0.0f : step;
+        // (the game's row) while Continue has the cursor: that is where Continue is drawn; one more step down from
+        // Kontent (the game's row) for Quit Game
+        const float starDy = g_mmOnContinue ? 0.0f : g_mmOnQuit ? 2.0f * step : step;
         if (!g_renderingMain)
         {
             // the sparkle clip, after the main menu's render
@@ -3962,13 +3968,13 @@ namespace
         }
         if (step == 0.0f)
             return false;
-        mainSideBar(rdram, shape, step);
+        mainSideBar(rdram, shape, 2.0f * step);
         if ((star || shape.crc == kSideMarker) && starDy != 0.0f)
             setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + starDy * 20.0f);
         if (row < 0)
             return false;
         unsigned alpha = shape.alpha;
-        if (g_mmOnContinue && row == 0) // Single Player, the game's row, while Continue has the cursor: idle
+        if ((g_mmOnContinue && row == 0) || (g_mmOnQuit && row == 5)) // the game's row while a PC row has the cursor: idle
             alpha = std::min(alpha, std::max(feRowAlpha(0.0f, mainFade(g_mmLast)), 1u));
         if (row == 3 && !g_mmLoadEnabled) // Load Game with no saved game: greyed as Continue
             alpha = std::max(1u, std::min(alpha, feRowAlpha(0.0f, mainFade(g_mmLast))) * 2u / 5u);
@@ -4018,6 +4024,19 @@ namespace
                       first.top + 28.0f * (k - small / 60.0f), small, false, alpha);
     }
 
+    // Quit Game, after the main menu's render: one row step under Kontent
+    void drawQuitRow(uint8_t *rdram, R5900Context *ctx)
+    {
+        const FeBox &last = g_mmBoxes[kMainRows - 1u];
+        g_mmQuitLevel = g_mmOnQuit ? std::min(1.0f, g_mmQuitLevel + kFeLevelStep) : 0.0f;
+        const float fade = mainFade(g_mmBoxes);
+        const float step = mainStep();
+        if (!last.seen || fade <= 0.0f || step == 0.0f || g_mmClosing || g_portTextBase == 0u)
+            return;
+        drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + kPortLabelQuitGame), last.left, last.top + 2.0f * step,
+                      last.height, false, feRowAlpha(g_mmQuitLevel, fade));
+    }
+
     void mainUpdateBefore(uint8_t *rdram, R5900Context *ctx)
     {
         if (!g_mmOn)
@@ -4034,6 +4053,7 @@ namespace
         {
             g_mmEnabled = continueAvailable();
             g_mmOnContinue = false;
+            g_mmOnQuit = false;
             g_mmClosing = false;
         }
         g_mmLastUpdate = now;
@@ -4056,7 +4076,55 @@ namespace
         const uint32_t repeat = readU32(rdram, g_fePadAddress[0]);
         const uint32_t pressed = readU32(rdram, g_fePadAddress[1]);
         const uint32_t cursor = readU32(rdram, self + 0x34u);
-        if (g_mmOnContinue)
+        auto toContinue = [&] {
+            g_mmOnContinue = true;
+            g_mmOnQuit = false;
+            g_mmLevel = 0.0f;
+            writeU32(rdram, self + 0x34u, 0u);
+            feSetPad(rdram, 0u, 0u);
+            playMenuSound(rdram, ctx, kSoundMove);
+            playScreenState(rdram, ctx, self, 1u); // the clip's highlight of Single Player, its star moved to Continue
+        };
+        auto toQuit = [&] {
+            g_mmOnQuit = true;
+            g_mmOnContinue = false;
+            g_mmQuitLevel = 0.0f;
+            writeU32(rdram, self + 0x34u, kMainRows - 1u);
+            feSetPad(rdram, 0u, 0u);
+            playMenuSound(rdram, ctx, kSoundMove);
+            playScreenState(rdram, ctx, self, kMainRows); // the clip's highlight of Kontent, its star moved to Quit Game
+        };
+        if (g_mmOnQuit)
+        {
+            if (repeat & kPadUp)
+            {
+                g_mmOnQuit = false; // the game's cursor is already on Kontent
+                feSetPad(rdram, 0u, 0u);
+                playMenuSound(rdram, ctx, kSoundMove);
+                playScreenState(rdram, ctx, self, kMainRows);
+            }
+            else if (repeat & kPadDown)
+            {
+                if (g_mmEnabled)
+                    toContinue();
+                else
+                {
+                    g_mmOnQuit = false; // the game's Down from Kontent wraps to Single Player
+                    feSetPad(rdram, kPadDown, 0u);
+                }
+            }
+            else if (pressed & kPadCross)
+            {
+                feSetPad(rdram, 0u, 0u);
+                playMenuSound(rdram, ctx, kSoundAccept);
+                std::fprintf(stderr, "[mksm] Quit Game: the game closes\n");
+                if (g_displayRuntime)
+                    g_displayRuntime->requestStop();
+            }
+            else
+                feSetPad(rdram, 0u, 0u);
+        }
+        else if (g_mmOnContinue)
         {
             if (repeat & kPadDown)
             {
@@ -4066,11 +4134,7 @@ namespace
                 playScreenState(rdram, ctx, self, 1u); // Single Player's highlight
             }
             else if (repeat & kPadUp)
-            {
-                g_mmOnContinue = false; // the game's Up from Single Player wraps to Kontent
-                writeU32(rdram, self + 0x34u, 0u);
-                feSetPad(rdram, kPadUp, 0u);
-            }
+                toQuit();
             else if (pressed & kPadCross)
             {
                 // the game sees no input this update; Continue starts after it (the cursor stays on row 0)
@@ -4082,14 +4146,14 @@ namespace
         }
         else if (!g_mmLoadEnabled && (((repeat & kPadDown) && cursor == 2u) || ((repeat & kPadUp) && cursor == 4u)))
             writeU32(rdram, self + 0x34u, 3u); // the game's step then goes past Load Game
-        else if (g_mmEnabled && (((repeat & kPadUp) && cursor == 0u) || ((repeat & kPadDown) && cursor == kMainRows - 1u)))
+        else if ((repeat & kPadDown) && cursor == kMainRows - 1u)
+            toQuit();
+        else if ((repeat & kPadUp) && cursor == 0u)
         {
-            g_mmOnContinue = true;
-            g_mmLevel = 0.0f;
-            writeU32(rdram, self + 0x34u, 0u);
-            feSetPad(rdram, 0u, 0u);
-            playMenuSound(rdram, ctx, kSoundMove);
-            playScreenState(rdram, ctx, self, 1u); // the clip's highlight of Single Player, its star moved to Continue
+            if (g_mmEnabled)
+                toContinue();
+            else
+                toQuit();
         }
     }
 
@@ -4211,6 +4275,7 @@ namespace
         if (!g_renderingMain)
             return;
         drawContinueRow(rdram, ctx);
+        drawQuitRow(rdram, ctx);
         std::copy(std::begin(g_mmBoxes), std::end(g_mmBoxes), std::begin(g_mmLast));
         g_renderingMain = false;
     }

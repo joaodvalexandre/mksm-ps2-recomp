@@ -122,8 +122,10 @@ keeps the choices; the environment variables stay as overrides for testing.
   on Load Game goes back to the main menu; Load Game is greyed and skipped by the cursor while no slot is used (the
   game itself never greys it: it opens an empty list), and the cursor comes back on Single Player. Verified: both
   saves deleted in a row, back on the menu with Single Player highlighted.
-- [ ] **Quit Game on the main menu** (added 2026-12-10, the user's request) - new. A last row that closes the game
-  (a PC game needs one; the console had none).
+- [x] ~~**Quit Game on the main menu**~~ (added 2026-12-10, the user's request) - done. A last row under Kontent
+  (port string `label_quit_game`, translatable), the side bar's lower half two steps down; Down from Kontent and Up
+  from Continue (or from Single Player without Continue) reach it, Down from it goes to Continue; Cross closes the
+  game at once (no confirmation). Verified: the navigation both ways and the game closing.
 - [ ] **Restored missing and unused dialogue** (original recordings only, optional) - new, research (sound banks,
   triggers).
 - [ ] **Photo Mode** in the campaign and Survival, solo and Ko-op (not in Versus or Fatality scenes) - new. From the

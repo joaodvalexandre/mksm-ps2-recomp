@@ -99,7 +99,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    The game's text is reworded for a PC game where it names the PS2's hardware (memory card, MEMORY CARD slot, console,
    DUALSHOCK 2); `MKSM_PC_TEXT=0` keeps the original. `MKSM_LANGUAGE=en|fr|it|de|es` picks one of the disc's text sets;
    any other code reads the text pack `Packs/lang/<code>.txt` (a translation, any string length; `MKSM_LANG_DIR` moves
-   the folder), and `MKSM_TEXT_EXPORT=<absolute file>` writes the loaded text as a pack template (`docs/TRANSLATING.md`). The main menu has a Continue row that loads the last played saved game (`continue.txt` beside `settings.ini`; `MKSM_CONTINUE=0` removes it; highlighted, it shows the save's character and progress), and greys out Load Game while no slot is used. Square on the Load Game screen deletes the highlighted saved game
+   the folder), and `MKSM_TEXT_EXPORT=<absolute file>` writes the loaded text as a pack template (`docs/TRANSLATING.md`). The main menu has a Continue row that loads the last played saved game (`continue.txt` beside `settings.ini`; `MKSM_CONTINUE=0` removes it; highlighted, it shows the save's character and progress), and greys out Load Game while no slot is used; a last row Quit Game closes the game (`MKSM_CONTINUE=0` removes both rows). Square on the Load Game screen deletes the highlighted saved game
    (after a No/Yes dialog; the file in `game\mc0` is rewritten).
    `MKSM_DISCORD_APP_ID=<id>` shows the game in Discord's Rich Presence (`patches/0067`). Diagnostics from the cloud
    runs: `PS2X_TRACE_GUEST_WRITES=1` (what wrote near a bad branch target, `patches/0064`), `PS2X_TRACE_EE_TRANSFERS=1`

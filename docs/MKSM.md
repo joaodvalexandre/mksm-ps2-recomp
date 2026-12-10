@@ -2199,3 +2199,8 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   Verified with screenshots: Continue loads saved game 2 with the cursor on it and the game's own close and Load
   background (the game's Load close piles the labels up at the hook the same way); without saves Continue and Load
   Game are greyed and skipped; both saves deleted in a row return to the menu on Single Player.
+- **Quit Game on the main menu** (the user's request). A second virtual row, one step under Kontent (port string
+  `label_quit_game`): the side bar's lower half now moves down two steps; while it has the cursor the game's cursor is
+  on Kontent (its label idle, the star one step lower). Cross plays the accept sound and calls the runtime's
+  `requestStop()`, the same exit as closing the window. Verified with screenshots: Kontent, Quit Game, Continue and
+  Single Player in both directions, and the game closing on Cross. Removed with Continue by `MKSM_CONTINUE=0`.
