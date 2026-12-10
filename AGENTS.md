@@ -118,7 +118,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    unit plays through a 48 kHz stream of the default audio device, 60 ms buffered (`PS2X_AUDIO_LATENCY=<ms>`);
    `PS2X_AUDIO=0` turns the output off (the sound unit still runs, on the host clock). On a surround device the sound
    stays in the front left and right speakers (`patches/0078`; `PS2X_AUDIO_UPMIX=1` spreads it over all, miniaudio's
-   default). `MKSM_TRACE_AUDIO=1` logs the
+   default). The music driver's refill runs under the driver's own lock (the right channel no longer slips a ring lap
+   and crackles; `MKSM_ADX_REFILL_LOCK=0` leaves the driver as it is). `MKSM_TRACE_AUDIO=1` logs the
    output's state every 5 s (`[mksm-audio]`, with a `spu2:` line of blocks fetched and repeated, holds and the frame
    rate), `MKSM_AUDIO_WAV=<file>` records what the sound unit mixed,
    `MKSM_TRACE_LIBSD=1` logs the sound drivers' libsd calls.

@@ -2127,3 +2127,32 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   `ma_channel_mix_mode_simple`; the build stops if the line it follows is missing). Loopback after it: sound in the
   front left and right only, the six other channels silent. `PS2X_AUDIO_UPMIX=1` keeps the spreading. Whether the
   crackle the user hears is gone is for the user's ears (the captures were clean before too).
+- **The crackle was the right channel slipping again, now fixed in the override module.** The measurements above
+  looked at the left channel only. The user found the crackle in the right channel of a 5-minute recording (vertical
+  lines in its spectrogram from 2:06). Comparing both channels of the `MKSM_AUDIO_WAV` recordings with the decoded
+  menu track (`GAMEDATA.WAG` at 0x11900800) showed that the right channel jumps +8192 frames (one 16 KB ring lap, 0.17 s)
+  against the left, then clicks at every refill until the music restarts. It happened about once every few minutes,
+  mostly around returns to the main menu, and also with `PS2X_IOP_THREAD=0`. The EE's server step ran 60 times a
+  second with no gap. A temporary trace (`MKSM_TRACE_ADX`, removed) saved the IOP mailbox at 0x125440 at every server
+  step: a count at +0, then 16-byte entries from +0x10 (`flag, SJ object, IOP ring address, size`). The driver writes
+  them (flag 0x100, IOP SJ objects 0x66F68 left, 0x66F7C right) to list the played part of each ring, and the EE answers
+  in the same place (flag 0, EE objects 0x54DD68 / 0x54DD7C) with the transfers that refill them; IOP rings: left
+  0x12E880, right 0x132980, 16 KB each. In the run that slipped at the user's frames 7500 and 10000, the EE once
+  answered with the left channel only (count 1, 129.9 s); from 134 s the driver's right-channel entries left the
+  0x200 grid (0x340, 0xC0, 0xBC0 bytes), the state in which playback overtakes the right ring's writes. The cause is
+  in CRI_ADXI (disassembled from the IRX, base 0x51E00). The refill (+0x5298, thread +0x5530 at priority 39) hands
+  back each channel's part, left then right (`GetChunk(0x200)`, `PutChunk`), without a lock. The mailbox is built by
+  the per-vblank thread (+0x88, through +0x1234, +0x90DC, +0xE14) under the driver's interrupt lock (+0x6558 / +0x65A4,
+  a nested `CpuSuspendIntr`). A vblank that wakes that thread between the two handbacks sends a reply with only the left
+  one. Patch 0060 had closed one way into this (a time-slice switch); the vblank wake is another.
+- **The fix**: at the first server step the override module checks CRI_ADXI's code in IOP memory, writes a
+  12-instruction stub (in memory from `allocateIopMemory`) that calls the refill between the driver's own lock and
+  unlock, and points the refill's two call sites (+0x5474, +0x55BC) at it. The scheduler already keeps a thread that
+  suspended interrupts on the CPU (patch 0049), so the vblank thread runs after both handbacks. If the code is not
+  where expected, the log says so and nothing is changed; `MKSM_ADX_REFILL_LOCK=0` leaves the driver as it is.
+  Verified: the same 5-minute menu script (Options pages, Load Game, returns to the main menu) without the fix had
+  2 lap slips and 17 mailbox snapshots with unequal left and right parts. With the fix: 0 lap slips (the slip check's
+  only other change, 726 frames at 82 s, appears in both runs and is a screen change it does not follow), 0 unequal
+  snapshots, the SPU2 counters clean. The user listened to the run and heard no crackle. `MKSM_STALL`'s single hook
+  (`0x24D050`) does not run in the menus (their loops call `sceGsSyncV`, a runtime function the generated code calls
+  directly), so the slowdowns of these runs were the game's own loading hitches.

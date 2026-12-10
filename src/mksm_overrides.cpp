@@ -1106,6 +1106,101 @@ namespace
                      g_stallLength, g_stallEvery > 0.0 ? ", repeated" : "");
     }
 
+    // The music's right channel slipping a ring lap behind the left (the crackle, docs/MKSM.md 2026-12-10). The EE
+    // decodes the ADX into two PCM rings and DMAs them to CRI_ADXI's two IOP rings; each frame CRI's server step
+    // (EE 0x431DE8) and the driver's per-vblank thread (IOP +0x88) exchange a mailbox (IOP 0x125440) in which the
+    // driver lists the played part of each ring and the EE answers with the transfers that refill them. The driver's
+    // refill (IOP +0x5298, thread +0x5530 at priority 39) hands those parts back left then right without a lock, while
+    // the mailbox is built under the driver's interrupt lock (+0x6558 / +0x65A4). When the vblank woke the mailbox
+    // thread between the two handbacks, the EE saw the left one only and refilled the left ring alone; the right
+    // ring's accounting then left the 0x200 grid until playback overtook its writes, and every refill clicked. The
+    // refill's two call sites (+0x5474, +0x55BC) are pointed at a stub that runs it under the same lock, so the
+    // mailbox sees both handbacks or neither. Installed at the first server step, once the driver is loaded.
+    // MKSM_ADX_REFILL_LOCK=0 leaves the driver as it is.
+    constexpr uint32_t kAdxServerAddress = 0x00431DE8u;
+    constexpr uint32_t kAdxiDefaultBase = 0x00051E00u;
+    constexpr uint32_t kAdxiRefill = 0x5298u, kAdxiLock = 0x6558u, kAdxiUnlock = 0x65A4u;
+    constexpr uint32_t kAdxiRefillCalls[2] = {0x5474u, 0x55BCu};
+    PS2Runtime::RecompiledFunction g_originalAdxServer = nullptr;
+    std::atomic<bool> g_adxRefillLockDone{false};
+
+    uint32_t mipsJal(uint32_t target) { return 0x0C000000u | ((target >> 2) & 0x03FFFFFFu); }
+
+    bool adxiBaseMatches(PS2Runtime &runtime, uint32_t base)
+    {
+        auto word = [&](uint32_t offset, uint32_t &value) { return runtime.readIopMemory(base + offset, &value, 4); };
+        uint32_t value = 0;
+        if (!word(kAdxiRefill, value) || value != 0x27BDFFD0u) // addiu sp, sp, -0x30
+            return false;
+        if (!word(kAdxiLock + 8u, value) || value != 0x27BDFFE8u || !word(kAdxiUnlock + 0x20u, value) ||
+            value != 0x27BDFFE8u) // the lock routines' addiu sp, sp, -0x18
+            return false;
+        for (uint32_t call : kAdxiRefillCalls)
+            if (!word(call, value) || value != mipsJal(base + kAdxiRefill))
+                return false;
+        return true;
+    }
+
+    void installAdxRefillLock(PS2Runtime &runtime)
+    {
+        uint32_t base = kAdxiDefaultBase;
+        if (!adxiBaseMatches(runtime, base))
+        {
+            base = 0;
+            for (uint32_t candidate = 0x10000u; candidate < 0x1F0000u && !base; candidate += 0x100u)
+                if (adxiBaseMatches(runtime, candidate))
+                    base = candidate;
+        }
+        if (!base)
+        {
+            std::fprintf(stderr, "[mksm-adx] CRI_ADXI's refill not found: the music refill keeps no lock\n");
+            return;
+        }
+        const uint32_t stub = runtime.allocateIopMemory(0x40u, 16u);
+        if (!stub)
+        {
+            std::fprintf(stderr, "[mksm-adx] no IOP memory for the music refill lock\n");
+            return;
+        }
+        const uint32_t code[] = {
+            0x27BDFFE8u,                 // addiu sp, sp, -0x18
+            0xAFBF0010u,                 // sw    ra, 0x10(sp)
+            mipsJal(base + kAdxiLock),   // jal   lock
+            0xAFA40014u,                 //  sw   a0, 0x14(sp)
+            mipsJal(base + kAdxiRefill), // jal   refill
+            0x8FA40014u,                 //  lw   a0, 0x14(sp)
+            mipsJal(base + kAdxiUnlock), // jal   unlock
+            0x00000000u,                 //  nop
+            0x8FBF0010u,                 // lw    ra, 0x10(sp)
+            0x00000000u,                 // nop
+            0x03E00008u,                 // jr    ra
+            0x27BD0018u,                 //  addiu sp, sp, 0x18
+        };
+        if (!runtime.writeIopMemory(stub, code, sizeof(code)))
+            return;
+        const uint32_t call = mipsJal(stub);
+        for (uint32_t site : kAdxiRefillCalls)
+            runtime.writeIopMemory(base + site, &call, 4);
+        std::fprintf(stderr, "[mksm-adx] CRI_ADXI at IOP 0x%05X: its music refill runs under the driver's lock\n", base);
+    }
+
+    void adxServerWithRefillLock(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx->pc == kAdxServerAddress && !g_adxRefillLockDone.exchange(true))
+            installAdxRefillLock(*runtime);
+        g_originalAdxServer(rdram, ctx, runtime);
+    }
+
+    void installAdxRefillLockHook(PS2Runtime &runtime)
+    {
+        const char *flag = std::getenv("MKSM_ADX_REFILL_LOCK");
+        if (flag && *flag == '0')
+            return;
+        g_originalAdxServer = runtime.lookupFunction(kAdxServerAddress);
+        if (!g_originalAdxServer || !runtime.replaceFunction(kAdxServerAddress, adxServerWithRefillLock))
+            std::fprintf(stderr, "[mksm-adx] the ADX server step 0x%08X was not found\n", kAdxServerAddress);
+    }
+
     // MKSM_TRACE_THREADS=1: logs the arguments and results of the game's CreateThread (0x47FF20) and StartThread
     // (0x47FF40) syscall wrappers, to see why the worker threads of the streaming system do not appear.
     constexpr uint32_t kCreateThreadWrapper = 0x0047FF20u;
@@ -3901,6 +3996,7 @@ namespace
         installSpu2Trace(runtime);
         installSyncVTrace(runtime);
         installStall(runtime);
+        installAdxRefillLockHook(runtime);
         installThreadTrace(runtime);
         installNodeLoopGuard(runtime);
         parseWatches();

@@ -102,6 +102,12 @@ keeps the choices; the environment variables stay as overrides for testing.
   cinematic bars, Enhanced Camera - new.
 - [ ] **Optional cinematic bars** - new.
 - [ ] **Ten pages of save slots** - new; the game shows one page of nine slots in one save directory.
+- [ ] **Saved games kept loaded** (added 2026-12-10, the user's request) - new. Read the save file once at boot,
+  while the intros play, and keep it in memory, so Load Game opens at once instead of reading the card (about 2 s
+  now). Writes still go to `game\mc0` as now.
+- [ ] **Continue** (added 2026-12-10, the user's request) - new. A first entry on the main menu that loads the most
+  recently played save (the newest written) straight into its level; hidden when there is no save. Load Game stays
+  for the others.
 - [ ] **Restored missing and unused dialogue** (original recordings only, optional) - new, research (sound banks,
   triggers).
 - [ ] **Photo Mode** in the campaign and Survival, solo and Ko-op (not in Versus or Fatality scenes) - new. From the
