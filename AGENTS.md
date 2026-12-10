@@ -90,7 +90,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    variables still override it): the pause menu's Game Options has PC rows after the game's own, the main menu's
    Options a "PC Settings" row and page (`MKSM_PC_OPTIONS=0` removes both), F2 opens the port's overlay menu
    (`patches/0076`). The front end's label pictures are drawn as text in the game's font (`MKSM_FONT_LABELS=0` keeps
-   the pictures; `MKSM_TRACE_LABELS=1` logs each clip bitmap drawn, `[mksm-labels]`: clip, bitmap, CRC, box).
+   the pictures; `MKSM_TRACE_LABELS=1` logs each clip bitmap drawn, `[mksm-labels]`: clip, bitmap, CRC, box; `=2` dumps every
+   shape of every Options frame).
    `MKSM_HOST_PAD=0` makes the game ignore the real controller and keyboard (a pad script still presses), for test runs beside another program.
    The game's text is reworded for a PC game where it names the PS2's hardware (memory card, MEMORY CARD slot, console,
    DUALSHOCK 2); `MKSM_PC_TEXT=0` keeps the original. `MKSM_LANGUAGE=en|fr|it|de|es` picks one of the disc's text sets;

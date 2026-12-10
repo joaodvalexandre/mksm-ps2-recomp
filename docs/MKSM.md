@@ -2033,10 +2033,36 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
 - **Front end, Options**: a fourth row "PC Settings" under Gameplay (the clip's star moved to it by shifting the
   element matrix `0x4F45D0` for the star's shapes, the highlighted row dimmed); Cross opens a page with the same PC
   rows in the menu's style ("PC Settings" title, `< value >` on the selected row, values at x 0x1A5 as the Audio
-  page's). The Options update `0x136560` is wrapped: while the row or the page has the input its pad words are
+  page's; replaced later the same day by the game's own layout, below). The Options update `0x136560` is wrapped: while the row or the page has the input its pad words are
   cleared for the call; leaving the row gives the game the Up or Down that puts its cursor on Gameplay or
   Brightness. Cross (since, at the user's request: Square "Save", Triangle "Cancel" in the page's own footer, Cross
   steps the value forward) saved `aspect = 16:10` to a test `settings.ini` (`MKSM_SETTINGS`), Triangle restored 4:3 and
   Deinterlace On. Not checked yet: other languages and text packs, the Kontent pages and the select screens' titles
   in the font, a gamepad by hand.
 - The pad script's default hold is now 0.08 s (0.25 s repeated in the menus).
+- **PC Settings page in the game's own layout** (later the same day, at the user's request "look exactly like the
+  other parts of the options"): the page is the game's Gameplay page (Cross on the PC row gives the game its Cross on
+  Gameplay, so the clip plays its open and close animations; the Options overlay `0x135F88`, which draws the Gameplay
+  values and footer, is skipped while the page is open or closing). Its three row labels are given 0 triangles and the
+  PC rows are drawn in the font at the native row size and step, four at a time as on the Audio page: the window
+  scrolls with the cursor, the font's arrows `{` `}` mark rows above and below. The values sit in the page's blue value
+  boxes (untextured shapes, `crc 0`, `x >= 300`), grey 0x7F selected / 0x50 the others, scale 0.9, as the game's
+  values; the fourth box is the third one drawn again one step lower (`0x22F510` called a second time with the same
+  arguments and the element matrix moved). The clip's highlight states `0x14 + row` are played for the first three
+  window rows; the selection marks are moved for the fourth and for the PC row of the top page by shifting the element
+  matrix's Y (`0x4F45D0 + 20`, twips) for the shape: the star `54811410`, the small sparkle `00017E4A` and the curl on
+  the side bar `59FB5186` (first thought to be the top medallion; it slides along the bar with the selection). The
+  big sparkle is the same `00017E4A` drawn by a clip of its own after the screen render: it stays by the row where it
+  was when the page opened, so it is moved from the row it is nearest to, not from the highlighted row (it showed one
+  or two rows above the selection). The side bar (hooks `4599E8C7`, bar segments `71960991` scaled, bottom medallion
+  `49B7A657`) is stretched one row on the top page and two on the page (the Gameplay page's bar is shorter, and the
+  down arrow needs room). Footer "~ Cancel", "= Change", "* Save" with the game's footer calls. Verified in
+  screenshots every 0.5 s: open and close animations, the four-row window scrolling to Progressive, the star, the
+  sparkles and the curl on the selected row on both pages, Cross changing a value. `MKSM_TRACE_LABELS=2` dumps every
+  shape of every Options frame (`[mksm-labels] frame ...` then one line a shape, ` outside` for shapes drawn after the
+  screen render while the PC row or page is active).
+- **Open (next session): the PC Settings labels flicker** (the user saw it; one screenshot run showed the PC Settings
+  row of the top page missing for a frame while the native highlight moved, the next run did not). The per-frame dump
+  shows the native row boxes on every frame, so the boxes are not the cause. To check first: the font's text queue
+  (each label is nine font draws: four glow, four shadow and the word; the PC rows are queued last, after the screen
+  render, so a full queue would drop them first); then the label string ring (256 x 96 bytes, reused).

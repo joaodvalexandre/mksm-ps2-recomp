@@ -230,3 +230,42 @@ names).
    says (apply the earlier ones, edit, `git diff`), keep CRLF where the sources have it, and run all the Linux tests.
    Leave the research log's history (`docs/MKSM.md`) and the disc image's file name as they are.
 
+
+Added on 2026-12-10 (evening). State: the PC Settings row and page in the main menu's Options and the menu labels in
+the font are on `vu1-native` (`docs/MKSM.md`, "2026-12-10 - PC settings inside the game's menus"). On Windows, next:
+the PC Settings labels flicker (needs the game: not a cloud task), then the music crackle.
+
+19. [ ] **The game's icon (the owner's request).** The window, the taskbar and the executable should show the colour
+   logo (`assets/logo-1024.png`, the shrine; not the black or white ones, see `assets/LOGO.md`). (a) A tool
+   `tools/make_icon.py` that writes `assets/icon.ico` with 16, 24, 32, 48, 64, 128 and 256 px images from the PNG
+   (Pillow if it can be imported; an ICO may hold PNG-compressed images, so a 256 px PNG entry plus BMP or PNG entries
+   for the small sizes is fine), with a test in `tools/tests/`. If Pillow is missing in the cloud, write the tool and
+   its test (skipped without Pillow) and leave `assets/icon.ico` for Windows. (b) A patch (next free number,
+   `NNNN-app-icon.patch`): when `WIN32` and a CMake cache path `PS2X_APP_ICON` is set, generate a `.rc` with
+   `GLFW_ICON ICON "<path>"` and add it to the runner's sources (GLFW's Windows window class loads the resource named
+   `GLFW_ICON`, so one resource gives the executable, the window and the taskbar the icon); nothing changes when it
+   is not set or not on Windows. Check the claim about `GLFW_ICON` in the GLFW sources raylib 5.5 fetches
+   (`src/win32_window.c`) and write what you find. (c) `scripts/build.ps1` passes `-DPS2X_APP_ICON=<repo>\assets\icon.ico`
+   when the file exists. Mark in `docs/cloud-notes.md` what must be checked on Windows (the icon in Explorer, on the
+   window and in the taskbar).
+20. [ ] **The text pack checker knows the port's strings.** `tools/text_pack.py` has `PORT_KEYS = {"delete_title",
+   "delete_label"}`, but `kPortStrings` in `src/mksm_overrides.cpp` now has many more (the label words `label_*`, the
+   PC rows `pc_*`, `pc_save`, `pc_change`...), so a pack that translates them fails `check`. Make the checker read the
+   keys from `kPortStrings` when the source is beside it (fall back to a list kept in the tool), add a test that the
+   tool's list equals the source's, and update `docs/TRANSLATING.md` (the `[port]` keys, with the English text of
+   each, and that the menu labels are now words a pack translates).
+21. [ ] **Tests for the settings file.** `src/z_settings.cpp` (`src/settings_file.h`) reads and writes
+   `settings.ini`. If its parsing and writing can be built without Windows or the runtime, add a standalone test in
+   `tools/tests/` (plain C++17, one compiler line, as `text_pack_test.cpp`): unknown keys and sections, comments and
+   blank lines kept or dropped (say which, and do not change the behavior), CRLF, a BOM, values with spaces, the
+   default of a missing key, `save()` through the temporary file. If it needs a small split (a header with the pure
+   functions, not compiled on its own so the unity batches do not shift), do it byte for byte; otherwise write the
+   findings to `docs/research/<date>-settings-review.md`.
+22. [ ] **Review of the front-end menu code (no game needed to read it).** In `src/mksm_overrides.cpp`, the section
+   from `kShapeDraw` to `installFontLabels` (the shape-draw hook, the font labels, the PC Settings row and page).
+   Look for: guest calls made while another guest call is in progress (`callGameFunctionF` from inside a hook), state
+   left set when the Options screen is left by another path (a level start, a memory card dialog), the label string
+   ring (`g_labelText`, 256 slots) reused while the font may still read an older string in the same frame, and how
+   many font draws one frame queues (each label is nine draws). Write `docs/research/<date>-frontend-menu-review.md`
+   (certain from the code / inferred) and fix only what is clearly wrong and cannot change what is drawn; mark the
+   rest for a Windows run. This feeds the open flicker on Windows.

@@ -8,6 +8,7 @@
 #define NOMINMAX
 #include <cmath>
 #include <map>
+#include <set>
 #include <mutex>
 #include <windows.h>
 #include <dbghelp.h>
@@ -248,6 +249,7 @@ namespace
         {"label_level_select", "Level Select"},
         {"label_pc_settings", "PC Settings"},
         {"pc_save", "Save"},
+        {"pc_change", "Change"},
     };
     constexpr uint32_t kTextFooterSelectId = 1480u;
     constexpr uint32_t kPortKey = 0xFFFFFFFFu; // the key of the appended strings (the disc's keys are hashes)
@@ -278,6 +280,7 @@ namespace
         kPortLabelLevelSelect,
         kPortLabelPcSettings,
         kPortPcSave,
+        kPortPcChange,
         kPortTextCount
     };
     static_assert(kPortTextCount == std::size(kPortStrings), "one id per port string");
@@ -2291,7 +2294,7 @@ namespace
         if (!function)
             return;
         const R5900Context saved = *ctx;
-        static const int kArgumentRegisters[] = {4, 5, 6, 7, 8};
+        static const int kArgumentRegisters[] = {4, 5, 6, 7, 8, 9, 10};
         size_t i = 0;
         for (uint32_t argument : arguments)
             if (i < std::size(kArgumentRegisters))
@@ -2312,7 +2315,7 @@ namespace
         if (!function)
             return 0u;
         const R5900Context saved = *ctx;
-        static const int kArgumentRegisters[] = {4, 5, 6, 7, 8};
+        static const int kArgumentRegisters[] = {4, 5, 6, 7, 8, 9, 10};
         size_t i = 0;
         for (uint32_t argument : arguments)
             if (i < std::size(kArgumentRegisters))
@@ -2748,14 +2751,19 @@ namespace
     // PC Settings in the front end's Options (the screen object 0x5CA5B8, update 0x136560, page 3 = its top page with
     // Brightness, Audio and Gameplay; docs/research/2026-12-10-options-menu.md): a fourth row "PC Settings" under
     // Gameplay, drawn in the font one row step below it, with the clip's star and highlight moved onto it and the other
-    // rows dimmed as the game dims them; Cross on it opens a page of the PC rows (those of the pause list), drawn in
-    // the font where the top page's rows are, under the title "PC Settings". Left and Right change a value (applied
-    // at once where it can be; Cross steps forward too), Square keeps the values (settings.ini) and goes back, Triangle
-    // restores them and goes back; the page's footer says so (the Options overlay 0x135F88, which draws the footer, is skipped meanwhile).
-    // The game's update sees no input while the row or the page has it (its pad words are cleared for the call), and
-    // is given the press that puts its own cursor back on Gameplay or Brightness when the row is left.
+    // rows dimmed as the game dims them. Cross on it opens the game's own Gameplay page (page 7, with the clip's
+    // animation) and makes it the PC Settings page: its title reads "PC Settings", its three row labels are hidden
+    // and the PC rows (those of the pause list) are drawn in the font from where they are, following their slide and
+    // fade, the star following the cursor. Left, Right and Cross change a value (applied at once where it can be),
+    // Square keeps the values (settings.ini), Triangle restores them; both close the page with the clip's own close
+    // animation (state 0xC) back to the PC Settings row. The page's footer says so (the Options overlay 0x135F88,
+    // which draws the Gameplay values and footer, is skipped meanwhile). The game's update sees no input while the
+    // row or the page has it (its pad words are cleared for the call), and is given the press that puts its own
+    // cursor back on Gameplay or Brightness when the row is left, or that opens its Gameplay page.
     constexpr uint32_t kOptionsScreen = 0x005CA5B8u;
-    constexpr uint32_t kOptionsTopPage = 3u;
+    constexpr uint32_t kOptionsTopPage = 3u, kOptionsGameplayPage = 7u;
+    constexpr uint32_t kStateCloseGameplay = 0xCu, kStateGameplayRow = 0x14u; // + row 0..2: the page's highlights
+    constexpr uint32_t kPlayState = 0x00374B28u; // (player, &state)
     constexpr uint32_t kSoundMove = 0x0052AD00u, kSoundAccept = 0x0052ACF8u, kSoundBack = 0x0052ACFCu;
     constexpr uint32_t kPadUp = 0x1000u, kPadRight = 0x2000u, kPadDown = 0x4000u, kPadLeft = 0x8000u;
     constexpr uint32_t kPadTriangle = 0x10u, kPadCross = 0x40u, kPadSquare = 0x80u;
@@ -2769,10 +2777,14 @@ namespace
 
     enum FeRole
     {
-        kFeBrightness,
+        kFeBrightness, // the top page's rows
         kFeAudio,
         kFeGameplay,
-        kFeTitle,
+        kFeTitle, // "Options"
+        kFeRounds, // the Gameplay page's rows
+        kFeTime,
+        kFeCamera,
+        kFePageTitle, // "Gameplay"
         kFeRoles,
         kFeStar = kFeRoles,
         kFeNone
@@ -2787,13 +2799,23 @@ namespace
     bool g_renderingOptions = false;
     FeBox g_feBoxes[kFeRoles];    // the boxes of this render of the Options screen
     FeBox g_feLast[kFeRoles];     // those of the previous one
-    bool g_fePcRow = false;       // the cursor is on the PC Settings row
-    bool g_fePcPage = false;      // the PC Settings page is open
+    bool g_fePcRow = false;       // the top page's cursor is on the PC Settings row
+    bool g_fePcPage = false;      // the Gameplay page is the PC Settings page
+    bool g_fePcClosing = false;   // its close animation is playing (its labels still to hide)
     size_t g_fePcCursor = 0;
-    uint32_t g_feHighlight = 0;   // the row the clip highlights (the game's cursor) while the PC row is selected
+    uint32_t g_feHighlight = 0;   // the top page row the clip highlights while the PC row is selected
+    uint32_t g_fePageHighlight = 0; // the Gameplay page row the clip highlights (0..2)
+    uint32_t g_feStateWord = 0;   // a guest word for the state requested
     uint32_t g_fePadAddress[2] = {}, g_fePadSaved[2] = {};
     bool g_fePadSwapped = false;
-    uint32_t g_shapeRestoreAddress = 0, g_shapeRestoreValue = 0; // a matrix or colour word changed for one shape
+    struct ShapeWord
+    {
+        uint32_t address, value;
+    };
+    ShapeWord g_shapeRestore[8]; // matrix or colour words changed for one shape, restored after it
+    size_t g_shapeRestoreCount = 0;
+    uint32_t g_feDumpPage = 0xFFFFFFFFu, g_feDumpFrames = 0; // MKSM_TRACE_LABELS: one dump of each settled page
+    bool g_feDumping = false;
 
     FeRole feRoleOf(const MenuLabel &label, uint32_t crc)
     {
@@ -2801,42 +2823,124 @@ namespace
             if (crc == star)
                 return kFeStar;
         if (label.title)
-            return label.game && label.text == 1439u ? kFeTitle : kFeNone;
+        {
+            if (label.game && label.text == 1439u)
+                return kFeTitle;
+            return !label.game && label.text == kPortLabelGameplay ? kFePageTitle : kFeNone;
+        }
         if (label.game && label.text == 1431u)
             return kFeBrightness;
-        if (!label.game && label.text == kPortLabelAudio)
-            return kFeAudio;
-        if (!label.game && label.text == kPortLabelGameplay)
-            return kFeGameplay;
-        return kFeNone;
+        if (label.game && label.text == 1492u)
+            return kFeCamera;
+        if (label.game)
+            return kFeNone;
+        switch (label.text)
+        {
+        case kPortLabelAudio: return kFeAudio;
+        case kPortLabelGameplay: return kFeGameplay;
+        case kPortLabelRounds: return kFeRounds;
+        case kPortLabelMatchTime: return kFeTime;
+        default: return kFeNone;
+        }
     }
 
-    unsigned feRowAlpha(const FeBox *boxes)
+    const FeBox *feBox(FeRole role)
+    {
+        if (g_feBoxes[role].seen)
+            return &g_feBoxes[role];
+        return g_feLast[role].seen ? &g_feLast[role] : nullptr;
+    }
+
+    unsigned feAlpha(std::initializer_list<FeRole> roles, const FeBox *boxes)
     {
         unsigned top = 0;
-        for (int role : {kFeBrightness, kFeAudio, kFeGameplay})
+        for (FeRole role : roles)
             if (boxes[role].seen)
                 top = std::max(top, boxes[role].alpha);
         return top;
     }
 
-    // The box of PC row i: below Gameplay (row 3) on the top page; on the page, from Brightness down, closer together
+    // The page's layout is the game's: rows of the Gameplay page's size and step, four at a time as on the Audio page
+    // (the window scrolls with the cursor; arrows show the rows above and below), the side bar stretched by one row as
+    // on the top page, the values centred in the page's value boxes (a fourth box is the third one drawn again).
+    constexpr size_t kPageRows = 4u;
+    size_t g_fePcFirst = 0; // the first row of the window
+    struct FeValueBox
+    {
+        bool seen = false;
+        float left = 0, top = 0, right = 0, bottom = 0;
+    };
+    FeValueBox g_feValueBoxes[3]; // the Gameplay page's value boxes, by row
+    struct ShapeCall
+    {
+        bool pending = false;
+        uint32_t args[7] = {};
+        float depth = 0, dy = 0;
+    };
+    ShapeCall g_feRedraw;     // a shape to draw again, lower (the fourth value box)
+    bool g_feInRedraw = false;
+
+    // The box of the PC Settings row (row < 0: one step below Gameplay on the top page) or of the page's row i (from
+    // the Gameplay page's first row)
     bool fePcRowBox(int row, FeBox &box)
     {
-        const FeBox *b = g_feBoxes[kFeGameplay].seen ? g_feBoxes : g_feLast;
-        if (!b[kFeBrightness].seen || !b[kFeAudio].seen || !b[kFeGameplay].seen)
+        const FeRole a = row < 0 ? kFeAudio : kFeRounds, b = row < 0 ? kFeGameplay : kFeTime;
+        const FeBox *first = feBox(a), *second = feBox(b), *third = feBox(row < 0 ? kFeGameplay : kFeCamera);
+        if (!first || !second || !third)
             return false;
-        const float step = b[kFeAudio].top - b[kFeBrightness].top;
-        box = b[kFeBrightness];
-        if (row < 0) // the PC Settings row
-            box.top = b[kFeGameplay].top + (b[kFeGameplay].top - b[kFeAudio].top);
+        const float step = second->top - first->top;
+        box = *first;
+        if (row < 0)
+            box.top = third->top + step;
+        else
+            box.top = first->top + row * step; // row: the window's slot
+        return true;
+    }
+
+    void setShapeWord(uint8_t *rdram, uint32_t address, float value);
+
+    // The side bar (two hooks, a medallion on each and a bar of two segments between them; its pictures by CRC) fits
+    // the game's three rows: it is stretched for the PC Settings row on the top page and for the seven rows of the
+    // page. The top part is moved up by `up`, the bottom part down by `down`, the bar segments scaled between.
+    constexpr uint32_t kSideHook = 0x4599E8C7u, kSideBar = 0x71960991u, kSideBottomGem = 0x49B7A657u;
+    constexpr uint32_t kSideMarker = 0x59FB5186u; // the curl on the bar by the selected row: moves as the star
+
+    void feSideBar(uint8_t *rdram, const ClipShape &shape, uint32_t page)
+    {
+        const uint32_t crc = shape.crc;
+        if (crc != kSideHook && crc != kSideBar && crc != kSideBottomGem)
+            return;
+        const bool pcPage = (g_fePcPage && page == kOptionsGameplayPage) || g_fePcClosing;
+        if (page != kOptionsTopPage && !pcPage)
+            return;
+        const FeBox *first = feBox(pcPage ? kFeRounds : kFeBrightness), *middle = feBox(pcPage ? kFeTime : kFeAudio);
+        if (!first || !middle)
+            return;
+        const float step = middle->top - first->top;
+        const float up = 0.0f;
+        // the top page: one more row; the page (whose bar is shorter than the top page's): its rows past the second,
+        // which leaves room for the down arrow under the last
+        const float down = pcPage ? step * (std::min(kPageRows, g_pcRows.size()) - 2.0f) : step;
+        const bool lower = (shape.top + shape.bottom) * 0.5f > middle->top + middle->height * 0.5f;
+        float m[6];
+        for (int i = 0; i < 6; ++i)
+            m[i] = readF32(rdram, kShapeMatrix + i * 4u);
+        if (crc == kSideBar)
+        {
+            // Y' = newTop + (Y - top) * scale, the segments' top P = the upper one's top
+            const float height = shape.bottom - shape.top;
+            const float pivot = lower ? shape.top - height : shape.top;
+            const float scale = (2.0f * height + up + down) / (2.0f * height);
+            const float target = pivot - up;
+            setShapeWord(rdram, kShapeMatrix + 12u, m[3] * scale);
+            setShapeWord(rdram, kShapeMatrix + 16u, m[4] * scale);
+            setShapeWord(rdram, kShapeMatrix + 20u, m[5] * scale + (target - pivot * scale) * 20.0f);
+        }
         else
         {
-            const float pageStep = step * 0.9f;
-            box.height = b[kFeBrightness].height * 0.8f;
-            box.top = b[kFeBrightness].top - step * 0.5f + row * pageStep;
+            const bool bottom = crc == kSideBottomGem || (crc == kSideHook && lower);
+            setShapeWord(rdram, kShapeMatrix + 20u, m[5] + (bottom ? down : -up) * 20.0f);
         }
-        return true;
     }
 
     void playMenuSound(uint8_t *rdram, R5900Context *ctx, uint32_t pointer)
@@ -2846,13 +2950,44 @@ namespace
             callGameFunctionF(rdram, ctx, g_displayRuntime, function, {});
     }
 
+    uint32_t optionsPage(uint8_t *rdram)
+    {
+        const uint32_t player = readU32(rdram, kOptionsScreen + 8u);
+        return player >= 0x100000u && player < 0x2000000u ? readU32(rdram, player + 0x2E4u) : 0xFFFFFFFFu;
+    }
+
+    void playOptionsState(uint8_t *rdram, R5900Context *ctx, uint32_t state)
+    {
+        const uint32_t player = readU32(rdram, kOptionsScreen + 8u);
+        if (g_feStateWord == 0u || player < 0x100000u || player >= 0x2000000u)
+            return;
+        writeU32(rdram, g_feStateWord, state);
+        callGameFunctionF(rdram, ctx, g_displayRuntime, kPlayState, {player, g_feStateWord});
+    }
+
+    void setShapeWord(uint8_t *rdram, uint32_t address, float value)
+    {
+        if (g_shapeRestoreCount < std::size(g_shapeRestore))
+            g_shapeRestore[g_shapeRestoreCount++] = {address, readU32(rdram, address)};
+        uint32_t bits;
+        std::memcpy(&bits, &value, sizeof(bits));
+        writeU32(rdram, address, bits);
+    }
+
     void shapeDrawBefore(uint8_t *rdram, R5900Context *ctx)
     {
+        if (g_feInRedraw)
+            return;
         const ClipShape shape = readClipShape(rdram, ctx);
         if (!shape.valid)
             return;
+        static const bool dumpAll = [] { const char *t = std::getenv("MKSM_TRACE_LABELS"); return t && std::atoi(t) >= 2; }();
+        if (g_feDumping || (dumpAll && (g_fePcRow || g_fePcPage)))
+            std::fprintf(stderr, "[mksm-labels] page %u%s: crc %08X bmp %u box %.1f,%.1f-%.1f,%.1f alpha %u\n", g_feDumpPage,
+                         g_renderingOptions ? "" : " outside",
+                         shape.crc, shape.bitmap, shape.left, shape.top, shape.right, shape.bottom, shape.alpha);
         const bool english = readU32(rdram, kLanguageAddress) == 0u || g_textPack;
-        uint32_t crc = shape.crc;
+        const uint32_t crc = shape.crc;
         const MenuLabel *known = findMenuLabel(crc);
         bool star = false;
         for (uint32_t s : kStarCrcs)
@@ -2865,48 +3000,84 @@ namespace
                                 : kFeNone;
         if (role < kFeRoles)
             g_feBoxes[role] = {true, shape.left, shape.top, shape.bottom - shape.top, shape.alpha};
-        const bool row = role == kFeBrightness || role == kFeAudio || role == kFeGameplay;
+        const bool topRow = role == kFeBrightness || role == kFeAudio || role == kFeGameplay;
+        const bool pageRow = role == kFeRounds || role == kFeTime || role == kFeCamera;
         const bool replace = g_fontLabels && english && known;
-        if (g_fePcPage && (row || role == kFeTitle))
+        const uint32_t page = optionsPage(rdram);
+        const bool onPage = page == kOptionsGameplayPage;
+        if (g_fePc && g_renderingOptions)
+            feSideBar(rdram, shape, page);
+        const bool shown = g_fePcPage || g_fePcClosing;
+        if (shown && g_renderingOptions && crc == 0u && shape.bitmap == 0xFFFFFFFFu && shape.left >= 300.0f &&
+            shape.right - shape.left < 300.0f)
         {
-            ctx->r[8] = _mm_setzero_si128(); // the page draws its own rows; the title becomes "PC Settings"
-            if (role == kFeTitle && g_portTextBase != 0u)
+            // a value box of the Gameplay page: which row, by the nearest row label
+            const float centre = (shape.top + shape.bottom) * 0.5f;
+            int row = -1;
+            float best = 1e9f;
+            for (int r = 0; r < 3; ++r)
+                if (const FeBox *b = feBox(static_cast<FeRole>(kFeRounds + r)))
+                {
+                    const float d = std::fabs(b->top + b->height * 0.5f - centre);
+                    if (d < best)
+                        best = d, row = r;
+                }
+            if (row >= 0)
+            {
+                g_feValueBoxes[row] = {true, shape.left, shape.top, shape.right, shape.bottom};
+                const FeBox *first = feBox(kFeRounds), *second = feBox(kFeTime);
+                if (row == 2 && first && second && std::min(kPageRows, g_pcRows.size()) > 3u)
+                {
+                    g_feRedraw.pending = true;
+                    for (int i = 0; i < 7; ++i)
+                        g_feRedraw.args[i] = getRegU32(ctx, 4 + i);
+                    g_feRedraw.depth = ctx->f[12];
+                    g_feRedraw.dy = second->top - first->top;
+                }
+            }
+        }
+        if (shown && (pageRow || role == kFePageTitle))
+        {
+            ctx->r[8] = _mm_setzero_si128(); // the page draws its own rows; its title becomes "PC Settings"
+            if (role == kFePageTitle && g_portTextBase != 0u)
                 drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + kPortLabelPcSettings), shape.left, shape.top,
                               shape.bottom - shape.top, true, shape.alpha);
         }
         else
         {
             unsigned alpha = shape.alpha;
-            if (g_fePcRow && row)
+            if (g_fePcRow && topRow)
             {
                 // the PC row has the highlight: the row the clip highlights is drawn as the others
-                const unsigned idle = feRowAlpha(g_feLast) * 3u / 10u;
+                const unsigned idle = feAlpha({kFeBrightness, kFeAudio, kFeGameplay}, g_feLast) * 3u / 10u;
                 alpha = std::min(alpha, std::max(idle, 1u));
                 if (!replace && shape.alpha > 0u) // a picture: scale the colour transform's alpha for this shape
-                {
-                    const float factor = static_cast<float>(alpha) / static_cast<float>(shape.alpha);
-                    g_shapeRestoreAddress = kShapeColourMul + 24u;
-                    g_shapeRestoreValue = readU32(rdram, g_shapeRestoreAddress);
-                    const float mul = readF32(rdram, g_shapeRestoreAddress) * factor;
-                    uint32_t bits;
-                    std::memcpy(&bits, &mul, sizeof(bits));
-                    writeU32(rdram, g_shapeRestoreAddress, bits);
-                }
+                    setShapeWord(rdram, kShapeColourMul + 24u,
+                                 readF32(rdram, kShapeColourMul + 24u) * static_cast<float>(alpha) /
+                                     static_cast<float>(shape.alpha));
             }
-            if ((g_fePcRow || g_fePcPage) && role == kFeStar)
+            if ((role == kFeStar || (crc == kSideMarker && g_renderingOptions)) && (g_fePcPage ? onPage : g_fePcRow))
             {
                 // the star moves to the PC row or the page's selected row: shift the element's matrix (twips)
                 FeBox target;
-                const FeBox &from = g_feLast[std::min<uint32_t>(g_feHighlight, 2u)];
-                if (fePcRowBox(g_fePcPage ? static_cast<int>(g_fePcCursor) : -1, target) && from.seen)
+                const FeRole base = g_fePcPage ? kFeRounds : kFeBrightness;
+                const FeBox *from = feBox(static_cast<FeRole>(base + std::min(g_fePcPage ? g_fePageHighlight
+                                                                                         : g_feHighlight, 2u)));
+                if (!g_renderingOptions)
                 {
-                    g_shapeRestoreAddress = kShapeMatrix + 20u;
-                    g_shapeRestoreValue = readU32(rdram, g_shapeRestoreAddress);
-                    const float dy = (target.top + target.height * 0.5f) - (from.top + from.height * 0.5f);
-                    const float m5 = readF32(rdram, g_shapeRestoreAddress) + dy * 20.0f;
-                    uint32_t bits;
-                    std::memcpy(&bits, &m5, sizeof(bits));
-                    writeU32(rdram, g_shapeRestoreAddress, bits);
+                    // the sparkle clip (drawn after the screen) stays by the row where it was when the page opened:
+                    // from the row it is by
+                    float best = 1e9f;
+                    for (int r = 0; r < 3; ++r)
+                        if (const FeBox *b = feBox(static_cast<FeRole>(base + r)))
+                            if (std::fabs(b->top - shape.top) < best)
+                                best = std::fabs(b->top - shape.top), from = b;
+                }
+                if (from && fePcRowBox(g_fePcPage ? static_cast<int>(g_fePcCursor - g_fePcFirst) : -1, target))
+                {
+                    const float dy = (target.top + target.height * 0.5f) - (from->top + from->height * 0.5f);
+                    if (dy != 0.0f)
+                        setShapeWord(rdram, kShapeMatrix + 20u, readF32(rdram, kShapeMatrix + 20u) + dy * 20.0f);
                 }
             }
             if (replace)
@@ -2936,27 +3107,56 @@ namespace
                      level == 2u ? " opaque" : "", replace ? " (font label)" : "");
     }
 
-    void shapeDrawAfter(uint8_t *rdram, R5900Context *)
+    void shapeDrawAfter(uint8_t *rdram, R5900Context *ctx)
     {
-        if (g_shapeRestoreAddress != 0u)
+        if (g_feInRedraw)
+            return;
+        while (g_shapeRestoreCount > 0u)
         {
-            writeU32(rdram, g_shapeRestoreAddress, g_shapeRestoreValue);
-            g_shapeRestoreAddress = 0u;
+            --g_shapeRestoreCount;
+            writeU32(rdram, g_shapeRestore[g_shapeRestoreCount].address, g_shapeRestore[g_shapeRestoreCount].value);
+        }
+        if (g_feRedraw.pending)
+        {
+            // the same shape again, one row lower (the element's matrix moved for the call)
+            g_feRedraw.pending = false;
+            g_feInRedraw = true;
+            const uint32_t saved = readU32(rdram, kShapeMatrix + 20u);
+            const float m5 = readF32(rdram, kShapeMatrix + 20u) + g_feRedraw.dy * 20.0f;
+            uint32_t bits;
+            std::memcpy(&bits, &m5, sizeof(bits));
+            writeU32(rdram, kShapeMatrix + 20u, bits);
+            const uint32_t *a = g_feRedraw.args;
+            callGameFunctionF(rdram, ctx, g_displayRuntime, kShapeDraw, {a[0], a[1], a[2], a[3], a[4], a[5], a[6]},
+                              g_feRedraw.depth);
+            writeU32(rdram, kShapeMatrix + 20u, saved);
+            g_feInRedraw = false;
         }
     }
 
-    uint32_t optionsPage(uint8_t *rdram)
-    {
-        const uint32_t player = readU32(rdram, kOptionsScreen + 8u);
-        return player >= 0x100000u && player < 0x2000000u ? readU32(rdram, player + 0x2E4u) : 0xFFFFFFFFu;
-    }
-
-    void screenRenderBefore(uint8_t *, R5900Context *ctx)
+    void screenRenderBefore(uint8_t *rdram, R5900Context *ctx)
     {
         g_renderingOptions = (getRegU32(ctx, 4) & 0x1FFFFFFFu) == kOptionsScreen;
-        if (g_renderingOptions)
-            for (FeBox &box : g_feBoxes)
-                box.seen = false;
+        if (!g_renderingOptions)
+            return;
+        for (FeBox &box : g_feBoxes)
+            box.seen = false;
+        if (g_traceLabels)
+        {
+            // one dump of every shape of each page, two seconds after it is reached
+            const uint32_t page = optionsPage(rdram);
+            static uint32_t current = 0xFFFFFFFFu;
+            static std::set<uint32_t> dumped;
+            if (page != current)
+                current = page, g_feDumpFrames = 0;
+            const uint32_t key = page | (g_fePcPage ? 0x100u : 0u);
+            static const bool everyFrame = [] { const char *t = std::getenv("MKSM_TRACE_LABELS"); return t && std::atoi(t) >= 2; }();
+            g_feDumping = (++g_feDumpFrames == 120u && dumped.insert(key).second) || everyFrame;
+            if (everyFrame)
+                std::fprintf(stderr, "[mksm-labels] frame %u page %u pc %d%d%d cursor %zu\n", g_feDumpFrames, page,
+                             g_fePcRow, g_fePcPage, g_fePcClosing, g_fePcCursor);
+            g_feDumpPage = key;
+        }
     }
 
     void drawPcPageFooter(uint8_t *rdram, R5900Context *ctx);
@@ -2966,48 +3166,74 @@ namespace
         if (!g_renderingOptions)
             return;
         g_renderingOptions = false;
-        if (optionsPage(rdram) != kOptionsTopPage)
-        {
-            g_fePcRow = g_fePcPage = false;
-            return;
-        }
-        const unsigned pageAlpha = feRowAlpha(g_feBoxes);
-        const unsigned idle = std::max(pageAlpha * 3u / 10u, pageAlpha ? 1u : 0u);
+        g_feDumping = false;
+        const uint32_t page = optionsPage(rdram);
+        if (page != kOptionsTopPage && page != kOptionsGameplayPage)
+            g_fePcRow = g_fePcPage = g_fePcClosing = false;
         FeBox box;
-        if (!g_fePcPage)
+        // the PC Settings row, with the top page's rows (also while they come and go)
+        const unsigned topAlpha = feAlpha({kFeBrightness, kFeAudio, kFeGameplay}, g_feBoxes);
+        if (g_fePc && topAlpha != 0u && g_portTextBase != 0u && g_feBoxes[kFeGameplay].seen && fePcRowBox(-1, box))
+            drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + kPortLabelPcSettings), box.left, box.top,
+                          box.height, false,
+                          g_fePcRow ? topAlpha : std::max(topAlpha * 3u / 10u, 1u));
+        // the page's rows, from the Gameplay page's
+        const unsigned pageAlpha = feAlpha({kFeRounds, kFeTime, kFeCamera}, g_feBoxes);
+        if (g_fePcClosing && !g_feBoxes[kFeRounds].seen && !g_feBoxes[kFeTime].seen && !g_feBoxes[kFeCamera].seen)
+            g_fePcClosing = false; // the close animation is over
+        if (((g_fePcPage && page == kOptionsGameplayPage) || g_fePcClosing) && pageAlpha != 0u)
         {
-            if (pageAlpha != 0u && g_portTextBase != 0u && fePcRowBox(-1, box))
-                drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + kPortLabelPcSettings), box.left, box.top,
-                              box.height, false, g_fePcRow ? pageAlpha : idle);
-        }
-        else if (pageAlpha != 0u || g_feBoxes[kFeTitle].seen)
-        {
-            const unsigned full = std::max(pageAlpha, g_feBoxes[kFeTitle].alpha);
-            for (size_t i = 0; i < g_pcRows.size(); ++i)
+            const size_t visible = std::min(kPageRows, g_pcRows.size());
+            const unsigned scale = std::min(pageAlpha, 127u);
+            for (size_t slot = 0; slot < visible; ++slot)
             {
-                if (!fePcRowBox(static_cast<int>(i), box))
+                const size_t i = g_fePcFirst + slot;
+                if (i >= g_pcRows.size() || !fePcRowBox(static_cast<int>(slot), box))
                     break;
                 const bool selected = i == g_fePcCursor;
                 drawLabelText(rdram, ctx, gameText(rdram, g_portTextBase + g_pcRows[i].label), box.left, box.top,
-                              box.height, false, selected ? full : std::max(full * 3u / 10u, 1u));
-                std::string value = pcValueText(rdram, g_pcRows[i]);
-                if (selected)
-                    value = "< " + value + " >";
-                const uint32_t string = labelString(rdram, value);
-                const float k = box.height / 60.0f;
-                if (string != 0u)
+                              box.height, false, selected ? pageAlpha : std::max(pageAlpha * 3u / 10u, 1u));
+                // as the Gameplay page's values (0x135F88): grey 0x7F selected, 0x50 the others, scale 0.9, centred
+                // in the row's value box (x 0x184 without one), 8.5 pixels below the row's top
+                const FeValueBox &valueBox = g_feValueBoxes[std::min<size_t>(slot, 2u)];
+                const float centre = valueBox.seen ? (valueBox.left + valueBox.right) * 0.5f : 388.0f;
+                const uint32_t string = labelString(rdram, pcValueText(rdram, g_pcRows[i]));
+                const uint32_t grey = (selected ? 0x7Fu : 0x50u) * scale / 127u;
+                if (string != 0u && grey != 0u)
                     callGameFunctionF(rdram, ctx, g_displayRuntime, kFontDraw,
-                                      {0x1A5u, static_cast<uint32_t>(std::lround(box.top + 9.0f * k)),
-                                       selected ? 0x7Fu : 0x50u, kFontFlags, string},
-                                      0.85f, 0.85f);
+                                      {static_cast<uint32_t>(std::lround(centre)),
+                                       static_cast<uint32_t>(std::lround(box.top + 8.5f)), grey, kFontFlags, string},
+                                      0.9f, 0.9f);
+            }
+            // the rows above and below the window: the font's up and down arrows ("{" and "}") by the labels
+            FeBox top, bottom;
+            const uint32_t arrowGrey = 0x60u * scale / 127u;
+            if (arrowGrey != 0u && fePcRowBox(0, top) && fePcRowBox(static_cast<int>(visible) - 1, bottom))
+            {
+                const float step = visible > 1u ? (bottom.top - top.top) / (visible - 1u) : 28.0f;
+                const float x = top.left + 24.0f;
+                if (g_fePcFirst > 0u)
+                    if (const uint32_t up = labelString(rdram, "{"))
+                        callGameFunctionF(rdram, ctx, g_displayRuntime, kFontDraw,
+                                          {static_cast<uint32_t>(std::lround(x)),
+                                           static_cast<uint32_t>(std::lround(top.top - step * 0.45f)), arrowGrey,
+                                           kFontFlags, up},
+                                          0.7f, 0.7f);
+                if (g_fePcFirst + visible < g_pcRows.size())
+                    if (const uint32_t down = labelString(rdram, "}"))
+                        callGameFunctionF(rdram, ctx, g_displayRuntime, kFontDraw,
+                                          {static_cast<uint32_t>(std::lround(x)),
+                                           static_cast<uint32_t>(std::lround(bottom.top + step * 1.15f)), arrowGrey,
+                                           kFontFlags, down},
+                                          0.7f, 0.7f);
             }
             drawPcPageFooter(rdram, ctx);
         }
         std::memcpy(g_feLast, g_feBoxes, sizeof(g_feLast));
     }
 
-    // The page's footer as the game draws its own (0x135F88): "~ Cancel" (the game's word) on the left, "* Save" ending
-    // at the right margin ("~" is the Triangle glyph, "*" Square)
+    // The page's footer as the game draws its own (0x135F88): "~ Cancel" (the game's word) on the left, "= Change" in
+    // the middle and "* Save" ending at the right margin ("~" is the Triangle glyph, "=" Cross, "*" Square)
     void drawPcPageFooter(uint8_t *rdram, R5900Context *ctx)
     {
         if (g_portTextBase == 0u)
@@ -3023,22 +3249,27 @@ namespace
             callGameFunctionF(rdram, ctx, g_displayRuntime, kFooterGlyph, {x, y, 0x60u, 2u, g});
             callGameFunctionF(rdram, ctx, g_displayRuntime, kFooterText, {x + 0x16u, y, 0x60u, 2u, t}, kScale, kScale);
         };
+        const auto width = [&](uint32_t id)
+        {
+            const uint32_t measured = labelString(rdram, gameText(rdram, id));
+            return measured != 0u ? static_cast<int32_t>(
+                                        callGameFunctionF(rdram, ctx, g_displayRuntime, kFontMeasure, {measured, 2u}) *
+                                        kScale)
+                                  : 0;
+        };
         constexpr uint32_t kTextCancel = 1454u;
         pair(0x5Fu, "~", kTextCancel);
-        const std::string save = gameText(rdram, g_portTextBase + kPortPcSave);
-        const uint32_t measured = labelString(rdram, save);
-        const int32_t width = measured != 0u ? static_cast<int32_t>(callGameFunctionF(
-                                                   rdram, ctx, g_displayRuntime, kFontMeasure, {measured, 2u}))
-                                             : 0;
+        const uint32_t change = g_portTextBase + kPortPcChange;
+        pair(static_cast<uint32_t>(std::max(0xC8, 0x13A - (width(change) + 0x16) / 2)), "=", change);
+        const uint32_t save = g_portTextBase + kPortPcSave;
         const int32_t right = 0x24A; // the right margin of the game's footer (586)
-        const int32_t x = std::max(0x140, right - static_cast<int32_t>(width * kScale) - 0x16);
-        pair(static_cast<uint32_t>(x), "*", g_portTextBase + kPortPcSave);
+        pair(static_cast<uint32_t>(std::max(0x180, right - width(save) - 0x16)), "*", save);
     }
 
-    // The Options overlay draws nothing while the PC page is open (its footer would be the top page's)
+    // The Options overlay draws nothing while the PC page is open (the Gameplay page's values and footer)
     void optionsOverlayWrapper(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        if (ctx->pc == g_optionsOverlayHook.address && g_fePcPage)
+        if (ctx->pc == g_optionsOverlayHook.address && (g_fePcPage || g_fePcClosing))
         {
             ctx->pc = getRegU32(ctx, 31);
             return;
@@ -3058,6 +3289,21 @@ namespace
         writeU32(rdram, g_fePadAddress[1], pressed);
     }
 
+    void closePcPage(uint8_t *rdram, R5900Context *ctx, bool keep)
+    {
+        if (keep)
+            acceptPcRows();
+        else
+            revertPcRows();
+        playMenuSound(rdram, ctx, keep ? kSoundAccept : kSoundBack);
+        playOptionsState(rdram, ctx, kStateCloseGameplay); // the clip's close animation, back to the top page
+        writeU32(rdram, kOptionsScreen + 0x34u, 2u);       // the game's cursor on Gameplay, as its own close leaves it
+        g_fePcPage = false;
+        g_fePcClosing = true;
+        g_fePcRow = true;
+        g_feHighlight = 2u;
+    }
+
     void optionsUpdateBefore(uint8_t *rdram, R5900Context *ctx)
     {
         const uint32_t self = getRegU32(ctx, 4) & 0x1FFFFFFFu;
@@ -3066,9 +3312,16 @@ namespace
         g_fePadSwapped = false;
         if (self != kOptionsScreen || g_fePadAddress[0] >= PS2_RAM_SIZE || g_fePadAddress[1] >= PS2_RAM_SIZE)
             return;
-        if (optionsPage(rdram) != kOptionsTopPage || g_pcRows.empty())
+        const uint32_t page = optionsPage(rdram);
+        if (g_pcRows.empty() ||
+            (page != kOptionsTopPage && !((g_fePcPage || g_fePcClosing) && page == kOptionsGameplayPage)))
         {
-            g_fePcRow = g_fePcPage = false;
+            g_fePcRow = g_fePcPage = g_fePcClosing = false;
+            return;
+        }
+        if (g_fePcClosing && page == kOptionsGameplayPage)
+        {
+            feSetPad(rdram, 0u, 0u); // the close animation is starting
             return;
         }
         const uint32_t repeat = readU32(rdram, g_fePadAddress[0]);
@@ -3081,7 +3334,18 @@ namespace
             if (repeat & (kPadUp | kPadDown))
             {
                 g_fePcCursor = (repeat & kPadDown) ? (g_fePcCursor + 1u) % count : (g_fePcCursor + count - 1u) % count;
+                const size_t visible = std::min(kPageRows, count);
+                if (g_fePcCursor < g_fePcFirst)
+                    g_fePcFirst = g_fePcCursor;
+                else if (g_fePcCursor >= g_fePcFirst + visible)
+                    g_fePcFirst = g_fePcCursor + 1u - visible;
                 playMenuSound(rdram, ctx, kSoundMove);
+                const uint32_t highlight = static_cast<uint32_t>(std::min<size_t>(g_fePcCursor - g_fePcFirst, 2u));
+                if (highlight != g_fePageHighlight)
+                {
+                    g_fePageHighlight = highlight; // the clip's own highlight for the first three rows
+                    playOptionsState(rdram, ctx, kStateGameplayRow + highlight);
+                }
             }
             else if ((repeat & (kPadLeft | kPadRight)) || (pressed & kPadCross))
             {
@@ -3090,17 +3354,9 @@ namespace
                 playMenuSound(rdram, ctx, kSoundMove);
             }
             else if (pressed & kPadSquare)
-            {
-                acceptPcRows();
-                g_fePcPage = false;
-                playMenuSound(rdram, ctx, kSoundAccept);
-            }
+                closePcPage(rdram, ctx, true);
             else if (pressed & kPadTriangle)
-            {
-                revertPcRows();
-                g_fePcPage = false;
-                playMenuSound(rdram, ctx, kSoundBack);
-            }
+                closePcPage(rdram, ctx, false);
         }
         else if (g_fePcRow)
         {
@@ -3118,16 +3374,20 @@ namespace
             }
             else if (pressed & kPadTriangle)
                 g_fePcRow = false; // the game leaves Options
-            else
+            else if (pressed & kPadCross)
             {
-                feSetPad(rdram, 0u, 0u);
-                if (pressed & kPadCross)
-                {
-                    g_fePcPage = true;
-                    g_fePcCursor = 0u;
-                    playMenuSound(rdram, ctx, kSoundAccept);
-                }
+                // the game's Cross on Gameplay opens its page, with the clip's animation and sound
+                writeU32(rdram, self + 0x34u, 2u);
+                feSetPad(rdram, 0u, kPadCross);
+                g_fePcPage = true;
+                g_fePcCursor = 0u;
+                g_fePcFirst = 0u;
+                g_fePageHighlight = 0u;
+                for (FeValueBox &valueBox : g_feValueBoxes)
+                    valueBox.seen = false;
             }
+            else
+                feSetPad(rdram, 0u, 0u);
         }
         else if (((repeat & kPadDown) && cursor == 2u) || ((repeat & kPadUp) && cursor == 0u))
         {
@@ -3161,7 +3421,8 @@ namespace
         if (!g_traceLabels && !g_fontLabels && !g_fePc)
             return;
         g_labelText = runtime.guestMalloc(kLabelTextSlots * kLabelTextSlotSize, 16u);
-        if (g_labelText == 0u)
+        g_feStateWord = runtime.guestMalloc(16u, 16u);
+        if (g_labelText == 0u || g_feStateWord == 0u)
             g_fontLabels = g_fePc = false;
         if (!installGuestHook(runtime, g_shapeDrawHook, hookedCall<shapeDrawBefore, shapeDrawAfter, &g_shapeDrawHook>))
             return;
