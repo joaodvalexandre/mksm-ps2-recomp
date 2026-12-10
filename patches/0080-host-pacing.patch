@@ -1,9 +1,9 @@
 diff --git a/ps2xRuntime/include/ps2_host_pacing.h b/ps2xRuntime/include/ps2_host_pacing.h
 new file mode 100644
-index 0000000..d8fde90
+index 0000000..59c9cf9
 --- /dev/null
 +++ b/ps2xRuntime/include/ps2_host_pacing.h
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,33 @@
 +#pragma once
 +
 +#include <atomic>
@@ -20,10 +20,25 @@ index 0000000..d8fde90
 +    return pace;
 +}
 +
++// MKSM: when the window is not paced to the game, the most frames it draws a second (0: no cap) and whether it
++// presents them with vertical sync. The game still runs at its own rate: a higher limit only draws its pictures more
++// often (the overlay, and a shorter wait for the next refresh). A cap above the monitor's refresh rate draws without
++// vertical sync, which could not reach it (the picture may tear).
++inline std::atomic<int> &ps2HostFrameCap()
++{
++    static std::atomic<int> cap{60};
++    return cap;
++}
++inline std::atomic<bool> &ps2HostVsync()
++{
++    static std::atomic<bool> vsync{false};
++    return vsync;
++}
++
 +// The longest the window waits for the game's next vertical blank before drawing anyway (a stalled game), seconds.
 +constexpr double kPs2HostPaceTimeout = 0.05;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 1e8f38d..282b0c1 100644
+index 1e8f38d..fac3745 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -22,6 +22,7 @@
@@ -34,21 +49,30 @@ index 1e8f38d..282b0c1 100644
  #include "ps2_iop_host.h"
  #include "runtime/ps2_iop_clock.h" // MKSM
  #include "Kernel/Stubs/SIF.h"      // MKSM
-@@ -2889,8 +2890,31 @@ void PS2Runtime::run()
+@@ -2889,8 +2890,40 @@ void PS2Runtime::run()
      ps2_frame_counter::RateTracker frameRate;
  
      uint64_t tick = 0;
 +    bool pacedToGame = false; // MKSM: ps2_host_pacing.h
++    int frameCap = 60;
++    bool vsyncOn = false;
 +    uint64_t pacedTick = 0;
      while (!isStopRequested() && !gameThreadFinished.load(std::memory_order_acquire))
      {
 +#if !defined(PLATFORM_VITA)
 +        // MKSM: paced to the game: vertical sync, no frame cap, and a wait for the game's next vertical blank
-+        if (const bool pace = ps2HostPaceToGame().load(std::memory_order_relaxed); pace != pacedToGame)
++        // (or, not paced, the override's frame cap and vertical sync)
++        const bool pace = ps2HostPaceToGame().load(std::memory_order_relaxed);
++        const int cap = pace ? 0 : ps2HostFrameCap().load(std::memory_order_relaxed);
++        const bool vsync = pace || (ps2HostVsync().load(std::memory_order_relaxed) &&
++                                    (cap == 0 || cap <= GetMonitorRefreshRate(GetCurrentMonitor())));
++        if (pace != pacedToGame || cap != frameCap || vsync != vsyncOn)
 +        {
 +            pacedToGame = pace;
-+            SetTargetFPS(pace ? 0 : 60);
-+            if (pace)
++            frameCap = cap;
++            vsyncOn = vsync;
++            SetTargetFPS(cap);
++            if (vsync)
 +                SetWindowState(FLAG_VSYNC_HINT);
 +            else
 +                ClearWindowState(FLAG_VSYNC_HINT);
@@ -67,7 +91,7 @@ index 1e8f38d..282b0c1 100644
              tick++;
              if ((tick % 120) == 0)
 diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
-index 1dc082c..00eaf26 100644
+index 1dc082c..5f44f7a 100644
 --- a/ps2xTest/src/ps2_gs_tests.cpp
 +++ b/ps2xTest/src/ps2_gs_tests.cpp
 @@ -14,6 +14,7 @@
@@ -78,7 +102,7 @@ index 1dc082c..00eaf26 100644
  
  #include <algorithm>
  #include <atomic>
-@@ -4677,6 +4678,13 @@ void register_ps2_gs_tests()
+@@ -4677,6 +4678,15 @@ void register_ps2_gs_tests()
              t.Equals(calls, 1, "a removed overlay is not called");
          });
  
@@ -86,6 +110,8 @@ index 1dc082c..00eaf26 100644
 +        tc.Run("the window keeps its own pacing unless an override paces it to the game", [](TestCase &t)
 +        {
 +            t.IsFalse(ps2HostPaceToGame().load(), "the timer by default");
++            t.Equals(ps2HostFrameCap().load(), 60, "raylib's 60 Hz cap by default");
++            t.IsFalse(ps2HostVsync().load(), "no vertical sync by default");
 +            t.IsTrue(kPs2HostPaceTimeout > 0.0 && kPs2HostPaceTimeout < 0.1, "a stalled game never freezes the window for long");
 +        });
 +

@@ -32,6 +32,7 @@ namespace mksm_settings
             {"display.deinterlace", "MKSM_DEINTERLACE", "1", "1 weaves the two fields into one picture, 0 shows them one by one"},
             {"display.supersampling", "PS2X_GS_SSAA", "1", "1, 2, 4, 8 or 16: samples a pixel (the GPU's work grows with it)"},
             {"display.progressive", "PS2X_GS_PROGRESSIVE", "0", "1: a progressive picture at twice the resolution (needs supersampling 4 or more)"},
+            {"display.framerate", "MKSM_FRAMERATE", "60", "60 (one window frame per game frame), 120, 240, or monitor (the monitor's refresh rate); the game runs at 60 either way"},
             {"display.monitor", "MKSM_MONITOR", "0", "the monitor the window opens on: 1 the primary, 2 and up the others from left to right; 0 lets Windows choose"},
             {"audio.volume", "MKSM_VOLUME", "100", "0 to 100 (percent)"},
             {"game.language", "MKSM_LANGUAGE", "en", "en, fr, it, de, es, or the name of a text pack in Packs/lang (docs/TRANSLATING.md)"},

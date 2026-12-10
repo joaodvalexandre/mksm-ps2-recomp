@@ -372,6 +372,8 @@ namespace
         {"pc_smooth", "Smooth"},
         {"pc_sharp", "Sharp"},
         {"pc_next_start", "%s (next start)"},
+        {"pc_framerate", "Frame Rate Limit"},
+        {"pc_monitor_rate", "Monitor"},
         // the front end's menu labels, drawn in the font in place of their pictures (installFontLabels)
         {"label_versus", "Versus Mode"},
         {"label_controller", "Controller"},
@@ -407,6 +409,8 @@ namespace
         kPortPcSmooth,
         kPortPcSharp,
         kPortPcNextStart,
+        kPortPcFramerate,
+        kPortPcMonitorRate,
         kPortLabelVersus,
         kPortLabelController,
         kPortLabelAudio,
@@ -2452,6 +2456,8 @@ namespace
               {"window", nullptr, kPortPcFillWindow}}},
             {"display.filter", kPortPcScaling, true, {{"bilinear", nullptr, kPortPcSmooth}, {"nearest", nullptr, kPortPcSharp}}},
             {"display.deinterlace", kPortPcDeinterlace, true, {{"1", nullptr, kGameText | kTextOn}, {"0", nullptr, kGameText | kTextOff}}},
+            {"display.framerate", kPortPcFramerate, true,
+             {{"60", "60", kNoText}, {"120", "120", kNoText}, {"240", "240", kNoText}, {"monitor", nullptr, kPortPcMonitorRate}}},
             {"display.supersampling", kPortPcSupersampling, true,
              {{"1", nullptr, kGameText | kTextOff}, {"2", "2x", kNoText}, {"4", "4x", kNoText}, {"8", "8x", kNoText}, {"16", "16x", kNoText}}},
             {"display.progressive", kPortPcProgressive, true, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
@@ -2525,6 +2531,8 @@ namespace
             mksm_live::applyFilter(value);
         else if (key == "display.deinterlace")
             mksm_live::applyDeinterlace(value);
+        else if (key == "display.framerate")
+            mksm_live::applyFramerate(value);
         else if (key == "display.supersampling" || key == "display.progressive")
             mksm_live::applyPicture();
         else if (key == "game.skip_movies")
@@ -4760,11 +4768,9 @@ namespace
         ps2_frame_counter::titleName() = "WuShi Recomp";
         ps2_frame_counter::plainTitle() = true;
         // The window draws once per vertical blank of the game, with vertical sync (patches/0080): no game frame shown
-        // twice or skipped against raylib's 60 Hz timer, no tearing. MKSM_PACING=timer keeps the timer.
-        {
-            const char *pacing = std::getenv("MKSM_PACING");
-            ps2HostPaceToGame() = !(pacing && std::string(pacing) == "timer");
-        }
+        // twice or skipped against raylib's 60 Hz timer, no tearing; display.framerate raises the limit to 120 or the
+        // monitor's refresh rate. MKSM_PACING=timer keeps the timer.
+        mksm_live::applyFramerate(mksm_settings::value("display.framerate"));
         // The runtime's own guest allocations (SIF command packets, GS upload packets...) go below the ELF, which
         // loads at 0x100000: the heap SetupHeap names is the one the game's own malloc manages (patches/0020).
         runtime.setPrivateGuestHeap(0x000A0000u, 0x00100000u);
@@ -4824,6 +4830,27 @@ namespace mksm_live
     {
         if (g_displayRuntime)
             g_displayRuntime->gs().setFieldBlending(setting != "0");
+    }
+
+    // The window's frame-rate limit (patches/0080). 60: one window frame per vertical blank of the game, with
+    // vertical sync. 120 or 240 (any number above 60): at most that many a second, with vertical sync up to the
+    // monitor's refresh rate and without above it. monitor: every refresh of the monitor. The game runs at its own 60
+    // frames a second in all of them. MKSM_PACING=timer keeps raylib's 60 Hz timer, without sync.
+    void applyFramerate(const std::string &setting)
+    {
+        const char *pacing = std::getenv("MKSM_PACING");
+        if (pacing && std::string(pacing) == "timer")
+        {
+            ps2HostFrameCap() = 60;
+            ps2HostVsync() = false;
+            ps2HostPaceToGame() = false;
+            return;
+        }
+        const int cap = std::atoi(setting.c_str());
+        const bool monitor = setting == "monitor", capped = cap > 60;
+        ps2HostFrameCap() = capped ? cap : 0;
+        ps2HostVsync() = true;
+        ps2HostPaceToGame() = !capped && !monitor;
     }
 
     // the GPU backend changes its super-sampling rate and progressive scanout while running (patches/0077)

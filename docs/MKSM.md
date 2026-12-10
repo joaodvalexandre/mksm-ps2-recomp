@@ -2246,3 +2246,14 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   twice or skipped every ~17 s) and the picture could tear. Measured with `MKSM_FRAME_INFO`: menu game 60 / window 60,
   the first level game 60 / window 61, the window's intervals alternating about 14 and 21 ms (two or three refreshes of
   the 144 Hz monitor, worst 21.8 ms), as expected without variable refresh.
+- **Frame-rate limit (2026-12-10).** The user asked for a settings row limiting the window to 60, 120 or the monitor's
+  refresh rate (then 240 to test). `patches/0080` grew `ps2HostFrameCap()` and `ps2HostVsync()`, used when the window
+  is not paced to the game: the cap goes to `SetTargetFPS`, vertical sync stays on unless the cap is above the monitor's
+  refresh rate (`GetMonitorRefreshRate`), where it could not be reached. The setting `display.framerate`
+  (`MKSM_FRAMERATE`: 60, 120, 240, monitor; 60 the default, paced to the game as above) has a row "Frame Rate Limit"
+  in the pause menu's PC rows, the main menu's PC Settings page and the F2 overlay, applied live
+  (`mksm_live::applyFramerate`). The frame panel gained a fuller layout (1% low, late frames, speed, the refreshes per
+  window frame, the limit and vsync). Measured on the 144 Hz monitor with `MKSM_FRAME_INFO`, the game 60 fps and 100 %
+  speed in every case: monitor, window 144 (title screen and Wu Shi Map 06 while walking with the left stick); 120,
+  window 120; 240, window 212 to 227 without vsync (raylib's timer falls short of its cap), the first level's fight
+  included. The game's pictures still change 60 times a second: the higher limits draw each one two to four times.

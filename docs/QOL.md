@@ -13,7 +13,7 @@ keeps the choices; the environment variables stay as overrides for testing.
 
 - [ ] **Settings menu in the game** (also reachable from the Select pause menu) - part (2026-12-10).
   Decided (the user, 2026-12-10): native, inside the game's own menus, in its font, so that a text pack translates
-  every word. Done: the pause menu's Game Options has seven PC rows after the game's six (scrolling six-row window);
+  every word. Done: the pause menu's Game Options has eight PC rows after the game's six (scrolling six-row window);
   the main menu's Options has a fourth row "PC Settings" opening a page of the same rows in the game's own Gameplay-page layout (its animations, value boxes, side bar
   and selection marks; four rows at a time); both
   apply every row live except the language, which waits for the next start (super-sampling, progressive and skip
@@ -35,8 +35,11 @@ keeps the choices; the environment variables stay as overrides for testing.
   off (`MKSM_DEINTERLACE`). Anisotropic filtering: new (paraLLEl-GS samples like the GS; would need a change there).
 - [ ] **HD textures on/off** - new. PCSX2-format replacement packs (`Packs/replacements`, never committed): hash the
   textures as PCSX2 does and substitute at upload in the GS backend.
-- [ ] **V-Sync** - part (2026-12-10): the window is paced to the game with vertical sync by default (section 2);
-  left: a settings row (on, or the old timer).
+- [x] ~~**V-Sync and frame-rate limit**~~ (2026-12-10) - done: a row "Frame Rate Limit" (the pause menu's PC rows, the
+  main menu's PC Settings page, the F2 overlay; `display.framerate`, `MKSM_FRAMERATE`): 60 (the default: one window
+  frame per vertical blank of the game, with vertical sync, section 2), 120, 240 or Monitor (every refresh, vertical
+  sync). A limit above the monitor's refresh rate draws without vertical sync (may tear). The game runs at 60 and 100 %
+  speed with every choice (measured in a level, walking and fighting); the higher limits draw its pictures more often.
 - [ ] **Widescreen and ultrawide, 4:3 default** - have (`MKSM_ASPECT=16:9`, any `w:h`, `window`): into the menu;
   check the HUD and the 2D screens at wide ratios.
 - [ ] Direct3D 12 - not planned (Vulkan through paraLLEl-GS; a CPU fallback exists).
