@@ -4,8 +4,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
-#include <vector>
+#include <cstring>
+#include <sstream>
+#include <system_error>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -89,101 +92,440 @@ namespace updates
         return out;
     }
 
-    Checker::~Checker()
-    {
-        if (m_thread.joinable())
-            m_thread.join();
-    }
-
-    Release Checker::release() const
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return m_release;
-    }
-
-    std::string Checker::error() const
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return m_error;
-    }
+    // ---- SHA-256 (FIPS 180-4) ----------------------------------------------------------------------------------------
 
     namespace
     {
-#ifdef _WIN32
-        // GET https://api.github.com/<path>; the status code, or 0 when there is no answer
-        int httpGet(const std::wstring &path, std::string &body)
+        struct Sha256
         {
+            uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+            uint8_t block[64];
+            size_t used = 0;
+            uint64_t length = 0;
+
+            static uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+
+            void compress(const uint8_t *p)
+            {
+                static const uint32_t k[64] = {
+                    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
+                    0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+                    0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+                    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+                    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08,
+                    0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+                    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+                uint32_t w[64];
+                for (int i = 0; i < 16; ++i)
+                    w[i] = (uint32_t(p[4 * i]) << 24) | (uint32_t(p[4 * i + 1]) << 16) | (uint32_t(p[4 * i + 2]) << 8) | p[4 * i + 3];
+                for (int i = 16; i < 64; ++i)
+                {
+                    const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+                    const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+                    w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+                }
+                uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+                for (int i = 0; i < 64; ++i)
+                {
+                    const uint32_t t1 = hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
+                    const uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+                    hh = g, g = f, f = e, e = d + t1, d = c, c = b, b = a, a = t1 + t2;
+                }
+                h[0] += a, h[1] += b, h[2] += c, h[3] += d, h[4] += e, h[5] += f, h[6] += g, h[7] += hh;
+            }
+
+            void add(const uint8_t *data, size_t size)
+            {
+                length += size;
+                while (size > 0)
+                {
+                    const size_t n = std::min(size, sizeof(block) - used);
+                    std::memcpy(block + used, data, n);
+                    used += n, data += n, size -= n;
+                    if (used == sizeof(block))
+                        compress(block), used = 0;
+                }
+            }
+
+            std::string finish()
+            {
+                const uint64_t bits = length * 8;
+                const uint8_t one = 0x80, zero = 0;
+                add(&one, 1);
+                while (used != 56)
+                    add(&zero, 1);
+                uint8_t tail[8];
+                for (int i = 0; i < 8; ++i)
+                    tail[i] = static_cast<uint8_t>(bits >> (56 - 8 * i));
+                add(tail, 8);
+                static const char *hex = "0123456789abcdef";
+                std::string out;
+                for (uint32_t word : h)
+                    for (int shift = 28; shift >= 0; shift -= 4)
+                        out.push_back(hex[(word >> shift) & 15]);
+                return out;
+            }
+        };
+
+        FILE *openFile(const std::filesystem::path &path, const char *mode)
+        {
+#ifdef _WIN32
+            const std::wstring wideMode(mode, mode + std::strlen(mode));
+            return _wfopen(path.wstring().c_str(), wideMode.c_str());
+#else
+            return std::fopen(path.string().c_str(), mode);
+#endif
+        }
+    }
+
+    std::string sha256(const void *data, size_t size)
+    {
+        Sha256 hash;
+        hash.add(static_cast<const uint8_t *>(data), size);
+        return hash.finish();
+    }
+
+    std::string sha256File(const std::filesystem::path &file)
+    {
+        FILE *in = openFile(file, "rb");
+        if (!in)
+            return {};
+        Sha256 hash;
+        std::vector<uint8_t> buffer(1u << 20);
+        for (size_t n; (n = std::fread(buffer.data(), 1, buffer.size(), in)) > 0;)
+            hash.add(buffer.data(), n);
+        std::fclose(in);
+        return hash.finish();
+    }
+
+    bool parseManifest(const std::string &text, std::vector<FileEntry> &files)
+    {
+        files.clear();
+        std::istringstream lines(text);
+        std::string line;
+        while (std::getline(lines, line))
+        {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (line.empty() || line[0] == '#')
+                continue;
+            FileEntry entry;
+            const size_t first = line.find(' ');
+            const size_t second = first == std::string::npos ? first : line.find(' ', first + 1);
+            if (second == std::string::npos)
+                return false;
+            entry.sha256 = line.substr(0, first);
+            entry.size = std::strtoull(line.substr(first + 1, second - first - 1).c_str(), nullptr, 10);
+            entry.path = line.substr(second + 1);
+            if (entry.sha256.size() != 64 || entry.sha256.find_first_not_of("0123456789abcdef") != std::string::npos ||
+                entry.path.empty() || entry.path[0] == '/' || entry.path.find('\\') != std::string::npos ||
+                entry.path.find(':') != std::string::npos || ("/" + entry.path + "/").find("/../") != std::string::npos)
+                return false;
+            files.push_back(entry);
+        }
+        return !files.empty();
+    }
+
+    std::string assetName(const std::string &path)
+    {
+        std::string name;
+        for (char c : path)
+            name += c == '/' ? std::string("__") : std::string(1, c);
+        return name;
+    }
+
+    std::vector<Asset> parseAssets(const std::string &json)
+    {
+        // the assets come in order, each ending with its browser_download_url; its name (before the uploader), size
+        // and digest are the first ones after the previous asset
+        std::vector<Asset> assets;
+        const std::string key = "\"browser_download_url\"";
+        size_t previous = json.find("\"assets\"");
+        if (previous == std::string::npos)
+            return assets;
+        for (size_t at = json.find(key); at != std::string::npos; previous = at, at = json.find(key, at + key.size()))
+        {
+            const std::string object = json.substr(previous, at - previous);
+            Asset asset;
+            asset.url = jsonString(json.substr(at), "browser_download_url");
+            const size_t name = object.find("\"name\"");
+            if (name != std::string::npos)
+                asset.name = jsonString(object.substr(name), "name");
+            const size_t size = object.find("\"size\"");
+            if (size != std::string::npos)
+            {
+                size_t digit = object.find_first_of("0123456789", size);
+                while (digit < object.size() && object[digit] >= '0' && object[digit] <= '9')
+                    asset.size = asset.size * 10 + static_cast<uint64_t>(object[digit++] - '0');
+            }
+            const size_t digest = object.find("\"digest\"");
+            if (digest != std::string::npos)
+            {
+                const std::string value = jsonString(object.substr(digest), "digest");
+                if (value.rfind("sha256:", 0) == 0)
+                    asset.sha256 = value.substr(7);
+            }
+            if (!asset.url.empty())
+                assets.push_back(asset);
+        }
+        return assets;
+    }
+
+    std::vector<FileEntry> changedFiles(const std::vector<FileEntry> &files, const std::filesystem::path &root)
+    {
+        std::vector<FileEntry> changed;
+        for (const FileEntry &entry : files)
+        {
+            const std::filesystem::path local = root / std::filesystem::u8path(entry.path);
+            std::error_code error;
+            if (!std::filesystem::is_regular_file(local, error) || std::filesystem::file_size(local, error) != entry.size ||
+                sha256File(local) != entry.sha256)
+                changed.push_back(entry);
+        }
+        return changed;
+    }
+
+    // ---- HTTP ---------------------------------------------------------------------------------------------------------
+
+#ifdef _WIN32
+    namespace
+    {
+        // GET a URL; the body goes to sink (false from it stops); the HTTP status, 0 without an answer
+        template <typename Sink>
+        int request(const std::string &url, Sink sink, std::string &error)
+        {
+            const std::wstring wide(url.begin(), url.end());
+            URL_COMPONENTS parts{};
+            parts.dwStructSize = sizeof(parts);
+            wchar_t host[256], path[2048];
+            parts.lpszHostName = host;
+            parts.dwHostNameLength = 256;
+            parts.lpszUrlPath = path;
+            parts.dwUrlPathLength = 2048;
+            if (!WinHttpCrackUrl(wide.c_str(), 0, 0, &parts))
+            {
+                error = "a bad address";
+                return 0;
+            }
             int status = 0;
             HINTERNET session = WinHttpOpen(L"WuShiRecomp-Launcher", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                             WINHTTP_NO_PROXY_BYPASS, 0);
-            HINTERNET connection = session ? WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0) : nullptr;
-            HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                                                WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
-                                           : nullptr;
-            if (request)
-                WinHttpSetTimeouts(request, 5000, 5000, 10000, 10000);
-            if (request && WinHttpSendRequest(request, L"Accept: application/vnd.github+json\r\n", static_cast<DWORD>(-1L),
-                                              WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-                WinHttpReceiveResponse(request, nullptr))
+            HINTERNET connection = session ? WinHttpConnect(session, host, parts.nPort, 0) : nullptr;
+            HINTERNET handle = connection ? WinHttpOpenRequest(connection, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                                               parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
+                                          : nullptr;
+            if (handle)
+                WinHttpSetTimeouts(handle, 10000, 10000, 30000, 30000);
+            if (handle && WinHttpSendRequest(handle, L"Accept: application/vnd.github+json, */*\r\n", static_cast<DWORD>(-1L),
+                                             WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                WinHttpReceiveResponse(handle, nullptr))
             {
                 DWORD code = 0, size = sizeof(code);
-                WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code,
-                                    &size, WINHTTP_NO_HEADER_INDEX);
+                WinHttpQueryHeaders(handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &size,
+                                    WINHTTP_NO_HEADER_INDEX);
                 status = static_cast<int>(code);
-                for (DWORD available = 0; WinHttpQueryDataAvailable(request, &available) && available > 0 && body.size() < (4u << 20);)
-                {
-                    std::string chunk(available, '\0');
-                    DWORD read = 0;
-                    if (!WinHttpReadData(request, chunk.data(), available, &read) || read == 0)
+                std::vector<char> chunk(1u << 16);
+                for (DWORD read = 0; status == 200 && WinHttpReadData(handle, chunk.data(), static_cast<DWORD>(chunk.size()), &read) && read > 0;)
+                    if (!sink(chunk.data(), read))
+                    {
+                        error = "the download stopped";
+                        status = -1;
                         break;
-                    body.append(chunk.data(), read);
-                }
+                    }
             }
-            if (request)
-                WinHttpCloseHandle(request);
+            else
+                error = "no connection";
+            if (handle)
+                WinHttpCloseHandle(handle);
             if (connection)
                 WinHttpCloseHandle(connection);
             if (session)
                 WinHttpCloseHandle(session);
             return status;
         }
-#endif
     }
 
-    void Checker::start()
+    int get(const std::string &url, std::string &body)
     {
-        if (m_state == State::Checking)
+        std::string error;
+        body.clear();
+        return request(url, [&](const char *data, size_t size) {
+            body.append(data, size);
+            return body.size() < (16u << 20);
+        }, error);
+    }
+
+    bool download(const std::string &url, const std::filesystem::path &file, std::atomic<uint64_t> *progress, std::string &error,
+                  const std::atomic<bool> *cancel)
+    {
+        std::error_code code;
+        std::filesystem::create_directories(file.parent_path(), code);
+        FILE *out = openFile(file, "wb");
+        if (!out)
+        {
+            error = "cannot write " + file.filename().string();
+            return false;
+        }
+        const int status = request(url, [&](const char *data, size_t size) {
+            if (progress)
+                *progress += size;
+            if (cancel && *cancel)
+                return false;
+            return std::fwrite(data, 1, size, out) == size;
+        }, error);
+        const bool closed = std::fclose(out) == 0;
+        if (status != 200 || !closed)
+        {
+            if (error.empty())
+                error = "the server answered " + std::to_string(status);
+            std::filesystem::remove(file, code);
+            return false;
+        }
+        return true;
+    }
+#else
+    int get(const std::string &, std::string &) { return 0; }
+    bool download(const std::string &, const std::filesystem::path &, std::atomic<uint64_t> *, std::string &error, const std::atomic<bool> *)
+    {
+        error = "only written for Windows";
+        return false;
+    }
+#endif
+
+    // ---- the updater --------------------------------------------------------------------------------------------------
+
+    Updater::~Updater()
+    {
+        if (m_thread.joinable())
+            m_thread.join();
+    }
+
+    Release Updater::release() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_release;
+    }
+
+    std::string Updater::error() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_error;
+    }
+
+    std::vector<FileEntry> Updater::pending() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_pending;
+    }
+
+    uint64_t Updater::pendingBytes() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        uint64_t total = 0;
+        for (const FileEntry &entry : m_pending)
+            total += entry.size;
+        return total;
+    }
+
+    double Updater::fraction() const
+    {
+        const uint64_t total = m_total;
+        return total ? static_cast<double>(m_done) / static_cast<double>(total) : 0.0;
+    }
+
+    void Updater::check(const std::filesystem::path &root)
+    {
+        if (m_state == State::Checking || m_state == State::Downloading)
             return;
         if (m_thread.joinable())
             m_thread.join();
         m_state = State::Checking;
-        m_thread = std::thread([this]() {
-#ifdef _WIN32
-            std::string body;
-            const std::string repository = kRepository;
-            const int status = httpGet(L"/repos/" + std::wstring(repository.begin(), repository.end()) + L"/releases/latest", body);
+        m_thread = std::thread([this, root]() { run(root, false); });
+    }
+
+    void Updater::install(const std::filesystem::path &root)
+    {
+        if (m_state != State::Available)
+            return;
+        if (m_thread.joinable())
+            m_thread.join();
+        m_state = State::Downloading;
+        m_thread = std::thread([this, root]() { run(root, true); });
+    }
+
+    void Updater::run(const std::filesystem::path &root, bool install)
+    {
+        auto fail = [&](const std::string &why) {
             std::lock_guard<std::mutex> lock(m_mutex);
+            m_error = why;
+            m_state = State::Failed;
+        };
+        const std::string base = std::string("https://github.com/") + kRepository + "/releases/download/";
+        if (!install)
+        {
+            std::string body;
+            const int status = get(std::string("https://api.github.com/repos/") + kRepository + "/releases/latest", body);
             if (status == 404)
             {
                 m_state = State::NoRelease;
                 return;
             }
             if (status != 200)
-            {
-                m_error = status ? "GitHub answered " + std::to_string(status) : std::string("no connection to GitHub");
-                m_state = State::Failed;
-                return;
-            }
-            m_release.tag = jsonString(body, "tag_name");
-            m_release.name = jsonString(body, "name");
-            m_release.url = jsonString(body, "html_url");
-            m_release.notes = jsonString(body, "body");
-            m_state = compareVersions(m_release.tag, launcher::kVersion) > 0 ? State::Available : State::UpToDate;
-#else
+                return fail(status ? "GitHub answered " + std::to_string(status) : std::string("no connection to GitHub"));
+            Release release;
+            release.tag = jsonString(body, "tag_name");
+            release.name = jsonString(body, "name");
+            release.url = jsonString(body, "html_url");
+            release.notes = jsonString(body, "body");
+            std::string manifestText;
+            if (get(base + release.tag + "/manifest.txt", manifestText) != 200)
+                return fail("the release " + release.tag + " has no file list (manifest.txt)");
+            std::vector<FileEntry> files;
+            if (!parseManifest(manifestText, files))
+                return fail("the release's file list is damaged");
+            std::vector<FileEntry> changed = changedFiles(files, root);
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_error = "only written for Windows";
-            m_state = State::Failed;
-#endif
-        });
+            m_release = release;
+            m_pending = std::move(changed);
+            m_state = m_pending.empty() ? State::UpToDate : State::Available;
+            return;
+        }
+
+        // download every changed file into .update, check it, then put them in place
+        const std::vector<FileEntry> files = pending();
+        const std::string tag = release().tag;
+        const std::filesystem::path staging = root / ".update";
+        m_done = 0;
+        m_total = pendingBytes();
+        for (const FileEntry &entry : files)
+        {
+            const std::filesystem::path target = staging / std::filesystem::u8path(entry.path);
+            std::string error;
+            if (!download(base + tag + "/" + assetName(entry.path), target, &m_done, error))
+                return fail(entry.path + ": " + error);
+            if (sha256File(target) != entry.sha256)
+                return fail(entry.path + " arrived damaged (its check sum differs)");
+        }
+        std::error_code code;
+        for (const FileEntry &entry : files)
+        {
+            const std::filesystem::path target = root / std::filesystem::u8path(entry.path);
+            std::filesystem::create_directories(target.parent_path(), code);
+            // a program that runs (the launcher itself) cannot be overwritten, but it can be renamed aside
+            std::filesystem::path aside = target;
+            aside += ".old";
+            std::filesystem::remove(aside, code);
+            if (std::filesystem::exists(target, code))
+                std::filesystem::rename(target, aside, code);
+            std::filesystem::rename(staging / std::filesystem::u8path(entry.path), target, code);
+            if (code)
+                return fail("cannot replace " + entry.path + " (is the game running?)");
+            if (target.filename() == "WuShiLauncher.exe")
+                m_restart = true;
+            else
+                std::filesystem::remove(aside, code);
+        }
+        std::filesystem::remove_all(staging, code);
+        m_state = State::Installed;
     }
 }

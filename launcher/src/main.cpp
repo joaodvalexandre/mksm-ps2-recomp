@@ -14,6 +14,7 @@
 #include "rlImGui.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <map>
 #include <cstdio>
@@ -100,6 +101,16 @@ namespace
         return {};
     }
 
+    // The port's logo, built into the launcher (assets/logo-1024.png)
+    Image logoImage()
+    {
+        static const std::string png = launcher::resourceBytes(L"LOGO");
+        if (!png.empty())
+            return LoadImageFromMemory(".png", reinterpret_cast<const unsigned char *>(png.data()), static_cast<int>(png.size()));
+        const std::filesystem::path file = findAsset("logo-1024.png");
+        return file.empty() ? Image{} : LoadImage(file.string().c_str());
+    }
+
     void loadFonts()
     {
         ImGuiIO &io = ImGui::GetIO();
@@ -114,7 +125,15 @@ namespace
         };
         g_fonts.body = load("C:/Windows/Fonts/segoeui.ttf", 18.0f);
         g_fonts.bold = load("C:/Windows/Fonts/seguisb.ttf", 18.0f);
-        g_fonts.title = load(findAsset("fonts/Cinzel.ttf"), 40.0f);
+        static const std::string cinzel = launcher::resourceBytes(L"CINZEL"); // built into the launcher
+        if (!cinzel.empty())
+        {
+            ImFontConfig config;
+            config.FontDataOwnedByAtlas = false;
+            g_fonts.title = io.Fonts->AddFontFromMemoryTTF(const_cast<char *>(cinzel.data()), static_cast<int>(cinzel.size()), 40.0f * scale, &config);
+        }
+        else
+            g_fonts.title = load(findAsset("fonts/Cinzel.ttf"), 40.0f);
         if (!g_fonts.body)
             g_fonts.body = io.Fonts->AddFontDefault();
         if (!g_fonts.bold)
@@ -133,8 +152,8 @@ namespace
         style.GrabRounding = 4.0f;
         style.TabRounding = 4.0f;
         style.PopupRounding = 4.0f;
-        style.FramePadding = ImVec2(10.0f, 6.0f);
-        style.ItemSpacing = ImVec2(10.0f, 10.0f);
+        style.FramePadding = ImVec2(10.0f, 5.0f);
+        style.ItemSpacing = ImVec2(10.0f, 7.0f);
         style.WindowPadding = ImVec2(0.0f, 0.0f);
         style.TabBarBorderSize = 2.0f;
         ImVec4 *c = style.Colors;
@@ -169,9 +188,20 @@ namespace
 
     // ---- rows -------------------------------------------------------------------------------------------------------
 
-    constexpr float kLabelWidth = 230.0f;
+    constexpr float kLabelWidth = 210.0f;
+    constexpr float kBoxWidth = 250.0f;
 
-    // A setting row: label, a list of choices, a line of help under it. Saved at once.
+    // dim text that wraps at the page's right edge, from where the cursor is
+    void dimWrapped(const char *text)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x - 16.0f);
+        ImGui::TextWrapped("%s", text);
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    }
+
+    // A setting row: label, a list of choices, its help beside it. Saved at once.
     void choiceRow(const char *label, const char *key, const std::vector<Choice> &choices, const char *help, bool enabled = true)
     {
         Settings &settings = g_app.settings;
@@ -186,13 +216,16 @@ namespace
         ImGui::TextUnformatted(label);
         ImGui::SameLine(kLabelWidth);
         ImGui::BeginDisabled(locked || !enabled);
-        ImGui::SetNextItemWidth(260.0f);
-        if (ImGui::BeginCombo("##value", shown))
+        ImGui::SetNextItemWidth(kBoxWidth);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 7.0f));
+        const bool open = ImGui::BeginCombo("##value", shown, ImGuiComboFlags_HeightLargest);
+        ImGui::PopStyleVar();
+        if (open)
         {
             for (const Choice &choice : choices)
             {
                 const bool selected = current == choice.value;
-                if (ImGui::Selectable(choice.label, selected))
+                if (ImGui::Selectable(choice.label, selected, 0, ImVec2(0.0f, 30.0f)))
                 {
                     settings.set(key, choice.value);
                     saveSettings();
@@ -208,17 +241,12 @@ namespace
             ImGui::SameLine();
             ImGui::TextDisabled("(set by %s)", mksm_settings::findSetting(key)->environment);
         }
-        if (help && *help)
+        else if (help && *help)
         {
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kLabelWidth);
-            ImGui::PushStyleColor(ImGuiCol_Text, kDim);
-            ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x - 20.0f);
-            ImGui::TextWrapped("%s", help);
-            ImGui::PopTextWrapPos();
-            ImGui::PopStyleColor();
+            ImGui::SameLine(0.0f, 16.0f);
+            dimWrapped(help);
         }
         ImGui::PopID();
-        ImGui::Spacing();
     }
 
     void onOffRow(const char *label, const char *key, const char *help, bool enabled = true)
@@ -236,8 +264,6 @@ namespace
     bool restoreButton()
     {
         ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
         return ImGui::Button("Restore defaults");
     }
 
@@ -250,14 +276,7 @@ namespace
         ImGui::PopFont();
     }
 
-    void note(const char *text)
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, kDim);
-        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x - 20.0f);
-        ImGui::TextWrapped("%s", text);
-        ImGui::PopTextWrapPos();
-        ImGui::PopStyleColor();
-    }
+    void note(const char *text) { dimWrapped(text); }
 
     // ---- pages ------------------------------------------------------------------------------------------------------
 
@@ -266,7 +285,8 @@ namespace
         heading("Display");
         choiceRow("Aspect ratio", "display.aspect",
                   {{"4:3", "4:3 (original)"}, {"16:10", "16:10"}, {"16:9", "16:9"}, {"21:9", "21:9"}, {"window", "Fill the window"}},
-                  "Wider shapes widen the 3D view; the 2D screens keep their 4:3 shape.");
+                  "Work in progress: wider shapes widen the 3D view; the 2D screens (menus, HUD) keep their 4:3 shape for "
+                  "now and will be adapted to wide monitors later.");
         onOffRow("Fullscreen", "display.fullscreen", "F11 switches in the game.");
         std::vector<Choice> monitors{{"0", "Let Windows choose"}};
         static std::vector<std::string> monitorValues, monitorLabels;
@@ -283,13 +303,13 @@ namespace
         choiceRow("Monitor", "display.monitor", monitors, nullptr);
         choiceRow("Frame rate limit", "display.framerate",
                   {{"60", "60"}, {"120", "120"}, {"240", "240"}, {"monitor", "Monitor's refresh rate"}},
-                  "The game always runs at 60; a higher limit draws its pictures more often.");
+                  "Game speed is locked at 60 fps; a higher limit only makes it smoother.");
 
         ImGui::Spacing();
         heading("Quality");
         choiceRow("Super-sampling", "display.supersampling",
                   {{"1", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}},
-                  "Smoother edges; the graphics card's work grows with it.");
+                  "Smoother edges; GPU intensive.");
         const bool canProgressive = std::atoi(g_app.settings.get("display.supersampling").c_str()) >= 4;
         onOffRow("High resolution (progressive)", "display.progressive",
                  canProgressive ? "Twice the resolution, without the interlaced weave."
@@ -302,28 +322,103 @@ namespace
                              "display.progressive", "display.filter", "display.deinterlace"});
     }
 
+    std::filesystem::path backupFolder();
+    std::filesystem::path mc0Folder();
+
+    // The game's own sound settings (its Options > Audio page), read from and written into its save file: the game
+    // and the launcher share them. The first write of a session backs the save up first.
+    struct SoundView
+    {
+        saves::Sound sound, onDisk;
+        bool have = false;
+        bool backedUp = false;
+        double readAt = -100.0;
+    } g_sound;
+
+    void writeSound()
+    {
+        std::string error;
+        const std::filesystem::path file = saves::saveFilePath(mc0Folder());
+        if (saves::writeSound(file, g_sound.sound, g_sound.backedUp ? std::filesystem::path() : backupFolder(), error))
+        {
+            g_sound.backedUp = true;
+            g_sound.onDisk = g_sound.sound;
+            setStatus("Saved into the game's save file; the game uses it from its next start.");
+        }
+        else
+            setStatus("The sound settings were not saved: " + error + ".");
+    }
+
     void soundPage()
     {
+        // read again every 2 s (the game may have changed them), unless a slider is held
+        if (GetTime() - g_sound.readAt > 2.0 && !ImGui::IsAnyItemActive())
+        {
+            g_sound.readAt = GetTime();
+            saves::Sound sound;
+            g_sound.have = saves::readSound(saves::saveFilePath(mc0Folder()), sound);
+            if (g_sound.have && !(sound == g_sound.onDisk))
+                g_sound.sound = g_sound.onDisk = sound;
+        }
         heading("Sound");
-        Settings &settings = g_app.settings;
-        int volume = std::clamp(std::atoi(settings.get("audio.volume").c_str()), 0, 100);
+        if (!g_sound.have)
+        {
+            note("The game keeps its sound settings in its save file, which it writes on its first start. Start the game "
+                 "once; its settings then show here.");
+            return;
+        }
+        auto volumeRow = [](const char *label, float &value) {
+            ImGui::PushID(label);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label);
+            ImGui::SameLine(kLabelWidth);
+            int percent = static_cast<int>(std::lround(value * 100.0f));
+            ImGui::SetNextItemWidth(kBoxWidth);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 7.0f));
+            if (ImGui::SliderInt("##volume", &percent, 0, 100, "%d %%"))
+                value = static_cast<float>(percent) / 100.0f;
+            ImGui::PopStyleVar();
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                writeSound();
+            ImGui::PopID();
+        };
+        volumeRow("Music", g_sound.sound.music);
+        volumeRow("Sound effects", g_sound.sound.effects);
+        volumeRow("Speech", g_sound.sound.speech);
+
+        static const char *kOutputs[] = {"Mono", "Stereo", "Surround", "Digital"};
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Volume");
+        ImGui::TextUnformatted("Output");
         ImGui::SameLine(kLabelWidth);
-        ImGui::BeginDisabled(settings.fromEnvironment("audio.volume"));
-        ImGui::SetNextItemWidth(260.0f);
-        if (ImGui::SliderInt("##volume", &volume, 0, 100, "%d %%"))
-            settings.set("audio.volume", std::to_string(volume));
-        if (ImGui::IsItemDeactivatedAfterEdit())
-            saveSettings();
-        ImGui::EndDisabled();
+        ImGui::SetNextItemWidth(kBoxWidth);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 7.0f));
+        const bool open = ImGui::BeginCombo("##output", kOutputs[std::min<int>(g_sound.sound.output, 3)], ImGuiComboFlags_HeightLargest);
+        ImGui::PopStyleVar();
+        if (open)
+        {
+            for (uint8_t i = 0; i < 4; ++i)
+                if (ImGui::Selectable(kOutputs[i], g_sound.sound.output == i, 0, ImVec2(0.0f, 30.0f)) && g_sound.sound.output != i)
+                {
+                    g_sound.sound.output = i;
+                    writeSound();
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine(0.0f, 16.0f);
+        dimWrapped("Stereo suits speakers and headphones.");
+        ImGui::Spacing();
+        note("These are the game's own settings, the same as its Options > Audio page: changed here, they go into the "
+             "game's save file and apply from its next start; changed in the game, they show here.");
         if (restoreButton())
-            restoreDefaults({"audio.volume"});
+        {
+            g_sound.sound = saves::Sound{};
+            writeSound();
+        }
     }
 
     void gamePage()
     {
-        heading("Language and text");
+        heading("Language");
         std::vector<Choice> languages;
         static const char *kDisc[][2] = {{"en", "English"}, {"fr", "Français"}, {"it", "Italiano"}, {"de", "Deutsch"}, {"es", "Español"}};
         for (const auto &language : kDisc)
@@ -331,66 +426,69 @@ namespace
         for (const std::string &pack : g_app.languages)
             languages.push_back({pack.c_str(), pack.c_str()});
         choiceRow("Language", "game.language", languages,
-                  "The disc's five languages, and the text packs found in Packs\\lang (translations).");
-        onOffRow("PC wording", "game.pc_text", "Rewords the text that names the PS2's memory card and controller for a PC game.");
+                  "The words of the game, from the disc's five languages or a translation in Packs\\lang. The game "
+                  "itself stays English: its splash screens, menu pictures and voices.");
         ImGui::Spacing();
-        heading("Menus and movies");
-        onOffRow("Continue and Quit Game rows", "game.continue", "The main menu's Continue (the last played save) and Quit Game.");
-        onOffRow("Skip the movies", "game.skip_movies", nullptr);
+        heading("Classic mode");
+        onOffRow("Classic mode", "game.classic",
+                 "The game as it was made: without the port's changes to its menus and text (Continue and Quit Game, the PC "
+                 "settings in the menus, the PC wording, deleting saved games).");
         ImGui::Spacing();
         heading("Launcher");
         onOffRow("Close when the game starts", "launcher.close_on_play", nullptr);
         if (restoreButton())
-            restoreDefaults({"game.language", "game.pc_text", "game.continue", "game.skip_movies", "launcher.close_on_play"});
+            restoreDefaults({"game.language", "game.classic", "launcher.close_on_play"});
     }
 
-    std::string sizeText(uint64_t bytes)
+    std::filesystem::path gamesFolder() { return g_app.paths.root / "games"; }
+
+    // the disc images placed in the games folder
+    std::vector<std::filesystem::path> discImages()
     {
-        char text[32];
-        std::snprintf(text, sizeof(text), "%.2f GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
-        return text;
+        std::vector<std::filesystem::path> images;
+        std::error_code error;
+        for (const auto &entry : std::filesystem::directory_iterator(gamesFolder(), error))
+        {
+            std::string extension = entry.path().extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (entry.is_regular_file(error) && extension == ".iso")
+                images.push_back(entry.path());
+        }
+        std::sort(images.begin(), images.end());
+        return images;
+    }
+
+    void startInstall(const std::filesystem::path &image)
+    {
+        std::string error;
+        g_app.chosenImage = image;
+        if (g_app.installer.start(image, g_app.paths.game, error))
+            setStatus("Installing...");
+        else
+            setStatus(error);
     }
 
     void gameFilesPage()
     {
         heading("Game files");
         if (g_app.gameReady)
-            ImGui::TextColored(ImVec4(0.55f, 0.80f, 0.45f, 1.0f), "Installed: the PAL disc (SLES-53524) in %s", g_app.paths.game.string().c_str());
+            ImGui::TextColored(ImVec4(0.55f, 0.80f, 0.45f, 1.0f), "Installed: the PAL disc (SLES-53524).");
         else
             ImGui::TextColored(kGold, "%s", g_app.gameWhy.c_str());
-        note("The launcher copies the files of your own disc image (an ISO of the PAL disc, SLES-53524) into the game "
-             "folder. Nothing of the game comes with the port. Your saved games (game\\mc0) are kept.");
+        note("Put your own disc image (an ISO of the PAL disc, SLES-53524) in the games folder; the launcher finds it "
+             "and copies the game's files from it. Nothing of the game comes with the port. Your saved games are kept.");
         ImGui::Spacing();
+        if (ImGui::Button("Open the games folder"))
+        {
+            std::error_code error;
+            std::filesystem::create_directories(gamesFolder(), error);
+            launcher::openWithShell(gamesFolder().wstring());
+        }
 
         launcher::Installer &installer = g_app.installer;
-        const launcher::Installer::State state = installer.state();
-        const std::string imageSetting = g_app.settings.get("game.iso");
-        if (g_app.chosenImage.empty() && !imageSetting.empty())
-            g_app.chosenImage = std::filesystem::u8path(imageSetting);
-
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Disc image");
-        ImGui::SameLine(kLabelWidth - 120.0f);
-        std::string shown = g_app.chosenImage.empty() ? std::string("(none chosen)") : g_app.chosenImage.string();
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 130.0f);
-        ImGui::BeginDisabled(true);
-        char buffer[1024];
-        std::snprintf(buffer, sizeof(buffer), "%s", shown.c_str());
-        ImGui::InputText("##image", buffer, sizeof(buffer), ImGuiInputTextFlags_ReadOnly);
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(state == launcher::Installer::State::Running);
-        if (ImGui::Button("Browse..."))
+        if (installer.state() == launcher::Installer::State::Running)
         {
-            const std::filesystem::path chosen = launcher::chooseDiscImage();
-            if (!chosen.empty())
-                g_app.chosenImage = chosen;
-        }
-        ImGui::EndDisabled();
-
-        ImGui::Spacing();
-        if (state == launcher::Installer::State::Running)
-        {
+            ImGui::Spacing();
             const float fraction = static_cast<float>(installer.fraction());
             char overlay[64];
             std::snprintf(overlay, sizeof(overlay), "%.0f %%", fraction * 100.0f);
@@ -399,36 +497,35 @@ namespace
             if (ImGui::Button("Cancel"))
                 installer.cancel();
             note(installer.message().c_str());
+            return;
         }
-        else
+        ImGui::Spacing();
+        const std::vector<std::filesystem::path> images = discImages();
+        if (images.empty())
+            ImGui::TextUnformatted("No disc image in the games folder yet.");
+        for (const std::filesystem::path &image : images)
         {
-            ImGui::BeginDisabled(g_app.chosenImage.empty());
-            if (ImGui::Button(g_app.gameReady ? "Install again" : "Install", ImVec2(160.0f, 0.0f)))
-            {
-                if (!g_app.gameReady || launcher::askYesNo("Install again", "Copy the game files again from this disc image? Your saved games are kept."))
-                {
-                    std::string error;
-                    if (installer.start(g_app.chosenImage, g_app.paths.game, error))
-                        setStatus("Installing...");
-                    else
-                        setStatus(error);
-                }
-            }
-            ImGui::EndDisabled();
-            if (state == launcher::Installer::State::Done || state == launcher::Installer::State::Failed)
-            {
-                ImGui::SameLine();
-                ImGui::TextUnformatted(installer.message().c_str());
-            }
+            ImGui::PushID(image.string().c_str());
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(image.filename().string().c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton(g_app.gameReady ? "Install again" : "Install") &&
+                (!g_app.gameReady || launcher::askYesNo("Install again", "Copy the game files again from this disc image? Your saved games are kept.")))
+                startInstall(image);
+            ImGui::PopID();
         }
+        const launcher::Installer::State state = installer.state();
+        if (state == launcher::Installer::State::Done || state == launcher::Installer::State::Failed)
+            ImGui::TextUnformatted(installer.message().c_str());
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
-        if (ImGui::Button("Open the game folder"))
-            launcher::openWithShell(g_app.paths.root.wstring());
-        ImGui::SameLine();
         if (ImGui::Button("Open the logs folder"))
+        {
+            std::error_code error;
+            std::filesystem::create_directories(g_app.paths.root / "logs", error);
             launcher::openWithShell((g_app.paths.root / "logs").wstring());
+        }
     }
 
     struct SavesView
@@ -460,6 +557,8 @@ namespace
         readSaves();
         const std::filesystem::path file = saves::saveFilePath(mc0Folder());
         heading("Saved games");
+        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::TextDisabled("Close the game before changing them here.");
         const saves::SaveFile &save = g_saves.save;
         if (!save.exists)
             ImGui::TextUnformatted("No save data yet: the game makes it the first time it saves.");
@@ -469,8 +568,8 @@ namespace
         {
             if (!save.crcOk)
                 ImGui::TextColored(kGold, "The save file's check sum is wrong: the game will call it damaged. Restore a backup below.");
-            note("Close the game before changing the saved games here.");
-            if (ImGui::BeginTable("slots", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp))
+            ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(6.0f, 2.0f));
+            if (ImGui::BeginTable("slots", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
             {
                 ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, 44.0f);
                 ImGui::TableSetupColumn("Character");
@@ -485,7 +584,6 @@ namespace
                     const saves::Slot &slot = save.slots[i];
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
-                    ImGui::AlignTextToFramePadding();
                     ImGui::Text("%u", i + 1);
                     if (!slot.used)
                     {
@@ -522,6 +620,7 @@ namespace
                 }
                 ImGui::EndTable();
             }
+            ImGui::PopStyleVar();
         }
         ImGui::Spacing();
         ImGui::BeginDisabled(!save.exists);
@@ -544,40 +643,56 @@ namespace
             launcher::openWithShell(backupFolder().wstring());
         }
 
+        // the backups on the left, the import from PCSX2 on the right
         ImGui::Spacing();
+        const float half = (ImGui::GetContentRegionAvail().x - 24.0f) * 0.5f;
+        ImGui::BeginGroup();
+        ImGui::PushItemWidth(half);
         heading("Backups");
         if (g_saves.backups.empty())
-            note("No backups yet. Every change made here backs the save file up first, into saves\\backups.");
-        else if (ImGui::BeginTable("backups", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY,
-                                   ImVec2(0.0f, std::min(6, static_cast<int>(g_saves.backups.size())) * 30.0f + 4.0f)))
         {
-            ImGui::TableSetupColumn("File");
-            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 80.0f);
-            for (const saves::BackupInfo &backup : g_saves.backups)
-            {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(backup.name.c_str());
-                ImGui::TableNextColumn();
-                ImGui::PushID(backup.name.c_str());
-                if (ImGui::SmallButton("Restore") &&
-                    launcher::askYesNo("Restore a backup", "Put " + backup.name + " back as the save file? The current one is backed up first."))
-                {
-                    std::string error;
-                    setStatus(saves::restore(backup.file, file, backupFolder(), error) ? "Restored " + backup.name + "."
-                                                                                       : "Not restored: " + error + ".");
-                    readSaves(true);
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndTable();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + half);
+            ImGui::TextDisabled("None yet. Every change made here backs the save file up first, into saves\\backups.");
+            ImGui::PopTextWrapPos();
         }
+        else
+        {
+            static std::string chosen;
+            const saves::BackupInfo *picked = &g_saves.backups.front();
+            for (const saves::BackupInfo &backup : g_saves.backups)
+                if (backup.name == chosen)
+                    picked = &backup;
+            ImGui::SetNextItemWidth(half - 100.0f);
+            if (ImGui::BeginCombo("##backup", picked->name.c_str(), ImGuiComboFlags_HeightLarge))
+            {
+                for (const saves::BackupInfo &backup : g_saves.backups)
+                    if (ImGui::Selectable(backup.name.c_str(), &backup == picked, 0, ImVec2(0.0f, 26.0f)))
+                        chosen = backup.name;
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Restore", ImVec2(90.0f, 0.0f)) &&
+                launcher::askYesNo("Restore a backup", "Put " + picked->name + " back as the save file? The current one is backed up first."))
+            {
+                std::string error;
+                setStatus(saves::restore(picked->file, file, backupFolder(), error) ? "Restored " + picked->name + "."
+                                                                                     : "Not restored: " + error + ".");
+                readSaves(true);
+            }
+            ImGui::TextDisabled("%zu backups, the newest first.", g_saves.backups.size());
+        }
+        ImGui::PopItemWidth();
+        ImGui::EndGroup();
 
-        ImGui::Spacing();
+        ImGui::SameLine(0.0f, 24.0f);
+        ImGui::BeginGroup();
         heading("Import from PCSX2");
-        note("Copies this game's save from a PCSX2 memory card image (.ps2) into the port: the PAL save, or a US one "
-             "(BASLUS-21087), which the PAL game reads as its own. It replaces the save data here (backed up first).");
+        ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + half);
+        ImGui::TextWrapped("This game's save from a PCSX2 memory card (.ps2), PAL or US: it replaces the save data here "
+                           "(backed up first).");
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
         if (ImGui::Button("Choose a memory card..."))
         {
             const std::filesystem::path card = launcher::chooseMemoryCard();
@@ -619,53 +734,304 @@ namespace
             }
             ImGui::PopID();
         }
+        ImGui::EndGroup();
     }
+
+    std::filesystem::path packsFolder() { return g_app.paths.root / "Packs"; }
+
+    // A file's extension in lower case
+    std::string extensionOf(const std::filesystem::path &file)
+    {
+        std::string extension = file.extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return extension;
+    }
+
+    // Installs a mod into Packs: a text pack (.txt) into Packs\lang, MKSMHook (.elf) into Packs, a zip unpacked
+    // (Windows' own tar) with its textures (.png, .dds) into Packs\replacements, its text packs and .elf files as above.
+    bool installMod(const std::filesystem::path &file, std::string &message)
+    {
+        std::error_code error;
+        const std::filesystem::path packs = packsFolder();
+        const std::string extension = extensionOf(file);
+        auto place = [&](const std::filesystem::path &from, const std::filesystem::path &folder, bool move) {
+            std::filesystem::create_directories(folder, error);
+            const std::filesystem::path to = folder / from.filename();
+            if (move)
+                std::filesystem::rename(from, to, error);
+            else
+                std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, error);
+            return !error;
+        };
+        if (extension == ".txt" || extension == ".elf")
+        {
+            const bool ok = place(file, extension == ".txt" ? packs / "lang" : packs, false);
+            message = ok ? "Installed " + file.filename().string() + "." : "Not installed: " + file.filename().string() + " could not be copied.";
+            return ok;
+        }
+        if (extension != ".zip")
+        {
+            message = "Not installed: the launcher takes a .zip, a text pack (.txt) or MKSMHook (.elf).";
+            return false;
+        }
+        const std::filesystem::path staging = packs / ".incoming";
+        std::filesystem::remove_all(staging, error);
+        std::filesystem::create_directories(staging, error);
+        const char *system = std::getenv("SystemRoot");
+        const std::filesystem::path tar = std::filesystem::path(system ? system : "C:\\Windows") / "System32" / "tar.exe";
+        if (launcher::runProgram(tar, L"-xf \"" + file.wstring() + L"\" -C \"" + staging.wstring() + L"\"") != 0)
+        {
+            std::filesystem::remove_all(staging, error);
+            message = "Not installed: the zip could not be unpacked.";
+            return false;
+        }
+        int textures = 0, others = 0;
+        for (auto it = std::filesystem::recursive_directory_iterator(staging, error); it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+        {
+            if (error || !it->is_regular_file(error))
+                continue;
+            const std::string kind = extensionOf(it->path());
+            if (kind == ".png" || kind == ".dds")
+                textures += place(it->path(), packs / "replacements", true);
+            else if (kind == ".txt" && it->path().filename().string().find("README") == std::string::npos)
+                others += place(it->path(), packs / "lang", true);
+            else if (kind == ".elf")
+                others += place(it->path(), packs, true);
+        }
+        std::filesystem::remove_all(staging, error);
+        if (textures + others == 0)
+        {
+            message = "Not installed: the zip holds no textures, text packs or MKSMHook.";
+            return false;
+        }
+        message = "Installed " + file.filename().string() + ": " + std::to_string(textures) + " textures, " + std::to_string(others) + " other files.";
+        return true;
+    }
+
+    void findLanguages();
+    std::string megabytes(uint64_t bytes);
+
+    // The HD texture pack's download (docs/QOL.md): the newest release of updates::kHdPackRepository, every
+    // HDTextures*.zip in it (HDTextures.p1.zip, .p2.zip) downloaded into Packs\.download, checked against GitHub's digest, unpacked by installMod
+    // and deleted, one at a time.
+    struct HdDownload
+    {
+        enum class State { Idle, Working, Done, Failed };
+        std::thread thread;
+        std::atomic<State> state{State::Idle};
+        std::atomic<uint64_t> done{0}, total{0};
+        std::atomic<bool> cancel{false};
+        mutable std::mutex mutex;
+        std::string step;
+
+        ~HdDownload()
+        {
+            cancel = true;
+            if (thread.joinable())
+                thread.join();
+        }
+        std::string stepText() const
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            return step;
+        }
+        void setStep(const std::string &text)
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            step = text;
+        }
+        void start()
+        {
+            if (state == State::Working)
+                return;
+            if (thread.joinable())
+                thread.join();
+            cancel = false;
+            done = total = 0;
+            state = State::Working;
+            thread = std::thread([this]() { run(); });
+        }
+        void fail(const std::string &why)
+        {
+            setStep(why);
+            state = State::Failed;
+        }
+        void run()
+        {
+            setStep("Looking for the pack's release...");
+            std::string body;
+            const int status = updates::get(std::string("https://api.github.com/repos/") + updates::kHdPackRepository + "/releases/latest", body);
+            if (status == 404)
+                return fail("The HD pack's release is not published yet.");
+            if (status != 200)
+                return fail(status ? "GitHub answered " + std::to_string(status) + "." : std::string("No connection to GitHub."));
+            std::vector<updates::Asset> zips;
+            for (const updates::Asset &asset : updates::parseAssets(body))
+            {
+                std::string name = asset.name;
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (name.rfind("hdtextures", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".zip") == 0 &&
+                    name.find_first_of("/\\:") == std::string::npos)
+                {
+                    zips.push_back(asset);
+                    total += asset.size;
+                }
+            }
+            if (zips.empty())
+                return fail("The HD pack's release holds no HDTextures*.zip.");
+            std::sort(zips.begin(), zips.end(), [](const updates::Asset &a, const updates::Asset &b) { return a.name < b.name; });
+
+            std::error_code error;
+            const std::filesystem::path folder = packsFolder() / ".download";
+            std::filesystem::create_directories(folder, error);
+            const uint64_t largest = std::max_element(zips.begin(), zips.end(), [](const updates::Asset &a, const updates::Asset &b) {
+                                         return a.size < b.size; })->size;
+            const std::filesystem::space_info space = std::filesystem::space(folder, error);
+            const uint64_t needed = total + largest + (512ull << 20); // the pack, plus one zip while it is unpacked
+            if (!error && space.available < needed)
+                return fail("Not enough free space: the pack needs about " + megabytes(needed) + ", the drive has " + megabytes(space.available) + ".");
+
+            int installed = 0;
+            for (size_t i = 0; i < zips.size(); ++i)
+            {
+                const updates::Asset &zip = zips[i];
+                const std::string part = "(" + std::to_string(i + 1) + " of " + std::to_string(zips.size()) + ")";
+                const std::filesystem::path file = folder / zip.name;
+                setStep("Downloading " + zip.name + " " + part + "...");
+                std::string why;
+                if (!updates::download(zip.url, file, &done, why, &cancel))
+                {
+                    std::filesystem::remove_all(folder, error);
+                    return fail(cancel ? std::string("The download was cancelled.") : zip.name + ": " + why + ".");
+                }
+                if (!zip.sha256.empty())
+                {
+                    setStep("Checking " + zip.name + " " + part + "...");
+                    if (updates::sha256File(file) != zip.sha256)
+                    {
+                        std::filesystem::remove_all(folder, error);
+                        return fail(zip.name + " arrived damaged (its check sum differs); try again.");
+                    }
+                }
+                setStep("Unpacking " + zip.name + " " + part + "...");
+                std::string message;
+                const bool ok = installMod(file, message);
+                std::filesystem::remove(file, error);
+                if (!ok)
+                {
+                    std::filesystem::remove_all(folder, error);
+                    return fail(message);
+                }
+                ++installed;
+            }
+            std::filesystem::remove_all(folder, error);
+            setStep("The HD pack is installed (" + std::to_string(installed) + " parts).");
+            state = State::Done;
+        }
+    };
+    HdDownload g_hd;
 
     void modsPage()
     {
+        heading("Mods");
+        note("Mods go in the Packs folder: texture packs in Packs\\replacements, translations in Packs\\lang, MKSMHook in "
+             "Packs. Install one from a file here (a .zip is unpacked into the right folders), or put its files there yourself.");
+        ImGui::BeginDisabled(g_hd.state == HdDownload::State::Working); // both unpack through Packs\.incoming
+        if (ImGui::Button("Install a mod..."))
+        {
+            const std::filesystem::path file = launcher::chooseModFile();
+            if (!file.empty())
+            {
+                std::string message;
+                installMod(file, message);
+                setStatus(message);
+                g_app.languages.clear();
+                findLanguages();
+            }
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Open the mods folder"))
+        {
+            std::error_code error;
+            std::filesystem::create_directories(packsFolder(), error);
+            launcher::openWithShell(packsFolder().wstring());
+        }
+
+        ImGui::Spacing();
         heading("HD textures");
         std::error_code error;
-        const std::filesystem::path replacements = g_app.paths.root / "Packs" / "replacements";
-        if (std::filesystem::is_directory(replacements, error))
-            ImGui::Text("A texture pack was found in %s.", replacements.string().c_str());
+        const std::filesystem::path replacements = packsFolder() / "replacements";
+        if (std::filesystem::is_directory(replacements, error) && !std::filesystem::is_empty(replacements, error))
+            ImGui::TextUnformatted("A texture pack is installed (Packs\\replacements).");
         else
-            ImGui::TextUnformatted("No texture pack found (Packs\\replacements).");
-        note("The game's support for HD texture packs is being built (the Classic / HD toggle). The pack's download will be offered here.");
+            ImGui::TextUnformatted("No texture pack installed.");
+        note("The HD texture pack is by TheSampaio (gbatemp.net/members/thesampaio.671890). It downloads from the port's copy "
+             "on GitHub (about 2.5 GB, and as much again while it unpacks) into Packs\\replacements. The game's support for "
+             "it (the Classic / HD choice) is being built.");
+        if (g_hd.state == HdDownload::State::Working)
+        {
+            ImGui::TextUnformatted(g_hd.stepText().c_str());
+            const uint64_t total = g_hd.total, done = g_hd.done;
+            const std::string label = megabytes(done) + " of " + megabytes(total);
+            ImGui::ProgressBar(total ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.0f,
+                               ImVec2(-1.0f, 0.0f), label.c_str());
+            if (ImGui::Button("Cancel"))
+                g_hd.cancel = true;
+        }
+        else
+        {
+            if (ImGui::Button("Download the HD pack"))
+                g_hd.start();
+            if (g_hd.state != HdDownload::State::Idle)
+                note(g_hd.stepText().c_str());
+        }
+
         ImGui::Spacing();
         heading("MKSMHook");
-        const std::filesystem::path hook = g_app.paths.root / "Packs" / "MKSMHook.elf";
-        if (std::filesystem::is_regular_file(hook, error))
-            ImGui::TextUnformatted("MKSMHook was found in Packs.");
+        if (std::filesystem::is_regular_file(packsFolder() / "MKSMHook.elf", error))
+            ImGui::TextUnformatted("MKSMHook is in Packs.");
         else
             ImGui::TextUnformatted("MKSMHook is not in Packs.");
         note("ermaccer's MKSMHook (free camera, game modes, enemy spawner) for the recompiled game: planned.");
     }
 
-    updates::Checker g_updates;
+    updates::Updater g_updater;
+
+    std::string megabytes(uint64_t bytes)
+    {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+        return text;
+    }
 
     void updatesPage()
     {
         heading("Updates");
         ImGui::Text("This launcher: version %s", launcher::kVersion);
-        const updates::Checker::State state = g_updates.state();
-        ImGui::BeginDisabled(state == updates::Checker::State::Checking);
+        const updates::Updater::State state = g_updater.state();
+        using State = updates::Updater::State;
+        const bool busy = state == State::Checking || state == State::Downloading;
+        ImGui::BeginDisabled(busy);
         if (ImGui::Button("Check for updates"))
-            g_updates.start();
+            g_updater.check(g_app.paths.root);
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        ImGui::Spacing();
         switch (state)
         {
-        case updates::Checker::State::Idle: break;
-        case updates::Checker::State::Checking: ImGui::TextUnformatted("Checking..."); break;
-        case updates::Checker::State::NoRelease: ImGui::TextUnformatted("No release has been published yet."); break;
-        case updates::Checker::State::Failed: ImGui::TextColored(kGold, "The check failed: %s.", g_updates.error().c_str()); break;
-        case updates::Checker::State::UpToDate: ImGui::Text("Up to date (the newest release is %s).", g_updates.release().tag.c_str()); break;
-        case updates::Checker::State::Available:
+        case State::Idle: break;
+        case State::Checking: ImGui::TextUnformatted("Checking..."); break;
+        case State::NoRelease: ImGui::TextUnformatted("No release has been published yet."); break;
+        case State::Failed: ImGui::TextColored(kGold, "The update stopped: %s.", g_updater.error().c_str()); break;
+        case State::UpToDate: ImGui::Text("Up to date (%s).", g_updater.release().tag.c_str()); break;
+        case State::Available:
         {
-            const updates::Release release = g_updates.release();
-            ImGui::TextColored(kGold, "%s is available.", release.tag.c_str());
-            if (ImGui::Button("Open the release page"))
-                launcher::openWithShell(std::wstring(release.url.begin(), release.url.end()));
+            const updates::Release release = g_updater.release();
+            const size_t files = g_updater.pending().size();
+            ImGui::TextColored(kGold, "%s is available: %zu file%s to download, %s.", release.tag.c_str(), files, files == 1 ? "" : "s",
+                               megabytes(g_updater.pendingBytes()).c_str());
+            if (ImGui::Button("Update"))
+                g_updater.install(g_app.paths.root);
             if (!release.notes.empty())
             {
                 ImGui::Spacing();
@@ -673,10 +1039,26 @@ namespace
             }
             break;
         }
+        case State::Downloading:
+        {
+            const float fraction = static_cast<float>(g_updater.fraction());
+            char overlay[64];
+            std::snprintf(overlay, sizeof(overlay), "%.0f %%", fraction * 100.0f);
+            ImGui::ProgressBar(fraction, ImVec2(ImGui::GetContentRegionAvail().x - 20.0f, 0.0f), overlay);
+            break;
+        }
+        case State::Installed:
+            ImGui::TextUnformatted("The update is installed.");
+            if (g_updater.restartNeeded() && ImGui::Button("Restart the launcher"))
+            {
+                launcher::startProgram(launcher::launcherFolder() / "WuShiLauncher.exe", L"");
+                g_app.quit = true;
+            }
+            break;
         }
         ImGui::Spacing();
-        note("The check asks GitHub for the port's newest release and sends nothing about you or your computer. "
-             "Installing an update from here comes with the first packaged release.");
+        note("Only the files that changed are downloaded, from the port's releases on GitHub. Nothing about you or your "
+             "computer is sent.");
     }
 
     // ---- Steam -------------------------------------------------------------------------------------------------------
@@ -719,10 +1101,10 @@ namespace
     {
         std::error_code code;
         std::filesystem::create_directories(grid, code);
-        Image logo = LoadImage(findAsset("logo-1024.png").string().c_str());
+        Image logo = logoImage();
         if (!logo.data)
         {
-            error = "the logo (assets\\logo-1024.png) was not found";
+            error = "the logo could not be read";
             return false;
         }
         ImageFormat(&logo, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
@@ -731,8 +1113,9 @@ namespace
             backdrop = LoadImage(picture.string().c_str());
         if (backdrop.data)
             ImageFormat(&backdrop, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
-        const std::filesystem::path cinzel = findAsset("fonts/Cinzel.ttf");
-        Font font = cinzel.empty() ? GetFontDefault() : LoadFontEx(cinzel.string().c_str(), 160, nullptr, 0);
+        const std::string cinzel = launcher::resourceBytes(L"CINZEL");
+        Font font = cinzel.empty() ? GetFontDefault()
+                                   : LoadFontFromMemory(".ttf", reinterpret_cast<const unsigned char *>(cinzel.data()), static_cast<int>(cinzel.size()), 160, nullptr, 0);
 
         auto background = [&](int w, int h) {
             Image image = GenImageGradientLinear(w, h, 0, Color{58, 14, 14, 255}, Color{21, 21, 23, 255});
@@ -795,50 +1178,30 @@ namespace
         {
             g_steam.read = true;
             g_steam.folder = steam::steamFolder();
-            g_steam.users = steam::users(g_steam.folder);
+            g_steam.users = steam::users(g_steam.folder); // the account signed in last first
         }
         if (GetTime() - g_steam.runningAt > 2.0)
         {
             g_steam.running = steam::steamRunning();
             g_steam.runningAt = GetTime();
         }
-        note("Adds the game to your Steam library as a non-Steam game, with its artwork. Steam starts it through this "
-             "launcher (--play), so the overlay, the controller settings and Big Picture work as with any game.");
+        note("Adds the game to your Steam library with its name, icon, banner and logo. Steam starts it through this "
+             "launcher, so the overlay, the controller settings and Big Picture work as with any game.");
         ImGui::Spacing();
-        if (g_steam.folder.empty())
+        if (g_steam.folder.empty() || g_steam.users.empty())
         {
-            ImGui::TextUnformatted("Steam is not installed (or not set up for this Windows user).");
+            ImGui::TextUnformatted(g_steam.folder.empty() ? "Steam is not installed." : "Sign in to Steam once first.");
             return;
         }
-        if (g_steam.users.empty())
-        {
-            ImGui::TextUnformatted("Steam has no user on this computer yet: sign in to Steam once first.");
-            return;
-        }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Steam account");
-        ImGui::SameLine(kLabelWidth);
-        ImGui::SetNextItemWidth(260.0f);
-        auto label = [](const steam::User &user) { return user.name.empty() ? "Account " + user.id : user.name; };
-        g_steam.user = std::clamp(g_steam.user, 0, static_cast<int>(g_steam.users.size()) - 1);
-        if (ImGui::BeginCombo("##user", label(g_steam.users[static_cast<size_t>(g_steam.user)]).c_str()))
-        {
-            for (size_t i = 0; i < g_steam.users.size(); ++i)
-                if (ImGui::Selectable(label(g_steam.users[i]).c_str(), static_cast<int>(i) == g_steam.user))
-                    g_steam.user = static_cast<int>(i);
-            ImGui::EndCombo();
-        }
-        const steam::User &user = g_steam.users[static_cast<size_t>(g_steam.user)];
-        const std::filesystem::path config = g_steam.folder / "userdata" / user.id / "config";
+        const std::filesystem::path config = g_steam.folder / "userdata" / g_steam.users.front().id / "config";
         const std::filesystem::path shortcuts = config / "shortcuts.vdf";
         steam::Node root;
         const bool readable = steam::readFile(shortcuts, root);
         const bool added = readable && steam::has(root, kSteamName);
-        ImGui::Spacing();
         if (!readable)
-            ImGui::TextColored(kGold, "This account's shortcuts.vdf is damaged; the launcher leaves it alone.");
-        else
-            ImGui::TextUnformatted(added ? "The game is in this account's library." : "The game is not in this account's library yet.");
+            ImGui::TextColored(kGold, "Steam's list of shortcuts is damaged; the launcher leaves it alone.");
+        else if (added)
+            ImGui::TextUnformatted("The game is in your Steam library.");
         if (g_steam.running)
             ImGui::TextColored(kGold, "Close Steam first: it writes its shortcuts again when it closes, over any change.");
         ImGui::Spacing();
@@ -864,7 +1227,7 @@ namespace
         if (added)
         {
             ImGui::SameLine();
-            if (ImGui::Button("Remove from Steam") && launcher::askYesNo("Remove from Steam", "Remove the game from this Steam library?"))
+            if (ImGui::Button("Remove from Steam") && launcher::askYesNo("Remove from Steam", "Remove the game from your Steam library?"))
             {
                 std::string error;
                 steam::remove(root, kSteamName);
@@ -879,7 +1242,7 @@ namespace
 
     void banner(float width)
     {
-        const float height = 150.0f;
+        const float height = 112.0f;
         ImDrawList *draw = ImGui::GetWindowDrawList();
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         if (g_app.hasBackdrop)
@@ -901,20 +1264,20 @@ namespace
         float x = 24.0f;
         if (g_app.hasLogo)
         {
-            ImGui::SetCursorScreenPos(ImVec2(origin.x + x, origin.y + 11.0f));
-            rlImGuiImageSize(&g_app.logo, 128, 128);
-            x += 128.0f + 20.0f;
+            ImGui::SetCursorScreenPos(ImVec2(origin.x + x, origin.y + 8.0f));
+            rlImGuiImageSize(&g_app.logo, 96, 96);
+            x += 96.0f + 18.0f;
         }
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + x, origin.y + 34.0f));
-        ImGui::PushFont(g_fonts.title, 40.0f);
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + x, origin.y + 20.0f));
+        ImGui::PushFont(g_fonts.title, 38.0f);
         ImGui::TextColored(kText, "WuShi Recomp");
         ImGui::PopFont();
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + x + 2.0f, origin.y + 88.0f));
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + x + 2.0f, origin.y + 68.0f));
         ImGui::TextColored(kDim, "MKSM for PC  -  a static recompilation of the PAL PS2 disc");
 
         // Play, on the right
-        const ImVec2 play(200.0f, 64.0f);
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + width - play.x - 28.0f, origin.y + 30.0f));
+        const ImVec2 play(190.0f, 56.0f);
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + width - play.x - 28.0f, origin.y + 16.0f));
         ImGui::PushStyleColor(ImGuiCol_Button, kRed);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kRedHot);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.10f, 0.12f, 1.0f));
@@ -938,9 +1301,9 @@ namespace
         ImGui::PopFont();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor(3);
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + width - play.x - 28.0f, origin.y + 30.0f + play.y + 8.0f));
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + width - play.x - 28.0f, origin.y + 16.0f + play.y + 6.0f));
         if (g_app.paths.runner.empty())
-            ImGui::TextColored(kGold, "Game program not found");
+            ImGui::TextColored(kGold, "Download the game in Updates");
         else if (!g_app.gameReady)
             ImGui::TextColored(kGold, "Install the game files first");
         else
@@ -958,9 +1321,9 @@ namespace
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
         banner(viewport->Size.x);
 
-        ImGui::SetCursorPos(ImVec2(20.0f, ImGui::GetCursorPosY() + 12.0f));
+        ImGui::SetCursorPos(ImVec2(20.0f, ImGui::GetCursorPosY() + 8.0f));
         ImGui::BeginGroup();
-        const float footer = 34.0f;
+        const float footer = 30.0f;
         ImGui::BeginChild("pages", ImVec2(viewport->Size.x - 40.0f, viewport->Size.y - ImGui::GetCursorPosY() - footer), ImGuiChildFlags_None,
                           ImGuiWindowFlags_NoBackground);
         if (ImGui::BeginTabBar("tabs"))
@@ -983,7 +1346,7 @@ namespace
                 if (ImGui::BeginTabItem(page.name, nullptr, flags))
                 {
                     ImGui::BeginChild("page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
-                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
                     ImGui::Indent(8.0f);
                     page.draw();
                     ImGui::Unindent(8.0f);
@@ -1003,6 +1366,38 @@ namespace
             ImGui::TextColored(kGold, "%s", g_app.status.c_str());
         else
             ImGui::TextColored(kDim, "Settings: %s", g_app.settings.file().string().c_str());
+
+        // a disc image placed in the games folder while the game is not installed: asked once per image
+        static double scanned = -100.0;
+        static std::vector<std::filesystem::path> asked;
+        static std::filesystem::path found;
+        if (!g_app.gameReady && g_app.installer.state() != launcher::Installer::State::Running && GetTime() - scanned > 3.0)
+        {
+            scanned = GetTime();
+            for (const std::filesystem::path &image : discImages())
+                if (std::find(asked.begin(), asked.end(), image) == asked.end())
+                {
+                    asked.push_back(image);
+                    found = image;
+                    ImGui::OpenPopup("Game found");
+                    break;
+                }
+        }
+        if (ImGui::BeginPopupModal("Game found", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            ImGui::Text("The disc image %s was found in the games folder.", found.filename().string().c_str());
+            ImGui::TextUnformatted("Install the game from it now?");
+            ImGui::Spacing();
+            if (ImGui::Button("Install", ImVec2(120.0f, 0.0f)))
+            {
+                startInstall(found);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Not now", ImVec2(120.0f, 0.0f)))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
         ImGui::End();
     }
 
@@ -1031,7 +1426,22 @@ int main(int argc, char **argv)
             play = true;
     }
     g_app.paths = launcher::findPaths(launcher::launcherFolder());
+    // a launcher started alone (downloaded to the Desktop, say) moves into a folder of its own first
+    if (!play && g_app.paths.root == launcher::launcherFolder() && launcher::moveIntoOwnFolder("WuShi Recomp"))
+        return 0;
+    {
+        // the folders around it, and the file the settings go in; the copy an update replaced
+        std::error_code error;
+        for (const char *folder : {"games", "Packs", "saves", "logs"})
+            std::filesystem::create_directories(g_app.paths.root / folder, error);
+        std::filesystem::remove(launcher::launcherFolder() / "WuShiLauncher.exe.old", error);
+    }
     g_app.settings.load(g_app.paths.settings);
+    {
+        std::error_code error;
+        if (!std::filesystem::exists(g_app.paths.settings, error))
+            g_app.settings.save();
+    }
     refreshGame();
     findLanguages();
     if (play)
@@ -1050,9 +1460,8 @@ int main(int argc, char **argv)
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);
 
-    if (const std::filesystem::path logo = findAsset("logo-1024.png"); !logo.empty())
     {
-        Image image = LoadImage(logo.string().c_str());
+        Image image = logoImage();
         if (image.data)
         {
             ImageResize(&image, 256, 256);
@@ -1093,7 +1502,9 @@ int main(int argc, char **argv)
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     ImGui::GetIO().IniFilename = nullptr;
 
+    g_updater.check(g_app.paths.root); // the newest release, in the background
     launcher::Installer::State lastState = launcher::Installer::State::Idle;
+    updates::Updater::State lastUpdate = updates::Updater::State::Idle;
     while (!WindowShouldClose() && !g_app.quit)
     {
         // an install that ends: the game folder is checked again, the image kept for the game's sector reads
@@ -1108,6 +1519,10 @@ int main(int argc, char **argv)
         else if (state != lastState && state == launcher::Installer::State::Failed)
             setStatus(g_app.installer.message());
         lastState = state;
+        // an update that put the game's program in place
+        if (g_updater.state() != lastUpdate && g_updater.state() == updates::Updater::State::Installed)
+            g_app.paths.runner = launcher::findRunner(g_app.paths.root, launcher::launcherFolder());
+        lastUpdate = g_updater.state();
 
         BeginDrawing();
         ClearBackground(Color{21, 21, 23, 255});

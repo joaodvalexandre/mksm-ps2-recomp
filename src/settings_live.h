@@ -10,7 +10,6 @@ namespace mksm_live
     void applyDeinterlace(const std::string &setting); // "1" or "0"
     void applyFramerate(const std::string &setting);   // "60", "120" or "monitor"
     void applyPicture();                               // super-sampling and progressive, as the settings now say
-    void applySkipMovies(const std::string &setting);  // "1" or "0"
     void holdGamePad(bool hold); // the game sees no button pressed while held (the menu takes the input)
 }
 

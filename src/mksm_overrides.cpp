@@ -437,9 +437,16 @@ namespace
     static_assert(kPortTextCount == std::size(kPortStrings), "one id per port string");
     void pcOptionRowsTextLoaded(uint8_t *rdram); // the Game Options rows take the port strings' ids
 
-    constexpr uint32_t kLanguageAddress = 0x004E5C08u;   // the disc set in use
+    // The language: the game always runs its English set (the splash, the menu pictures, the voices and the layouts
+    // stay English) and a chosen language changes only the words. The boot's text queue (0x1CFB98, single caller
+    // 0x1D41F0) is the only reader of the language word for the text: it is wrapped to see the chosen set while it
+    // runs, so the two text assets come from that set (docs/research/2026-12-11-sound-options-and-language.md, B).
+    constexpr uint32_t kLanguageAddress = 0x004E5C08u;   // the disc set in use (0 English: everything but the text)
     constexpr uint32_t kPickLanguageAddress = 0x00227378u; // returns the disc set from the system language
     constexpr uint32_t kPickLanguageFirstWords[2] = {0x27BDFFF0u, 0xFFBF0000u};
+    constexpr uint32_t kTextQueueAddress = 0x001CFB98u;   // queues the game text and system messages of the set
+    constexpr uint32_t kTextQueueEnd = 0x001CFDD8u;
+    constexpr uint32_t kTextQueueFirstWords[2] = {0x27BDFFE0u, 0x0000202Du};
     using mksm_text::decodePackValue;
     using mksm_text::discLanguageIndex;
     using mksm_text::encodePackValue;
@@ -475,7 +482,8 @@ namespace
     };
 
     std::unique_ptr<TextPack> g_textPack;
-    int g_forcedLanguage = -1; // the disc set MKSM_LANGUAGE picks, -1 for the game's own choice
+    uint32_t g_textLanguage = 0; // the disc set the text comes from (MKSM_LANGUAGE, or a text pack's base)
+    PS2Runtime::RecompiledFunction g_textQueueOriginal = nullptr;
     bool g_pcWording = true;
     std::filesystem::path g_textExportPath;
     std::string g_textExport[2];  // the exported sections, by loader
@@ -523,7 +531,16 @@ namespace
         (void)rdram;
         (void)runtime;
         ctx->pc = getRegU32(ctx, 31);
-        setReturnU32(ctx, static_cast<uint32_t>(g_forcedLanguage));
+        setReturnU32(ctx, 0u); // English, whatever the language of the text
+    }
+
+    // The text queue and its resume entries: the language word reads as the text's set while a piece of it runs.
+    void wrappedTextQueue(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t word = readU32(rdram, kLanguageAddress);
+        writeU32(rdram, kLanguageAddress, g_textLanguage);
+        g_textQueueOriginal(rdram, ctx, runtime);
+        writeU32(rdram, kLanguageAddress, word);
     }
 
     // Applies the pack, the PC wording and the port's strings to the strings of one loader's asset.
@@ -620,7 +637,7 @@ namespace
             p += length;
         }
 
-        editTextStrings(index, readU32(rdram, kLanguageAddress), entries);
+        editTextStrings(index, g_textLanguage, entries);
 
         size_t size = 4u;
         for (const auto &entry : entries)
@@ -673,7 +690,7 @@ namespace
         }
         g_textExport[index] = section;
 
-        const uint32_t language = std::min<uint32_t>(readU32(rdram, kLanguageAddress), 4u);
+        const uint32_t language = std::min<uint32_t>(g_textLanguage, 4u);
         std::error_code error;
         if (g_textExportPath.has_parent_path())
             std::filesystem::create_directories(g_textExportPath.parent_path(), error);
@@ -749,28 +766,41 @@ namespace
             g_textExportPath = std::filesystem::path(path);
         if (const char *code = std::getenv("MKSM_LANGUAGE"); code && *code)
         {
-            g_forcedLanguage = discLanguageIndex(code);
-            if (g_forcedLanguage < 0)
+            const int disc = discLanguageIndex(code);
+            if (disc >= 0)
+                g_textLanguage = static_cast<uint32_t>(disc);
+            else
             {
                 const std::filesystem::path path = textPackDirectory() / (std::string(code) + ".txt");
                 if (loadTextPack(path, code))
-                    g_forcedLanguage = g_textPack->base;
+                    g_textLanguage = static_cast<uint32_t>(g_textPack->base);
                 else
                     std::fprintf(stderr, "[mksm] MKSM_LANGUAGE=%s: no disc language and no text pack %s; the game's text is used\n",
                                  code, path.string().c_str());
             }
         }
 
+        // the game runs in English (whatever the system language says); the text queue alone sees another set
         uint8_t *rdram = runtime.memory().getRDRAM();
-        if (g_forcedLanguage >= 0)
+        if (readU32(rdram, kPickLanguageAddress) == kPickLanguageFirstWords[0] &&
+            readU32(rdram, kPickLanguageAddress + 4u) == kPickLanguageFirstWords[1] &&
+            runtime.replaceFunction(kPickLanguageAddress, pickLanguage))
         {
-            if (readU32(rdram, kPickLanguageAddress) == kPickLanguageFirstWords[0] &&
-                readU32(rdram, kPickLanguageAddress + 4u) == kPickLanguageFirstWords[1] &&
-                runtime.replaceFunction(kPickLanguageAddress, pickLanguage))
-                std::fprintf(stderr, "[mksm] the %s text set is used\n", kDiscLanguageNames[g_forcedLanguage]);
-            else
-                std::fprintf(stderr, "[mksm] the language picker was not found at 0x%08X\n", kPickLanguageAddress);
+            if (g_textLanguage != 0u)
+            {
+                if (readU32(rdram, kTextQueueAddress) == kTextQueueFirstWords[0] &&
+                    readU32(rdram, kTextQueueAddress + 4u) == kTextQueueFirstWords[1] &&
+                    runtime.replaceFunctionWithResumes(kTextQueueAddress, kTextQueueEnd, wrappedTextQueue, &g_textQueueOriginal) != 0u)
+                    std::fprintf(stderr, "[mksm] the game runs in English with the %s text\n", kDiscLanguageNames[g_textLanguage]);
+                else
+                {
+                    g_textQueueOriginal = nullptr;
+                    std::fprintf(stderr, "[mksm] the text queue was not found at 0x%08X; the text stays English\n", kTextQueueAddress);
+                }
+            }
         }
+        else
+            std::fprintf(stderr, "[mksm] the language picker was not found at 0x%08X\n", kPickLanguageAddress);
 
         const PS2Runtime::RecompiledFunction wrappers[] = {wrappedTextLoader<0>, wrappedTextLoader<1>};
         for (size_t i = 0; i < std::size(g_textLoaders); ++i)
@@ -1130,6 +1160,8 @@ namespace
 
     void installSaveDeletion(PS2Runtime &runtime)
     {
+        if (const char *classic = std::getenv("MKSM_CLASSIC"); classic && *classic == '1')
+            return; // Classic mode: Load Game as the game made it
         installGuestHook(runtime, g_loadGameInputHook,
                          hookedCall<beforeLoadGameInput, afterLoadGameInput, &g_loadGameInputHook>);
         installGuestHook(runtime, g_confirmDialogInputHook,
@@ -2662,11 +2694,6 @@ namespace
             {"display.supersampling", kPortPcSupersampling, true,
              {{"1", nullptr, kGameText | kTextOff}, {"2", "2x", kNoText}, {"4", "4x", kNoText}, {"8", "8x", kNoText}, {"16", "16x", kNoText}}},
             {"display.progressive", kPortPcProgressive, true, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
-            {"audio.volume", kPortPcVolume, true,
-             {{"0", "0%", kNoText}, {"10", "10%", kNoText}, {"20", "20%", kNoText}, {"30", "30%", kNoText},
-              {"40", "40%", kNoText}, {"50", "50%", kNoText}, {"60", "60%", kNoText}, {"70", "70%", kNoText},
-              {"80", "80%", kNoText}, {"90", "90%", kNoText}, {"100", "100%", kNoText}}},
-            {"game.skip_movies", kPortPcSkipMovies, true, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
             {"game.language", kPortPcLanguage, false,
              {{"en", "English", kNoText}, {"fr", "Fran\xE7" "ais", kNoText}, {"it", "Italiano", kNoText},
               {"de", "Deutsch", kNoText}, {"es", "Espa\xF1ol", kNoText}}},
@@ -2740,10 +2767,6 @@ namespace
             mksm_live::applyFramerate(value);
         else if (key == "display.supersampling" || key == "display.progressive")
             mksm_live::applyPicture();
-        else if (key == "game.skip_movies")
-            mksm_live::applySkipMovies(value);
-        else if (key == "audio.volume" && IsAudioDeviceReady())
-            SetMasterVolume((std::min)(100.0f, (std::max)(0.0f, static_cast<float>(std::atof(value.c_str())))) / 100.0f);
     }
 
     void pcOptionRowsTextLoaded(uint8_t *rdram)
@@ -3559,7 +3582,7 @@ namespace
             std::fprintf(stderr, "[mksm-labels] page %u%s: crc %08X bmp %u box %.1f,%.1f-%.1f,%.1f alpha %u\n", g_feDumpPage,
                          g_renderingOptions ? "" : " outside",
                          shape.crc, shape.bitmap, shape.left, shape.top, shape.right, shape.bottom, shape.alpha);
-        const bool english = readU32(rdram, kLanguageAddress) == 0u || g_textPack;
+        const bool english = g_textLanguage == 0u || g_textPack; // the words of the port's labels
         const uint32_t crc = shape.crc;
         const MenuLabel *known = findMenuLabel(crc);
         bool star = false;
@@ -5532,7 +5555,6 @@ namespace mksm_live
         g_displayRuntime->gs().setPictureSettings(static_cast<uint32_t>(std::max(samples, 1)), progressive);
     }
 
-    void applySkipMovies(const std::string &setting) { g_skipMovies = setting == "1"; }
 
     void holdGamePad(bool hold)
     {

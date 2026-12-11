@@ -39,6 +39,22 @@ namespace mksm_settings
             return game.parent_path() / "settings.ini";
         }
 
+        // Classic mode (game.classic, MKSM_CLASSIC=1): the switches of the port's changes to the menus and text, each
+        // left as it is when its own variable is set
+        void applyClassicMode()
+        {
+            const char *classic = std::getenv("MKSM_CLASSIC");
+            if (!classic || *classic != '1')
+                return;
+            static const char *const kOriginal[][2] = {{"MKSM_PC_TEXT", "0"},    {"MKSM_CONTINUE", "0"},
+                                                       {"MKSM_FONT_LABELS", "0"}, {"MKSM_PC_OPTIONS", "0"},
+                                                       {"MKSM_BOOT_MESSAGES", "1"}};
+            for (const auto &setting : kOriginal)
+                if (!std::getenv(setting[0]))
+                    _putenv_s(setting[0], setting[1]);
+            std::fprintf(stderr, "[mksm] settings: Classic mode, the game's menus and text as they were made\n");
+        }
+
         void load()
         {
             g_path = findPath();
@@ -47,7 +63,10 @@ namespace mksm_settings
 
             FILE *file = _wfopen(g_path.wstring().c_str(), L"rb");
             if (!file)
-                return; // no file yet: every setting at its default
+            {
+                applyClassicMode(); // no file yet: every setting at its default (MKSM_CLASSIC may still be set)
+                return;
+            }
             std::string content;
             char buffer[4096];
             for (size_t n; (n = std::fread(buffer, 1, sizeof(buffer), file)) > 0;)
@@ -69,6 +88,7 @@ namespace mksm_settings
                 }
             }
             std::fprintf(stderr, "[mksm] settings: %s (%u changed from their defaults)\n", g_path.string().c_str(), applied);
+            applyClassicMode();
         }
 
         struct Loader

@@ -1,3 +1,6 @@
 // The launcher's icon (the game's: assets/icon.ico, made by tools/make_icon.py), for the file and the window.
 1 ICON "../../assets/icon.ico"
 GLFW_ICON ICON "../../assets/icon.ico"
+// built in, so that the launcher is one file
+LOGO RCDATA "../../assets/logo-1024.png"
+CINZEL RCDATA "../../assets/fonts/Cinzel.ttf"

@@ -251,10 +251,6 @@ namespace mksm_settings_menu
             rows.push_back({"display.framerate", "Frame rate limit",
                             "How often the window draws. The game runs at 60 frames a second in every choice.",
                             Apply::Live, {{"60", "60"}, {"120", "120"}, {"240", "240"}, {"monitor", "Monitor"}}});
-            std::vector<Choice> volumes;
-            for (int volume = 0; volume <= 100; volume += 5)
-                volumes.push_back({std::to_string(volume), std::to_string(volume) + "%"});
-            rows.push_back({"audio.volume", "Volume", "The volume of the game's sound.", Apply::Live, volumes});
             rows.push_back({"display.supersampling", "Super-sampling",
                             "Draws the 3D at a higher resolution and scales it down. The GPU's work grows with it.",
                             Apply::Live, {{"1", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}}});
@@ -265,8 +261,6 @@ namespace mksm_settings_menu
                             {{"0", "Automatic"}, {"1", "1 (primary)"}, {"2", "2"}, {"3", "3"}, {"4", "4"}}});
             rows.push_back({"game.language", "Language", "The language of the game's text.", Apply::NextStart,
                             languageChoices()});
-            rows.push_back({"game.skip_movies", "Skip movies", "Skips the game's movies.", Apply::Live,
-                            {{"0", "Off"}, {"1", "On"}}});
 
             for (Row &row : rows)
             {
@@ -308,10 +302,6 @@ namespace mksm_settings_menu
                 mksm_live::applyFramerate(value);
             else if (key == "display.supersampling" || key == "display.progressive")
                 mksm_live::applyPicture();
-            else if (key == "game.skip_movies")
-                mksm_live::applySkipMovies(value);
-            else if (key == "audio.volume" && rl::IsAudioDeviceReady())
-                rl::SetMasterVolume(static_cast<float>(std::atoi(value.c_str())) / 100.0f);
         }
 
         void change(Row &row, int step, bool wrap)

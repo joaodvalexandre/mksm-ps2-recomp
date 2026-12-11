@@ -2387,3 +2387,38 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   `launcher_tests` (102 checks: an ISO image, a memory card with and without ECC, save files, the settings text, the
   VDF round trip, the shortcut id against zlib's CRC-32, versions and JSON) runs with `-Tests` and `-LauncherOnly`.
   `--page <tab>` opens a tab first; `scripts\screenshot.ps1 -ProcessName WuShiLauncher` captures its window.
+- **The launcher, second round** (the user's review of the first one):
+  - Settings removed from the launcher and the game's menus: Skip Movies (it breaks the story at some points), the
+    port's own volume (the game's sound settings take its place), PC wording and the Continue row as separate
+    settings. In their place **Classic mode** (`game.classic`, `MKSM_CLASSIC=1`): the game as it was made, without the
+    port's changes to its menus and text (`applyClassicMode` in `z_settings.cpp` sets the five variables listed in
+    AGENTS.md where they are not set; the save deletion is not installed).
+  - **The language changes only the words** (docs/research/2026-12-11-sound-options-and-language.md, B). The
+    language picker `0x227378` is replaced to return English always, and the boot's text queue `0x1CFB98` (the only
+    reader of the language word `0x4E5C08` for the text, through the getter `0x1E7120` after its first call) is
+    wrapped with its resume entries: the word reads as the chosen set while a piece of it runs and is put back after.
+    So the two text assets come from the chosen set and everything else (the splash screens, the label pictures, the
+    voices, the per-language layout offsets) stays English. The PC wording and the font labels follow the text's set
+    (`g_textLanguage`), not the word.
+  - **Sound page**: the game's own sound settings, read from and written into the save file (music, effects and speech
+    volume, floats at 0x48, 0x4C, 0x50; the output byte at 0x54: Mono, Stereo, Surround, Digital), with the CRC
+    written again and a backup before the first write of a session; the game applies them at boot. A percent slider
+    keeps any value (this machine's save had 0.75, not a step of 0.1).
+  - **Game files**: the disc image goes in the `games` folder beside the launcher; the launcher looks for one every
+    3 s while the game is not installed and offers to install it (once per image).
+  - **A single exe**: started where none of its files are (the Desktop, say), it makes a folder `WuShi Recomp`, moves
+    itself into it and starts again from there, making `games`, `Packs`, `saves`, `logs` and `settings.ini`. The
+    logo and Cinzel are built into it (resources `LOGO`, `CINZEL`).
+  - **Updates** like a store's: a release holds `manifest.txt` (SHA-256, size, path a line, `tools/make_release.py`)
+    and the files as assets; only the files whose hash differs are downloaded (WinHTTP, into `.update`, checked,
+    then put in place; the running launcher is renamed aside and replaced).
+  - **Mods**: "Install a mod..." takes a `.zip` (unpacked by Windows' `tar`: textures to `Packs\replacements`, text
+    packs to `Packs\lang`, `.elf` to `Packs`), a `.txt` or an `.elf`. **The HD pack download**: the newest release of
+    `joaodvalexandre/mksm-mods` (a mirror of TheSampaio's pack and ermaccer's MKSMHook, made by the user) holds
+    `HDTextures.p1.zip` and `HDTextures.p2.zip`, every `HDTextures*.zip` is downloaded in turn, checked against
+    GitHub's SHA-256 digest, unpacked and deleted (free space checked first, Cancel). The two zips were checked
+    against `Packs/replacements`: 1443 + 1443 PNGs, none repeated within or between them, together exactly the 2886
+    of the pack, every one equal in size and CRC. Not tried for real: the repository was still private.
+  - **Steam**: no account list; the shortcut goes to the most recent account, with its name, icon, banner and logo.
+  - **Compact pages**: the help beside each setting instead of under it, a lower banner, tighter rows; the Saves page
+    has its backups (a list and Restore) and the PCSX2 import side by side.

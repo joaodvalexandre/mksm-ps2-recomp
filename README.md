@@ -63,6 +63,9 @@ See [AGENTS.md](AGENTS.md): extract the disc into `game\`, run `scripts\build.cm
 - [ermaccer](https://github.com/ermaccer), for [MKSMHook](https://github.com/ermaccer/MKSMHook): the way into the
   game's own debug menu (rewriting the pause menu's Continue entry) comes from it. The PAL addresses were worked out
   from its US ones, and `MKSM_DEBUG_MENU=1` uses that menu's Map Select to test the game room by room.
+- [TheSampaio](https://gbatemp.net/members/thesampaio.671890/), for the HD texture pack (2886 textures at 4x), which
+  the launcher downloads from a mirror in [mksm-mods](https://github.com/joaodvalexandre/mksm-mods); the pack is their
+  work and is not part of this repository.
 - [OAleex](https://github.com/OAleex), for [OpenShao](https://github.com/OAleex/OpenShao), the game's Xbox
   recompilation: the design of the native settings pages and of drawing the menu label pictures as text in the
   game's font comes from it, and its catalogue of the label bitmaps' CRCs (the PS2 clips have the same ones) gives

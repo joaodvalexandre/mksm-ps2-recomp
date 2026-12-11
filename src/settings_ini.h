@@ -27,11 +27,8 @@ namespace mksm_settings
         {"display.progressive", "PS2X_GS_PROGRESSIVE", "0", "1: a progressive picture at twice the resolution (needs supersampling 4 or more)"},
         {"display.framerate", "MKSM_FRAMERATE", "60", "60 (one window frame per game frame), 120, 240, or monitor (the monitor's refresh rate); the game runs at 60 either way"},
         {"display.monitor", "MKSM_MONITOR", "0", "the monitor the window opens on: 1 the primary, 2 and up the others from left to right; 0 lets Windows choose"},
-        {"audio.volume", "MKSM_VOLUME", "100", "0 to 100 (percent)"},
         {"game.language", "MKSM_LANGUAGE", "en", "en, fr, it, de, es, or the name of a text pack in Packs/lang (docs/TRANSLATING.md)"},
-        {"game.skip_movies", "MKSM_SKIP_MOVIES", "0", "1 skips the movies"},
-        {"game.pc_text", "MKSM_PC_TEXT", "1", "1 rewords the text that names the PS2's hardware (memory card, DUALSHOCK 2) for a PC game, 0 keeps the original"},
-        {"game.continue", "MKSM_CONTINUE", "1", "1 adds the main menu's Continue and Quit Game rows, 0 removes them"},
+        {"game.classic", "MKSM_CLASSIC", "0", "1: Classic mode, the game as it was made, without the port's changes to its menus and text (no Continue or Quit Game rows, no PC settings rows, the original wording, label pictures and boot messages)"},
         {"game.iso", "MKSM_ISO", "", "the disc image the game files were installed from (the game reads a few sectors from it)"},
         {"launcher.close_on_play", "", "1", "1 closes the launcher when the game starts"},
     };

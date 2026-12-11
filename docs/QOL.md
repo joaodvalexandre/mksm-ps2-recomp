@@ -235,8 +235,10 @@ the host: `patches/0079`), removed when the section is done. The window title is
   first (`tools/add_to_steam.py`, testable on synthetic VDF files on Linux).
 - [ ] **Launcher** (languages, mods, automatic updates) - part (2026-12-11): `launcher/` (docs/MKSM.md, 2026-12-11) has
   Play, the settings pages, the first-run install from the disc image, the saves page (list, delete, back up, restore,
-  import from a PCSX2 card), Add to Steam and the update check; still to do: installing updates (with the first
-  packaged release), the HD pack download and toggle, MKSMHook. Started first on 2026-12-11 (the user), not last. Mods start with the texture packs; a
+  import from a PCSX2 card), Add to Steam and the update check; second round (2026-12-11): the game's sound settings,
+  Classic mode, the text-only language, the games folder, a single exe, updates of the changed files only, installing
+  mods, the HD pack download (from `joaodvalexandre/mksm-mods`), compact pages; still to do: a first packaged release
+  to try the updates on, the HD toggle (with the game's support), MKSMHook. Started first on 2026-12-11 (the user), not last. Mods start with the texture packs; a
   settings-recovery path ("Restore defaults" for the video settings) is worth having. The HD texture pack's download
   lives here (the user, 2026-12-10), never in the game: the game only detects a pack already placed (section 1).
   Scope asked for on 2026-12-10 (the user): check for updates (and install them), configure the graphics (aspect,

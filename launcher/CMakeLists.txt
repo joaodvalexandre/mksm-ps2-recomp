@@ -53,9 +53,6 @@ if(MSVC)
     target_compile_options(launcher_tests PRIVATE /utf-8)
 endif()
 
-# the launcher's pictures and fonts beside it (a release folder takes the same files)
-add_custom_command(TARGET WuShiLauncher POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WuShiLauncher>/assets/fonts"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/../assets/logo-1024.png" "$<TARGET_FILE_DIR:WuShiLauncher>/assets/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/../assets/fonts/Cinzel.ttf" "${CMAKE_CURRENT_SOURCE_DIR}/../assets/fonts/OFL.txt"
-            "$<TARGET_FILE_DIR:WuShiLauncher>/assets/fonts/")
+# the logo and the lettering are built into the launcher (src/launcher.rc): it is one file
+set_property(SOURCE src/launcher.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../assets/logo-1024.png"
+             "${CMAKE_CURRENT_SOURCE_DIR}/../assets/fonts/Cinzel.ttf")

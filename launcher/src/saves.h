@@ -63,6 +63,27 @@ namespace saves
     // Empties a saved game (1 to 9) and writes the CRC again, after a backup.
     bool deleteSlot(const std::filesystem::path &file, int slot, const std::filesystem::path &backupFolder, std::string &error);
 
+    // The game's sound settings, in its options block at the start of the save file (0x44 to 0x6A3, copied to and
+    // from RAM 0x5C3F80; docs/research/2026-12-11-sound-options-and-language.md). The game applies them at boot.
+    constexpr uint32_t kMusicOffset = 0x48u;   // float, 0 to 1
+    constexpr uint32_t kEffectsOffset = 0x4Cu; // float, 0 to 1
+    constexpr uint32_t kSpeechOffset = 0x50u;  // float, 0 to 1
+    constexpr uint32_t kOutputOffset = 0x54u;  // byte: 0 Mono, 1 Stereo, 2 Surround, 3 Digital
+    struct Sound
+    {
+        float music = 0.9f, effects = 0.9f, speech = 0.9f; // the game's defaults
+        uint8_t output = 1;
+        bool operator==(const Sound &other) const
+        {
+            return music == other.music && effects == other.effects && speech == other.speech && output == other.output;
+        }
+    };
+    // false when the save file is missing or not of the right size (the game writes it on its first start)
+    bool readSound(const std::filesystem::path &file, Sound &sound);
+    // Writes them (volumes clamped to 0..1, the output to 0..3) and the CRC again; a backup first when backupFolder is
+    // not empty.
+    bool writeSound(const std::filesystem::path &file, const Sound &sound, const std::filesystem::path &backupFolder, std::string &error);
+
     // A PCSX2 memory card image (.ps2): its top-level folders and their files.
     struct CardFolder
     {

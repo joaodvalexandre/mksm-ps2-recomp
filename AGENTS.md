@@ -24,7 +24,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 | `tools/text_pack.py` | checks a text pack (`check <pack> [--base <template>]`) and lists changed ids between two templates (`diff`); tests in `tools/tests/` (`python -m unittest discover -s tools/tests`) |
 | `src/text_pack.h` | the text pack parser (decode/encode of a value, `parseTextPack`), no Windows dependencies; included by `mksm_overrides.cpp`; tested on Linux by `tools/tests/text_pack_test.cpp` (`g++ -std=c++17 -I src tools/tests/text_pack_test.cpp`) |
 | `tools/menu_labels.py` | builds menu label pictures in the game's lettering for any text (translations, new menu entries): letters cut from an HD pack's labels (`Packs/replacements`), a fallback font for the missing ones (`Packs/fonts/Cinzel.ttf`); `glyphs`, `render`, `compare`, `sheet`; the output is game art, kept in `Packs/` (see `docs/research/2026-12-10-menu-labels-and-font.md`) |
-| `launcher/` | the launcher (`WuShiLauncher.exe`, C++ with raylib and Dear ImGui): Play, the settings of `settings.ini` (table and format shared with the game: `src/settings_ini.h`), the first-run install from the player's disc image, the saves, Add to Steam, the update check; `scripts\build.cmd` builds it after the game (`-LauncherOnly` alone) into `PS2Recomp\out\build-launcher`; tests `launcher_tests` (run by `-Tests` and `-LauncherOnly`); game pictures only from `Packs` at run time |
+| `launcher/` | the launcher (`WuShiLauncher.exe`, C++ with raylib and Dear ImGui): Play, the settings of `settings.ini` (table and format shared with the game: `src/settings_ini.h`), the first-run install from a disc image in its `games` folder, the game's own sound settings (written into the save), the saves, the mods and the HD pack download (from `joaodvalexandre/mksm-mods`), Add to Steam, the updates (only the changed files of the newest release, `tools/make_release.py`); a single exe that makes its folder around it on its first start; `scripts\build.cmd` builds it after the game (`-LauncherOnly` alone) into `PS2Recomp\out\build-launcher`; tests `launcher_tests` (run by `-Tests` and `-LauncherOnly`); game pictures only from `Packs` at run time |
 | `tools/make_icon.py` | writes the game's icon `assets/icon.ico` (16 to 256 px) from the colour logo `assets/logo-1024.png`; the build puts it in the executable as the resource `GLFW_ICON` (`scripts/app-icon.cmake`), which GLFW's window class loads, so the file, the window and the taskbar show it; test in `tools/tests/` |
 | `tools/return_targets.py` | lists the return addresses of calls that fall inside another function without a resume point (run after a build; fix with an entry point in `config/recomp.toml`) |
 | `tools/vif1_dump.py` | decodes a recording of raw VIF1 data (the `MKVD` format): the commands, a summary, and the UNPACKs between program launches (`--launches`) |
@@ -98,10 +98,14 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    shape of every Options frame).
    `MKSM_HOST_PAD=0` makes the game ignore the real controller and keyboard (a pad script still presses), for test runs beside another program.
    The game's text is reworded for a PC game where it names the PS2's hardware (memory card, MEMORY CARD slot, console,
-   DUALSHOCK 2); `MKSM_PC_TEXT=0` keeps the original. `MKSM_LANGUAGE=en|fr|it|de|es` picks one of the disc's text sets;
+   DUALSHOCK 2); `MKSM_PC_TEXT=0` keeps the original. `MKSM_LANGUAGE=en|fr|it|de|es` picks one of the disc's text sets (the words
+   only: the game itself stays English, its splash screens, menu pictures and voices);
    any other code reads the text pack `Packs/lang/<code>.txt` (a translation, any string length; `MKSM_LANG_DIR` moves
    the folder), and `MKSM_TEXT_EXPORT=<absolute file>` writes the loaded text as a pack template (`docs/TRANSLATING.md`). The main menu has a Continue row that loads the last played saved game (`continue.txt` beside `settings.ini`; `MKSM_CONTINUE=0` removes it; highlighted, it shows the save's character and progress), and greys out Load Game while no slot is used; a last row Quit Game closes the game (`MKSM_CONTINUE=0` removes both rows). Square on the Load Game screen deletes the highlighted saved game
    (after a No/Yes dialog; the file in `game\mc0` is rewritten).
+   `MKSM_CLASSIC=1` (`game.classic`) is Classic mode: the game as it was made, none of the port's changes to its menus
+   and text (it sets `MKSM_PC_TEXT=0`, `MKSM_CONTINUE=0`, `MKSM_FONT_LABELS=0`, `MKSM_PC_OPTIONS=0` and
+   `MKSM_BOOT_MESSAGES=1` where they are not set, and turns off the deletion of saved games).
    `MKSM_DISCORD_APP_ID=<id>` shows the game in Discord's Rich Presence (`patches/0067`). Diagnostics from the cloud
    runs: `PS2X_TRACE_GUEST_WRITES=1` (what wrote near a bad branch target, `patches/0064`), `PS2X_TRACE_EE_TRANSFERS=1`
    (the EE's thread-switch unwinds a second, `patches/0066`).

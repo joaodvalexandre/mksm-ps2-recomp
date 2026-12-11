@@ -237,6 +237,59 @@ namespace saves
         return true;
     }
 
+    namespace
+    {
+        float leFloat(const uint8_t *p)
+        {
+            const uint32_t bits = le32(p);
+            float value;
+            std::memcpy(&value, &bits, 4);
+            return value;
+        }
+        void putFloat(uint8_t *p, float value)
+        {
+            uint32_t bits;
+            std::memcpy(&bits, &value, 4);
+            put32(p, bits);
+        }
+        float volume(float value) { return value >= 0.0f && value <= 1.0f ? value : value > 1.0f ? 1.0f : 0.0f; } // NaN to 0
+    }
+
+    bool readSound(const std::filesystem::path &file, Sound &sound)
+    {
+        std::vector<uint8_t> data;
+        if (!readBytes(file, data) || data.size() != kFileSize)
+            return false;
+        sound.music = volume(leFloat(data.data() + kMusicOffset));
+        sound.effects = volume(leFloat(data.data() + kEffectsOffset));
+        sound.speech = volume(leFloat(data.data() + kSpeechOffset));
+        sound.output = std::min<uint8_t>(data[kOutputOffset], 3u);
+        return true;
+    }
+
+    bool writeSound(const std::filesystem::path &file, const Sound &sound, const std::filesystem::path &backupFolder, std::string &error)
+    {
+        std::vector<uint8_t> data;
+        if (!readBytes(file, data) || data.size() != kFileSize)
+        {
+            error = "the save file is missing or not of the right size";
+            return false;
+        }
+        if (!backupFolder.empty() && backup(file, backupFolder, error).empty())
+            return false;
+        putFloat(data.data() + kMusicOffset, volume(sound.music));
+        putFloat(data.data() + kEffectsOffset, volume(sound.effects));
+        putFloat(data.data() + kSpeechOffset, volume(sound.speech));
+        data[kOutputOffset] = std::min<uint8_t>(sound.output, 3u);
+        put32(data.data(), crc(data.data() + 4, data.size() - 4u));
+        if (!writeBytes(file, data))
+        {
+            error = "the save file could not be written (is the game running?)";
+            return false;
+        }
+        return true;
+    }
+
     // The PS2 memory card file system as PCSX2 stores it (tools/mc_import.py): a superblock, pages of page_len bytes
     // (each followed by 16 bytes of ECC in most images), clusters of pages, a FAT reached through indirect clusters,
     // directories of 512-byte entries.

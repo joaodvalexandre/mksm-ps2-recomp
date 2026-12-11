@@ -40,14 +40,77 @@ namespace launcher
         }
     }
 
-    std::filesystem::path chooseDiscImage()
-    {
-        return chooseFile(L"PS2 disc image (*.iso)\0*.iso\0All files (*.*)\0*.*\0", L"Choose your PAL disc image (SLES-53524)");
-    }
-
     std::filesystem::path chooseMemoryCard()
     {
         return chooseFile(L"PCSX2 memory card (*.ps2)\0*.ps2\0All files (*.*)\0*.*\0", L"Choose a PCSX2 memory card");
+    }
+
+    std::filesystem::path chooseModFile()
+    {
+        return chooseFile(L"Mods (*.zip;*.txt;*.elf)\0*.zip;*.txt;*.elf\0All files (*.*)\0*.*\0", L"Choose a mod to install");
+    }
+
+    std::string resourceBytes(const wchar_t *name)
+    {
+        HRSRC resource = FindResourceW(nullptr, name, MAKEINTRESOURCEW(10)); // RT_RCDATA
+        HGLOBAL loaded = resource ? LoadResource(nullptr, resource) : nullptr;
+        const void *data = loaded ? LockResource(loaded) : nullptr;
+        return data ? std::string(static_cast<const char *>(data), SizeofResource(nullptr, resource)) : std::string();
+    }
+
+    bool startProgram(const std::filesystem::path &exe, const std::wstring &arguments)
+    {
+        std::wstring command = L"\"" + exe.wstring() + L"\" " + arguments;
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        const std::wstring folder = exe.parent_path().wstring();
+        if (!CreateProcessW(exe.wstring().c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, folder.c_str(), &startup, &process))
+            return false;
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return true;
+    }
+
+    int runProgram(const std::filesystem::path &exe, const std::wstring &arguments)
+    {
+        std::wstring command = L"\"" + exe.wstring() + L"\" " + arguments;
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(exe.wstring().c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+            return -1;
+        WaitForSingleObject(process.hProcess, INFINITE);
+        DWORD code = 0;
+        GetExitCodeProcess(process.hProcess, &code);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return static_cast<int>(code);
+    }
+
+    bool moveIntoOwnFolder(const char *folderName)
+    {
+        wchar_t path[MAX_PATH * 4];
+        const DWORD n = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(sizeof(path) / sizeof(path[0])));
+        const std::filesystem::path self(std::wstring(path, n));
+        const std::filesystem::path folder = self.parent_path();
+        const std::filesystem::path own = folder / wide(folderName);
+        std::error_code error;
+        // already in place: in its folder, or beside the files of an install
+        if (folder.filename() == own.filename())
+            return false;
+        for (const char *marker : {"settings.ini", "games", "game", "ps2EntryRunner.exe"})
+            if (std::filesystem::exists(folder / marker, error))
+                return false;
+        std::filesystem::create_directories(own, error);
+        const std::filesystem::path moved = own / L"WuShiLauncher.exe";
+        if (!std::filesystem::exists(moved, error))
+        {
+            // a running program can be renamed on its own drive; elsewhere it is copied
+            if (!MoveFileExW(self.wstring().c_str(), moved.wstring().c_str(), MOVEFILE_COPY_ALLOWED))
+                return false;
+        }
+        return startProgram(moved, L"");
     }
 
     void openWithShell(const std::wstring &target)

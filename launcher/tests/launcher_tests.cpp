@@ -168,9 +168,9 @@ namespace
     void testSettingsText(const std::filesystem::path &scratch)
     {
         const mksm_settings::Parsed parsed =
-            mksm_settings::parseText("\xEF\xBB\xBF# comment\n[display]\naspect = 16:9\r\nbogus = 1\n[audio]\nvolume=40\n");
+            mksm_settings::parseText("\xEF\xBB\xBF# comment\n[display]\naspect = 16:9\r\nbogus = 1\n[game]\nclassic=1\n");
         CHECK(parsed.values.at("display.aspect") == "16:9");
-        CHECK(parsed.values.at("audio.volume") == "40");
+        CHECK(parsed.values.at("game.classic") == "1");
         CHECK(parsed.unknown.size() == 1 && parsed.unknown[0] == "display.bogus");
 
         // the rendered text reads back to the same values, defaults filled in
@@ -278,10 +278,29 @@ namespace
         CHECK(static_cast<uint8_t>(after[slot + 0xD8]) == 0xFF && after[slot + 0x84] == 0);
         CHECK(!std::filesystem::exists(mc0 / saves::kSaveName / "BESLES-53524.tmp"));
 
+        // the sound settings: read, written with the CRC, clamped; a backup only when a folder is given
+        saves::Sound sound;
+        CHECK(saves::readSound(file, sound));
+        sound.music = 0.25f;
+        sound.effects = 1.5f; // clamped to 1
+        sound.speech = 0.0f;
+        sound.output = 9;     // clamped to 3
+        const size_t backupsBefore = saves::listBackups(backups).size();
+        CHECK(saves::writeSound(file, sound, {}, error));
+        CHECK(saves::listBackups(backups).size() == backupsBefore);
+        saves::Sound back;
+        CHECK(saves::readSound(file, back) && saves::read(file).crcOk);
+        CHECK(back.music == 0.25f && back.effects == 1.0f && back.speech == 0.0f && back.output == 3);
+        const std::string written = readAll(file);
+        CHECK(static_cast<uint8_t>(written[0x4B]) == 0x3E && static_cast<uint8_t>(written[0x54]) == 3); // 0.25f = 0x3E800000
+        CHECK(saves::writeSound(file, saves::Sound{}, backups, error));
+        CHECK(saves::listBackups(backups).size() == backupsBefore + 1);
+        CHECK(!saves::readSound(scratch / "no-save", back));
+
         CHECK(saves::restore(list[0].file, file, backups, error));
         save = saves::read(file);
         CHECK(save.usedCount() == 1 && save.crcOk);
-        CHECK(saves::listBackups(backups).size() == 2); // the restored-over file was kept too
+        CHECK(saves::listBackups(backups).size() == 3); // the sound backup, and the restored-over file kept too
 
         writeAll(scratch / "short", std::vector<uint8_t>(100, 0));
         CHECK(!saves::restore(scratch / "short", file, backups, error));
@@ -447,6 +466,52 @@ namespace
         CHECK(updates::jsonString(json, "html_url") == "https://x/y");
         CHECK(updates::jsonString(json, "body") == "line\nnext \xC3\xA9 \"q\"");
         CHECK(updates::jsonString(json, "missing").empty());
+
+        // SHA-256 (FIPS 180-4 test vectors)
+        CHECK(updates::sha256("abc", 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        CHECK(updates::sha256("", 0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        const std::string million(1000000, 'a');
+        CHECK(updates::sha256(million.data(), million.size()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+
+        const std::string abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        std::vector<updates::FileEntry> files;
+        CHECK(updates::parseManifest("# header\n" + abc + " 3 a.dll\r\n" + abc + " 3 sub/b.txt\n", files));
+        CHECK(files.size() == 2 && files[1].path == "sub/b.txt" && files[1].size == 3);
+        CHECK(!updates::parseManifest(abc + " 3 ../evil.dll\n", files));
+        CHECK(!updates::parseManifest(abc + " 3 C:/evil.dll\n", files));
+        CHECK(!updates::parseManifest("abc 3 a.dll\n", files));
+        CHECK(updates::assetName("sub/b.txt") == "sub__b.txt");
+
+        // the releases API's shape: the release's own name first, an uploader with a name inside each asset
+        const std::string release =
+            R"({"tag_name":"v1","name":"HD pack","assets":[)"
+            R"({"url":"u1","id":1,"name":"replacements1.zip","label":null,"uploader":{"login":"x","name":"Someone"},)"
+            R"("content_type":"application/zip","size":1290600850,"digest":"sha256:)" + abc + R"(","browser_download_url":"https://h/replacements1.zip"},)"
+            R"({"url":"u2","id":2,"name":"MKSMHook.zip","uploader":{"login":"x"},"size":12,"digest":null,)"
+            R"("browser_download_url":"https://h/MKSMHook.zip"}],"body":"notes"})";
+        const std::vector<updates::Asset> assets = updates::parseAssets(release);
+        CHECK(assets.size() == 2);
+        if (assets.size() == 2)
+        {
+            CHECK(assets[0].name == "replacements1.zip" && assets[0].size == 1290600850ull && assets[0].sha256 == abc);
+            CHECK(assets[0].url == "https://h/replacements1.zip");
+            CHECK(assets[1].name == "MKSMHook.zip" && assets[1].size == 12 && assets[1].sha256.empty());
+        }
+        CHECK(updates::parseAssets(R"({"tag_name":"v1"})").empty());
+    }
+
+    void testChangedFiles(const std::filesystem::path &scratch)
+    {
+        const std::filesystem::path root = scratch / "release";
+        std::filesystem::create_directories(root / "sub");
+        std::ofstream(root / "a.dll", std::ios::binary) << "abc";        // the same
+        std::ofstream(root / "sub" / "b.txt", std::ios::binary) << "abd"; // differs
+        const std::string abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        std::vector<updates::FileEntry> files;
+        CHECK(updates::parseManifest(abc + " 3 a.dll\n" + abc + " 3 sub/b.txt\n" + abc + " 3 c.exe\n", files));
+        const std::vector<updates::FileEntry> changed = updates::changedFiles(files, root);
+        CHECK(changed.size() == 2 && changed[0].path == "sub/b.txt" && changed[1].path == "c.exe");
+        CHECK(updates::sha256File(root / "a.dll") == abc);
     }
 }
 
@@ -465,6 +530,7 @@ int main()
     testRoomNames(scratch);
     testSteam(scratch);
     testUpdates();
+    testChangedFiles(scratch);
     std::filesystem::remove_all(scratch, error);
     std::printf("launcher tests: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
