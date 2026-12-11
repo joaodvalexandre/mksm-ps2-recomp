@@ -13,7 +13,7 @@
 namespace launcher
 {
     constexpr const char *kGameElf = "SLES_535.24"; // the PAL disc's executable (docs/MKSM.md)
-    constexpr const char *kVersion = "0.1.0";
+    constexpr const char *kVersion = "0.1.1";
 
     struct Paths
     {

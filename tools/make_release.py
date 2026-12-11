@@ -7,8 +7,8 @@
 Writes into --out the three files of a GitHub release:
 
 - WuShiLauncher.exe, the only file a player downloads by hand;
-- WuShiRecomp-files.wspak, every file the game needs (the runner, the DLLs beside it, the launcher itself) in a
-  package only the launcher reads;
+- WuShiRecomp-files.wspak, every file the game needs (the runner and its DLLs, in bin/, and the launcher itself)
+  in a package only the launcher reads;
 - release-notes.md, the release's text (how to install, the release checksum).
 
 The package (all numbers little-endian):
@@ -49,20 +49,21 @@ def sha256_of(data):
 
 
 def collect(runner_dir, launcher_dir):
-    """(path in the release, source file) for the runner, its DLLs and the launcher."""
+    """(path in the release, source file) for the runner and its DLLs (in bin/, which keeps the player's folder
+    tidy) and the launcher (beside the folders)."""
     files = []
     for name in sorted(os.listdir(runner_dir)):
         lower = name.lower()
         if lower == "ps2entryrunner.exe" or lower.endswith(".dll"):
-            files.append((name, os.path.join(runner_dir, name)))
+            files.append(("bin/" + name, os.path.join(runner_dir, name)))
     launcher = os.path.join(launcher_dir, "WuShiLauncher.exe")
     if not os.path.isfile(launcher):
         raise SystemExit("no WuShiLauncher.exe in " + launcher_dir)
-    if not any(path == "ps2EntryRunner.exe" for path, _ in files):
+    if not any(path == "bin/ps2EntryRunner.exe" for path, _ in files):
         raise SystemExit("no ps2EntryRunner.exe in " + runner_dir)
     files.append(("WuShiLauncher.exe", launcher))
     for path, _ in files:
-        if path.lower().endswith(REFUSED_SUFFIXES) or path in REFUSED_NAMES:
+        if path.lower().endswith(REFUSED_SUFFIXES) or os.path.basename(path) in REFUSED_NAMES:
             raise SystemExit("refusing to release " + path)
     return files
 

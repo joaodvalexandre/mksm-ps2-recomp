@@ -2443,3 +2443,48 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
     machine's Steam: the shortcut and its pictures showed in the library (the user, 2026-12-11).
   - **Compact pages**: the help beside each setting instead of under it, a lower banner, tighter rows; the Saves page
     has its backups (a list and Restore) and the PCSX2 import side by side.
+
+## 2026-12-11 - v0.1.1: woven high resolution, the 2D in a 4:3 box, the first save, developer-only menus
+
+The changes asked for after the first release (the user), published as v0.1.1 to test the launcher's update:
+
+- **Resolution, woven** (docs/research/2026-12-11-resolution.md, `patches/0083`). The old "progressive" option
+  (`PS2X_GS_PROGRESSIVE`) shook: the frontend's weave was skipped and paraLLEl-GS's field-aware scanout moved every
+  phase-0 field up a row, the phase taken from CSR.FIELD, which this game's late frames do not keep (a buffer shown
+  for two fields moved a row and back). Now `display.resolution` = 1 or 2 (`PS2X_GS_RESOLUTION`): at 2 the scanout
+  is the field-aware 2x one (4 samples or more) with a constant phase, so no field is ever moved, and the frontend
+  gets each field's own rows (its even rows, `GsFieldBlend::takeOwnRows`) and weaves them as at 1x: a 1280x448
+  picture, still woven, with the weave's pairing by display buffer and its learned field order. `PS2X_GS_FIELD_PHASE`
+  and `display.progressive` are gone.
+- **The weave is always on**: `display.deinterlace` left the settings (launcher, pause menu, F2 menu);
+  `MKSM_DEINTERLACE=0` stays as a diagnostic.
+- **The 2D screens in a 4:3 box** (`MKSM_WIDE_2D=center`, the default): at a wider aspect the 3D view widens and every
+  2D piece, backgrounds too, is squeezed into a 4:3 box in the middle; the anchored layout of the earlier entries is
+  `MKSM_WIDE_2D=anchor` (paused work).
+- **The first save**: with no save the boot asked "No MKSM save data found. Do you wish to create save data and save
+  now?" (system message 69, built by `0x218220` each frame; it returns `0x3F4` once Yes is chosen and its five callers
+  `0x21F37C`..`0x21FCB4` then create the save). The builder is replaced to return `0x3F4` at once (with the other
+  boot boxes; Classic mode keeps the question).
+- **Developer-only menus**: the runtime debug panel opens with F1 only with `PS2X_DEBUG_PANEL=1` (`patches/0082`),
+  the port's F2 overlay only with `MKSM_SETTINGS_MENU=1`.
+- **Launcher**: the open-folder buttons make the folder first (the save folder does not exist before the game's first
+  save, and the shell opened nothing); after the HD pack download, Steam is restarted (asked first) so it reads the
+  new pictures: Steam reads its grid folder when it starts, so pictures written while it ran stayed the launcher's
+  stand-ins (seen on the user's library: the files were right, Steam showed the old ones); the logo's place over the
+  hero is written beside the pictures (`<id>.json`: bottom left, 90 % wide, full height, the user's choice in Steam).
+- `.recomp.json`: status released, the releases link, current notes (recomp.fyi reads the versions from the releases).
+- **Launcher, more**: at start, when the check finds a new release (or the game's files not downloaded yet), a box
+  asks Update (Download), Remind me later or Never remind me (`launcher.update_reminders`=0; the Updates page turns
+  it on again). With "Close when the game starts", the launcher hides while the game runs and shows again when it
+  closes (`launcher.reopen_after_game`, on by default; a Steam start `--play` opens the window after the game too, so
+  Steam counts the whole session). The game's program and its DLLs live in `bin\` (the package's paths `bin/...`;
+  `findRunner` looks there first; `release.txt` moved to `bin\`, read from the old place too), and a launcher
+  that finds `bin\ps2EntryRunner.exe` removes the old copies of the same names beside itself (v0.1.0's layout).
+  Verified: the release script's tests (bin paths), the launcher's 148 checks, `--play` with the game closed by hand:
+  the launcher's window came back; the start box in a folder with no game files ("30 files to download, 39.0 MB").
+- **Verified in the game** (quick build, a run with no save folder, 16:9, `PS2X_GS_RESOLUTION=2`): "[mksm] no save
+  data: the game creates it" in the log, no question shown, the game's "Saving data" notice, then the title screen; a
+  new `BESLES-53524` of 198,876 bytes with a valid CRC (the user's save was copied aside and restored byte for byte).
+  The pictures are 1280x448; ten title screens 3 s apart are identical in the logo area. The main menu sits in the
+  middle 4:3 (x 160..1115 of 1280); a strip of the menu's own screen effect stays at the top left of the margin (the
+  menu never clears the margins; to be handled with the wide UI rework the user plans).

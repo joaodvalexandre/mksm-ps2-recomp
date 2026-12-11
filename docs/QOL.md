@@ -28,11 +28,12 @@ keeps the choices; the environment variables stay as overrides for testing.
   the pictures' glow, at the picture's place and fade; words are the disc's strings where it has them, port strings
   (`label_*`) otherwise. New menu entries need no pictures. Disc languages other than English keep their pictures
   unless a text pack is loaded.
-- [ ] **Resolution / render scale** - part. `PS2X_GS_SSAA=4 PS2X_GS_PROGRESSIVE=1` gives 2x (1280x896) at 60 fps in
-  the first level; check the occasional 3-pixel vertical jump (field parity); look at more than 2x (paraLLEl-GS's
-  high-resolution scanout is 2x; beyond needs work in the backend).
-- [ ] **Quality** - part. Super-sampling (`PS2X_GS_SSAA` 1/2/4/8/16), the window filter (`MKSM_FILTER`), weave on or
-  off (`MKSM_DEINTERLACE`). Anisotropic filtering: new (paraLLEl-GS samples like the GS; would need a change there).
+- [ ] **Resolution / render scale** - part (2026-12-11, v0.1.1): Resolution 1x/2x (`display.resolution`,
+  `patches/0083`): 2x is a 1280x448 picture still woven from the two fields, without the old progressive option's
+  jumps (docs/research/2026-12-11-resolution.md). More than 2x needs work inside paraLLEl-GS (its scanout doubling
+  is fixed).
+- [ ] **Quality** - part. Super-sampling (`PS2X_GS_SSAA` 1/2/4/8/16), the window filter (`MKSM_FILTER`); the weave
+  is always on (the user, 2026-12-11). Anisotropic filtering: new (paraLLEl-GS samples like the GS; would need a change there).
 - [ ] **HD textures on/off** - new. PCSX2-format replacement packs (`Packs/replacements`, never committed): hash the
   textures as PCSX2 does and substitute at upload in the GS backend. Decided 2026-12-10 (the user): a toggle Classic /
   HD, not HD only; the game detects a pack placed in the project (the pack's zip, or its folder) and only then enables
@@ -235,6 +236,13 @@ the host: `patches/0079`), removed when the section is done. The window title is
   from the Steam folder found in the registry, handle several Steam users, and offer the Steam Deck / controller
   layout (the game should start in Big Picture without the console window). The tool could also live as a script
   first (`tools/add_to_steam.py`, testable on synthetic VDF files on Linux).
+- [ ] **Save manager in the launcher** (added 2026-12-11, the user's request; later) - new. The game keeps more than
+  the gameplay saves: one file holds the nine saved games and another part (or file) the settings, the unlockables
+  and the rest of the profile (the world data and header table, docs/research/2026-12-11-sound-options-and-language.md
+  A4). A manager page that shows both: each saved game (character, progress, as the Continue row reads them), the
+  settings and unlockables apart, with back up, restore, delete and copy per part, built on `tools/save_tool.py`'s
+  knowledge (CRC, slots) and the launcher's Saves page. Find first where the settings and unlockables live (the same
+  `BESLES-53524` file or another in `game\mc0`).
 - [ ] **Launcher** (languages, mods, automatic updates) - part (2026-12-11): `launcher/` (docs/MKSM.md, 2026-12-11) has
   Play, the settings pages, the first-run install from the disc image, the saves page (list, delete, back up, restore,
   import from a PCSX2 card), Add to Steam and the update check; second round (2026-12-11): the game's sound settings,

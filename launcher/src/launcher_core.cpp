@@ -48,7 +48,10 @@ namespace launcher
 
     std::filesystem::path findRunner(const std::filesystem::path &root, const std::filesystem::path &launcherFolder)
     {
+        // a release keeps the game's program and its DLLs in bin\ (since v0.1.1; v0.1.0 had them beside the launcher)
         const std::filesystem::path candidates[] = {
+            launcherFolder / "bin" / "ps2EntryRunner.exe",
+            root / "bin" / "ps2EntryRunner.exe",
             launcherFolder / "ps2EntryRunner.exe",
             root / "ps2EntryRunner.exe",
             root / "PS2Recomp" / "out" / "build-quick" / "ps2xRuntime" / "ps2EntryRunner.exe",

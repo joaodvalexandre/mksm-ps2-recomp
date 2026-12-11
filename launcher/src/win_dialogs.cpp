@@ -113,8 +113,12 @@ namespace launcher
         return startProgram(moved, L"");
     }
 
-    void openWithShell(const std::wstring &target)
+    void openFolder(const std::filesystem::path &folder)
     {
+        // a folder not made yet (the save folder before the game's first save) is made, so the shell can open it
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        const std::wstring target = std::filesystem::path(folder).make_preferred().wstring();
         ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 

@@ -72,7 +72,7 @@ namespace updates
     // A file's bytes from its packed bytes (decompressed when LZMS); false when they do not unpack to its size
     bool unpack(const FileEntry &entry, const std::string &packed, std::string &data);
 
-    // What was installed by the last update, kept in <root>/release.txt as "<tag> <checksum>"
+    // What was installed by the last update, kept in <root>/bin/release.txt as "<tag> <checksum>" (v0.1.0: <root>)
     struct Installed
     {
         std::string tag, checksum;

@@ -304,7 +304,9 @@ namespace updates
     Installed readInstalled(const std::filesystem::path &root)
     {
         Installed installed;
-        FILE *in = openFile(root / "release.txt", "rb");
+        FILE *in = openFile(root / "bin" / "release.txt", "rb");
+        if (!in)
+            in = openFile(root / "release.txt", "rb"); // v0.1.0 kept it beside the launcher
         if (!in)
             return installed;
         char line[256] = {};
@@ -321,12 +323,17 @@ namespace updates
 
     bool writeInstalled(const std::filesystem::path &root, const Installed &installed)
     {
-        FILE *out = openFile(root / "release.txt", "wb");
+        std::error_code error;
+        std::filesystem::create_directories(root / "bin", error);
+        FILE *out = openFile(root / "bin" / "release.txt", "wb");
         if (!out)
             return false;
         const std::string line = installed.tag + " " + installed.checksum + "\n";
         const bool ok = std::fwrite(line.data(), 1, line.size(), out) == line.size();
-        return std::fclose(out) == 0 && ok;
+        if (std::fclose(out) != 0 || !ok)
+            return false;
+        std::filesystem::remove(root / "release.txt", error); // where v0.1.0 kept it
+        return true;
     }
 
     std::vector<Asset> parseAssets(const std::string &json)

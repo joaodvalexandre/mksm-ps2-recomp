@@ -17,13 +17,18 @@
   <img src="https://img.shields.io/badge/platform-Windows-0078d4" alt="Platform: Windows">
   <img src="https://img.shields.io/badge/graphics-Vulkan-ac162c" alt="Graphics: Vulkan">
   <img src="https://img.shields.io/badge/language-C%2B%2B20-00599c" alt="Language: C++20">
-  <img src="https://img.shields.io/badge/status-in%20development-d9a441" alt="Status: in development">
+  <img src="https://img.shields.io/badge/status-playable-2e7d32" alt="Status: playable">
   <img src="https://img.shields.io/badge/license-GPL--3.0-green" alt="License: GPL-3.0">
 </p>
 
-Wu Shi Recomp runs *MKSM* (PlayStation 2, PAL release `SLES-53524`) natively on Windows: the game's MIPS executable is
-translated to C++ with [PS2Recomp](https://github.com/ran-j/PS2Recomp), and the PS2's hardware is rebuilt around it.
+Wu Shi Recomp is a native PC port of *Mortal Kombat: Shaolin Monks* (MKSM; PlayStation 2, PAL release `SLES-53524`)
+for Windows, made by static recompilation: the game's MIPS executable is translated to C++ with
+[PS2Recomp](https://github.com/ran-j/PS2Recomp), and the PS2's hardware is rebuilt around it. No emulator is needed:
+it runs at 60 fps with Vulkan graphics, widescreen, a sharper resolution option, PC settings and a launcher.
 It is an unofficial fan project, not affiliated with or endorsed by the game's publisher or developers.
+
+**Download:** get `WuShiLauncher.exe` from the [latest release](https://github.com/joaodvalexandre/wushi-recomp/releases/latest),
+put it in a folder of its own and run it; it installs the game from your own disc image and keeps itself up to date.
 
 | | |
 |---|---|

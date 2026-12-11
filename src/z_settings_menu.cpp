@@ -246,17 +246,15 @@ namespace mksm_settings_menu
                             Apply::Live, {{"0", "Off"}, {"1", "On"}}});
             rows.push_back({"display.filter", "Scaling", "How the picture is scaled to the window.", Apply::Live,
                             {{"bilinear", "Smooth"}, {"nearest", "Sharp"}}});
-            rows.push_back({"display.deinterlace", "Deinterlace", "Weaves the two fields of each frame into one picture.",
-                            Apply::Live, {{"1", "On"}, {"0", "Off"}}});
             rows.push_back({"display.framerate", "Frame rate limit",
                             "How often the window draws. The game runs at 60 frames a second in every choice.",
                             Apply::Live, {{"60", "60"}, {"120", "120"}, {"240", "240"}, {"monitor", "Monitor"}}});
             rows.push_back({"display.supersampling", "Super-sampling",
                             "Draws the 3D at a higher resolution and scales it down. The GPU's work grows with it.",
                             Apply::Live, {{"1", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}}});
-            rows.push_back({"display.progressive", "Progressive",
-                            "A progressive picture at twice the resolution (super-sampling 4x or more).",
-                            Apply::Live, {{"0", "Off"}, {"1", "On"}}});
+            rows.push_back({"display.resolution", "Resolution",
+                            "2x draws the picture twice as wide and sharp, still woven from its two fields.",
+                            Apply::Live, {{"1", "1x"}, {"2", "2x"}}});
             rows.push_back({"display.monitor", "Monitor", "The monitor the window opens on.", Apply::NextStart,
                             {{"0", "Automatic"}, {"1", "1 (primary)"}, {"2", "2"}, {"3", "3"}, {"4", "4"}}});
             rows.push_back({"game.language", "Language", "The language of the game's text.", Apply::NextStart,
@@ -296,11 +294,9 @@ namespace mksm_settings_menu
                 setFullscreen(value == "1");
             else if (key == "display.filter")
                 mksm_live::applyFilter(value);
-            else if (key == "display.deinterlace")
-                mksm_live::applyDeinterlace(value);
             else if (key == "display.framerate")
                 mksm_live::applyFramerate(value);
-            else if (key == "display.supersampling" || key == "display.progressive")
+            else if (key == "display.supersampling" || key == "display.resolution")
                 mksm_live::applyPicture();
         }
 
@@ -977,7 +973,13 @@ namespace mksm_settings_menu
                 }
                 return;
             }
-            if (rl::IsKeyPressed(rl::KEY_F2))
+            // the overlay menu is a developer's tool (MKSM_SETTINGS_MENU=1): players change the settings in the
+            // launcher and in the game's own menus (the user, 2026-12-11)
+            static const bool allowed = [] {
+                const char *setting = std::getenv("MKSM_SETTINGS_MENU");
+                return setting && std::strcmp(setting, "1") == 0;
+            }();
+            if (allowed && rl::IsKeyPressed(rl::KEY_F2))
                 openMenu();
         }
 

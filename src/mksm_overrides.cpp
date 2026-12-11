@@ -198,6 +198,10 @@ namespace
     // 0x219A88 and 0x219EA4's). No caller uses what they return. A box is built again every frame while it is up
     // (the boot: about 240 frames of checking, 180 of loading). None of the three is shown, at boot or on Load Game.
     // MKSM_BOOT_MESSAGES=1 keeps them (the older pad scripts press Cross on the notice).
+    // On the first start there is no save: the game asks "No MKSM save data found. Do you wish to create save data
+    // and save now?" (system message 69, built by 0x218220 every frame while it is up; it returns 0x3F4 once Yes is
+    // chosen, and its five callers 0x21F37C .. 0x21FCB4 then go on to create the save). The question is answered Yes
+    // at once without the box, so the game makes its save file itself on its first start (the user's request).
     // The checks are also paced for the console's card: before each card step they wait 10 vertical blanks
     // (`for 10: 0x24D050`, 20 before the second read) and they keep their box up for at least 60 frames, building it
     // and presenting a frame (0x319CB8, the front end's frame) in a loop. The card answers at once here and the boxes
@@ -209,12 +213,14 @@ namespace
         uint32_t end; // the next function
         const char *name;
         PS2Runtime::RecompiledFunction original;
+        uint32_t answer; // what the builder returns instead (0: nothing chosen; 0x3F4: Yes)
     };
     constexpr uint32_t kBootDialogFirstWords[2] = {0x27BDFDF0u, 0x3C02004Fu}; // addiu sp, sp, -0x210; lui v0, 0x4f
-    BootDialog g_bootDialogs[3] = {
-        {0x00216EE0u, 0x00217068u, "autosave notice", nullptr},
-        {0x00217508u, 0x002176A8u, "checking save data", nullptr},
-        {0x002171E0u, 0x00217380u, "loading data", nullptr},
+    BootDialog g_bootDialogs[4] = {
+        {0x00216EE0u, 0x00217068u, "autosave notice", nullptr, 0u},
+        {0x00217508u, 0x002176A8u, "checking save data", nullptr, 0u},
+        {0x002171E0u, 0x00217380u, "loading data", nullptr, 0u},
+        {0x00218220u, 0x002183A4u, "create save data question", nullptr, 0x3F4u},
     };
     GuestHook g_dialogFrameHook{0x00319CB8u, 0x00319F38u, 0x27BDFF70u, "the message box frame", nullptr, 0u};
     // the calls of 0x319CB8 in the checks' box loops, and of the vsync wait in their card waits
@@ -264,7 +270,9 @@ namespace
             return;
         }
         ctx->pc = getRegU32(ctx, 31);
-        setReturnU32(ctx, 0u);
+        setReturnU32(ctx, dialog.answer);
+        if (dialog.answer != 0u)
+            std::fprintf(stderr, "[mksm] no save data: the game creates it (the question is answered Yes)\n");
 
     }
 
@@ -273,7 +281,7 @@ namespace
         const char *keep = std::getenv("MKSM_BOOT_MESSAGES");
         if (keep && *keep == '1')
             return;
-        const PS2Runtime::RecompiledFunction wrappers[3] = {bootDialog<0>, bootDialog<1>, bootDialog<2>};
+        const PS2Runtime::RecompiledFunction wrappers[4] = {bootDialog<0>, bootDialog<1>, bootDialog<2>, bootDialog<3>};
         const uint8_t *rdram = runtime.memory().getRDRAM();
         for (size_t i = 0; i < std::size(g_bootDialogs); ++i)
         {
@@ -368,7 +376,7 @@ namespace
         {"pc_scaling", "Scaling"},
         {"pc_deinterlace", "Deinterlace"},
         {"pc_supersampling", "Super-sampling"},
-        {"pc_progressive", "Progressive"},
+        {"pc_progressive", "Resolution"},
         {"pc_skip_movies", "Skip Movies"},
         {"pc_language", "Language"},
         {"pc_fill_window", "Fill Window"},
@@ -2227,8 +2235,12 @@ namespace
     // shape keeps its distance from the screen's edge on its side (the main menu's rows and logo on the left, as on a
     // 4:3 screen); one near the centre, or nearly as wide as the screen (a background), stays centred. Text the port
     // draws in a shape's place follows the same anchor. MKSM_WIDE_2D=stretch keeps the clips stretched to the picture.
+    // The default for now (the user, 2026-12-11) is MKSM_WIDE_2D=center: every 2D piece, backgrounds too, is squeezed
+    // into a 4:3 box in the middle of the picture, while the 3D view is as wide as the aspect; MKSM_WIDE_2D=anchor is
+    // the anchored layout above (the HUD at the picture's edges, the Start screen's stretched frame), still in work.
     constexpr uint32_t kScreenWidthAddress = 0x004F500Cu; // 640
     bool g_wide2d = true;
+    bool g_wideCenter = true; // MKSM_WIDE_2D=center
     float g_wideA = 1.0f, g_wideB = 0.0f; // the anchor of the shape being drawn (wideAnchor)
 
     // x' = a x + b (frame pixels) for a box from left to right: a background (nearly the screen's width) stays as it
@@ -2242,6 +2254,8 @@ namespace
         const float width = frameWidth > 0.0f ? frameWidth
                                               : static_cast<float>(static_cast<int32_t>(readU32(rdram, kScreenWidthAddress)));
         const float centre = width * 0.5f, middle = (left + right) * 0.5f;
+        if (g_wideCenter)
+            return {k, centre * (1.0f - k)};
         if (right - left >= width * 0.95f)
             return {1.0f, 0.0f};
         if (std::fabs(middle - centre) <= width * 0.08f)
@@ -2366,7 +2380,7 @@ namespace
         const std::pair<float, float> clipBox = wideBox(g_wideClips, g_wideLastClip, player, left, right);
         const std::pair<float, float> elementBox = wideBox(g_wideElements, g_wideLastElement, element, left, right);
         const std::pair<float, float> anchor = wideAnchor(rdram, 0.0f, 1.0f); // (k, centre (1 - k)), or none
-        if (anchor.first == 1.0f)
+        if (anchor.first == 1.0f || g_wideCenter)
             return anchor;
         (void)clip;
         const bool dialog = g_wideFullClips.count(player) != 0u;
@@ -2585,6 +2599,7 @@ namespace
         {
             const char *wide2d = std::getenv("MKSM_WIDE_2D");
             g_wide2d = !(wide2d && std::string(wide2d) == "stretch");
+            g_wideCenter = g_wide2d && !(wide2d && std::string(wide2d) == "anchor");
         }
 
         const char *filter = std::getenv("MKSM_FILTER");
@@ -2688,12 +2703,11 @@ namespace
              {{"4:3", "4:3", kNoText}, {"16:10", "16:10", kNoText}, {"16:9", "16:9", kNoText}, {"21:9", "21:9", kNoText},
               {"window", nullptr, kPortPcFillWindow}}},
             {"display.filter", kPortPcScaling, true, {{"bilinear", nullptr, kPortPcSmooth}, {"nearest", nullptr, kPortPcSharp}}},
-            {"display.deinterlace", kPortPcDeinterlace, true, {{"1", nullptr, kGameText | kTextOn}, {"0", nullptr, kGameText | kTextOff}}},
             {"display.framerate", kPortPcFramerate, true,
              {{"60", "60", kNoText}, {"120", "120", kNoText}, {"240", "240", kNoText}, {"monitor", nullptr, kPortPcMonitorRate}}},
             {"display.supersampling", kPortPcSupersampling, true,
              {{"1", nullptr, kGameText | kTextOff}, {"2", "2x", kNoText}, {"4", "4x", kNoText}, {"8", "8x", kNoText}, {"16", "16x", kNoText}}},
-            {"display.progressive", kPortPcProgressive, true, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
+            {"display.resolution", kPortPcProgressive, true, {{"1", "1x", kNoText}, {"2", "2x", kNoText}}},
             {"game.language", kPortPcLanguage, false,
              {{"en", "English", kNoText}, {"fr", "Fran\xE7" "ais", kNoText}, {"it", "Italiano", kNoText},
               {"de", "Deutsch", kNoText}, {"es", "Espa\xF1ol", kNoText}}},
@@ -2761,11 +2775,9 @@ namespace
             mksm_live::applyAspect(value);
         else if (key == "display.filter")
             mksm_live::applyFilter(value);
-        else if (key == "display.deinterlace")
-            mksm_live::applyDeinterlace(value);
         else if (key == "display.framerate")
             mksm_live::applyFramerate(value);
-        else if (key == "display.supersampling" || key == "display.progressive")
+        else if (key == "display.supersampling" || key == "display.resolution")
             mksm_live::applyPicture();
     }
 
@@ -4717,7 +4729,10 @@ namespace
     std::unordered_map<uint32_t, WideElement> g_wideLists;
     // the in-level Start screen (map, stats, moves) draws its lists from these, and no other screen does
     std::chrono::steady_clock::time_point g_startScreenSeen{};
-    bool startScreenOpen() { return std::chrono::steady_clock::now() - g_startScreenSeen < std::chrono::milliseconds(100); }
+    bool startScreenOpen()
+    {
+        return !g_wideCenter && std::chrono::steady_clock::now() - g_startScreenSeen < std::chrono::milliseconds(100);
+    }
     bool isStartScreenList(uint32_t list)
     {
         list &= ~1u;
@@ -4993,7 +5008,7 @@ namespace
                 crossed[group] = now;
             const bool edgeToEdge = list.first <= width * 0.05f && list.second >= width * 0.95f;
             const auto seen = crossed.find(group);
-            twoSided = edgeToEdge && seen != crossed.end() && now - seen->second < std::chrono::milliseconds(250);
+            twoSided = !g_wideCenter && edgeToEdge && seen != crossed.end() && now - seen->second < std::chrono::milliseconds(250);
             if (edgeToEdge && !twoSided)
                 anchor = (left + right) * 0.5f < width * 0.5f ? wideAnchor(rdram, 0.0f, 1.0f)
                                                               : wideAnchor(rdram, width - 1.0f, width);
@@ -5059,6 +5074,11 @@ namespace
         const float x1 = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 6)));
         const float y0 = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 5)));
         const float y1 = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 7)));
+        // centred 2D: a solid rectangle across the screen (a clear, a fade) keeps the whole picture's width, so the
+        // margins beside the 4:3 box are cleared too (squeezed, they kept old pictures beside the main menu)
+        const float screenWidth = static_cast<float>(static_cast<int32_t>(readU32(rdram, kScreenWidthAddress)));
+        if (g_wideCenter && std::fabs(x1 - x0) >= screenWidth * 0.95f)
+            return;
         const WideRegion *region = wideRegionOf(std::min(x0, x1), std::max(x0, x1), std::min(y0, y1), std::max(y0, y1));
         const std::pair<float, float> anchor = region ? region->anchor : wideAnchor(rdram, std::min(x0, x1), std::max(x0, x1));
         if (anchor.first == 1.0f)
@@ -5551,8 +5571,8 @@ namespace mksm_live
         if (!g_displayRuntime)
             return;
         const int samples = std::atoi(mksm_settings::value("display.supersampling").c_str());
-        const bool progressive = mksm_settings::value("display.progressive") == "1";
-        g_displayRuntime->gs().setPictureSettings(static_cast<uint32_t>(std::max(samples, 1)), progressive);
+        const bool highResolution = mksm_settings::value("display.resolution") == "2";
+        g_displayRuntime->gs().setPictureSettings(static_cast<uint32_t>(std::max(samples, 1)), highResolution);
     }
 
 

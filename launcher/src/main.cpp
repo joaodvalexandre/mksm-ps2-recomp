@@ -18,7 +18,11 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <atomic>
 #include <cstdio>
+#include <fstream>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -286,8 +290,7 @@ namespace
         heading("Display");
         choiceRow("Aspect ratio", "display.aspect",
                   {{"4:3", "4:3 (original)"}, {"16:10", "16:10"}, {"16:9", "16:9"}, {"21:9", "21:9"}, {"window", "Fill the window"}},
-                  "Work in progress: wider shapes widen the 3D view; the 2D screens (menus, HUD) keep their 4:3 shape for "
-                  "now and will be adapted to wide monitors later.");
+                  "Wider shapes widen the 3D view; the menus and the HUD stay a 4:3 picture in the middle for now.");
         onOffRow("Fullscreen", "display.fullscreen", "F11 switches in the game.");
         std::vector<Choice> monitors{{"0", "Let Windows choose"}};
         static std::vector<std::string> monitorValues, monitorLabels;
@@ -311,16 +314,12 @@ namespace
         choiceRow("Super-sampling", "display.supersampling",
                   {{"1", "Off"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}},
                   "Smoother edges; GPU intensive.");
-        const bool canProgressive = std::atoi(g_app.settings.get("display.supersampling").c_str()) >= 4;
-        onOffRow("High resolution (progressive)", "display.progressive",
-                 canProgressive ? "Twice the resolution, without the interlaced weave."
-                                : "Twice the resolution: needs super-sampling 4x or more.",
-                 canProgressive);
+        choiceRow("Resolution", "display.resolution", {{"1", "1x (original)"}, {"2", "2x (sharper)"}},
+                  "2x is twice as wide and sharp, still interlaced (uses 4x super-sampling or more).");
         choiceRow("Scaling filter", "display.filter", {{"bilinear", "Bilinear (smooth)"}, {"nearest", "Nearest (sharp pixels)"}}, nullptr);
-        onOffRow("Weave the fields", "display.deinterlace", "Off shows the interlaced fields one by one, as a CRT would.");
         if (restoreButton())
             restoreDefaults({"display.aspect", "display.fullscreen", "display.monitor", "display.framerate", "display.supersampling",
-                             "display.progressive", "display.filter", "display.deinterlace"});
+                             "display.resolution", "display.filter"});
     }
 
     std::filesystem::path backupFolder();
@@ -437,8 +436,10 @@ namespace
         ImGui::Spacing();
         heading("Launcher");
         onOffRow("Close when the game starts", "launcher.close_on_play", nullptr);
+        onOffRow("Open again when the game closes", "launcher.reopen_after_game",
+                 "The launcher comes back when the game closes, also when Steam started the game.");
         if (restoreButton())
-            restoreDefaults({"game.language", "game.classic", "launcher.close_on_play"});
+            restoreDefaults({"game.language", "game.classic", "launcher.close_on_play", "launcher.reopen_after_game"});
     }
 
     std::filesystem::path gamesFolder() { return g_app.paths.root / "games"; }
@@ -483,7 +484,7 @@ namespace
         {
             std::error_code error;
             std::filesystem::create_directories(gamesFolder(), error);
-            launcher::openWithShell(gamesFolder().wstring());
+            launcher::openFolder(gamesFolder());
         }
 
         launcher::Installer &installer = g_app.installer;
@@ -525,7 +526,7 @@ namespace
         {
             std::error_code error;
             std::filesystem::create_directories(g_app.paths.root / "logs", error);
-            launcher::openWithShell((g_app.paths.root / "logs").wstring());
+            launcher::openFolder(g_app.paths.root / "logs");
         }
     }
 
@@ -635,14 +636,10 @@ namespace
         ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button("Open the save folder"))
-            launcher::openWithShell(mc0Folder().wstring());
+            launcher::openFolder(mc0Folder());
         ImGui::SameLine();
         if (ImGui::Button("Open the backups folder"))
-        {
-            std::error_code error;
-            std::filesystem::create_directories(backupFolder(), error);
-            launcher::openWithShell(backupFolder().wstring());
-        }
+            launcher::openFolder(backupFolder());
 
         // the backups on the left, the import from PCSX2 on the right
         ImGui::Spacing();
@@ -992,7 +989,7 @@ namespace
         {
             std::error_code error;
             std::filesystem::create_directories(packsFolder(), error);
-            launcher::openWithShell(packsFolder().wstring());
+            launcher::openFolder(packsFolder());
         }
 
         ImGui::Spacing();
@@ -1020,6 +1017,37 @@ namespace
     }
 
     updates::Updater g_updater;
+
+    // A game started with "Close when the game starts" and "Open again when the game closes": the launcher hides
+    // while the game runs (a thread waits for its process) and shows again when it exits
+    struct GameRun
+    {
+        std::thread thread;
+        std::atomic<bool> running{false};
+        std::mutex mutex;
+        std::string error;
+        ~GameRun()
+        {
+            if (thread.joinable())
+                thread.join();
+        }
+        void start(const launcher::Paths &paths)
+        {
+            if (thread.joinable())
+                thread.join();
+            running = true;
+            thread = std::thread([this, paths]() {
+                std::string why;
+                if (!launcher::startGame(paths, why, true))
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    error = why;
+                }
+                running = false;
+            });
+        }
+    } g_gameRun;
+    bool g_openUpdatesPage = false; // the start's update question was answered Update: the Updates tab shows the download
 
     std::string megabytes(uint64_t bytes)
     {
@@ -1097,6 +1125,8 @@ namespace
             break;
         }
         ImGui::Spacing();
+        onOffRow("Ask when a new version is out", "launcher.update_reminders",
+                 "When the launcher starts, it checks for a new version of the launcher and the game and asks to update.");
         note("Only the files that changed are downloaded, from the port's releases on GitHub. Nothing about you or your "
              "computer is sent.");
     }
@@ -1145,6 +1175,23 @@ namespace
                     return image;
                 }
         return {};
+    }
+
+    // Whether the HD pack holds the pictures the Steam artwork is made of (writeGameArtwork)
+    bool hdPackPictures()
+    {
+        std::error_code error;
+        const std::filesystem::path pack = g_app.paths.root / "Packs" / "replacements";
+        std::vector<std::string> missing = {"7a03b91e0f47047c-", "931f4356ea81a701-", "4e792bee6537120b-",
+                                            "f1b202457a920c39-", "4a779e264b942202-", "203257ea34e05761-"};
+        if (std::filesystem::is_directory(pack, error))
+            for (const auto &entry : std::filesystem::directory_iterator(pack, error))
+            {
+                const std::string name = entry.path().filename().string();
+                missing.erase(std::remove_if(missing.begin(), missing.end(), [&](const std::string &prefix) { return name.rfind(prefix, 0) == 0; }),
+                              missing.end());
+            }
+        return missing.empty();
     }
 
     // Per-pixel edits of an RGBA8 picture
@@ -1287,6 +1334,10 @@ namespace
             bool written = true;
             if (writeGameArtwork(grid, std::to_string(id), written))
             {
+                // the logo's place over the hero picture, as the user set it in Steam (Steam keeps it in <id>.json)
+                std::ofstream json(grid / (std::to_string(id) + ".json"), std::ios::binary);
+                json << R"({"nVersion":1,"logoPosition":{"pinnedPosition":"BottomLeft","nWidthPct":90,"nHeightPct":100}})";
+                written &= static_cast<bool>(json);
                 if (!written)
                     error = "the pictures could not be written to " + grid.string();
                 return written;
@@ -1427,6 +1478,9 @@ namespace
             }
             if (!writeSteamArtwork(config / "grid", id, error))
                 setStatus("Added, without artwork: " + error + ".");
+            else if (!hdPackPictures())
+                setStatus("Added to Steam with the launcher's pictures: the game's own come from the HD pack (Mods page), "
+                          "and are put in Steam once it is downloaded.");
             else
                 setStatus("Added to Steam with its name, icon, banner and logo.");
             return true;
@@ -1497,7 +1551,8 @@ namespace
     }
 
     // After the HD pack is installed: the game's Steam pictures (when it is in Steam) are made again from the pack.
-    // The pictures need no restart of Steam.
+    // Steam reads its pictures when it starts: with Steam open, it is restarted (asked first) as for a change of the
+    // library (the Add change writes the shortcut and the pictures again).
     void refreshSteamArtwork()
     {
         const std::filesystem::path folder = steam::steamFolder();
@@ -1508,6 +1563,26 @@ namespace
         steam::Node root;
         if (!steam::readFile(config / "shortcuts.vdf", root) || !steam::has(root, kSteamName))
             return;
+        if (steam::steamRunning())
+        {
+            if (!launcher::askYesNo("Steam pictures", "The HD pack is installed: the game's pictures in Steam can now come from "
+                                                      "it. Steam shows new pictures after it starts again.\n\nRestart Steam now?"))
+            {
+                setStatus("The game's Steam pictures are changed on Steam's page here (Update in Steam).");
+                return;
+            }
+            if (!steam::shutdownSteam(folder))
+            {
+                setStatus("Steam could not be asked to close; use Update in Steam after closing it.");
+                return;
+            }
+            g_steam.folder = folder;
+            g_steam.read = false;
+            g_steam.pending = SteamView::Change::Add;
+            g_steam.closingSince = GetTime();
+            setStatus("Closing Steam...");
+            return;
+        }
         const std::string exe = "\"" + (launcher::launcherFolder() / "WuShiLauncher.exe").u8string() + "\"";
         std::string error;
         if (writeSteamArtwork(config / "grid", steam::shortcutId(exe, kSteamName), error))
@@ -1564,7 +1639,13 @@ namespace
         if (ImGui::Button("PLAY", play))
         {
             std::string error;
-            if (launcher::startGame(g_app.paths, error))
+            if (g_app.settings.get("launcher.close_on_play") == "1" && g_app.settings.get("launcher.reopen_after_game") != "0")
+            {
+                // hidden while the game runs, back when it closes (the main loop)
+                g_gameRun.start(g_app.paths);
+                SetWindowState(FLAG_WINDOW_HIDDEN);
+            }
+            else if (launcher::startGame(g_app.paths, error))
             {
                 setStatus("The game is starting...");
                 if (g_app.settings.get("launcher.close_on_play") == "1")
@@ -1624,6 +1705,11 @@ namespace
                 // a Steam change waiting for Steam to close is carried out by the Steam page: it stays open meanwhile
                 if (g_steam.pending != SteamView::Change::None && page.draw == steamPage)
                     flags |= ImGuiTabItemFlags_SetSelected;
+                if (g_openUpdatesPage && page.draw == updatesPage)
+                {
+                    flags |= ImGuiTabItemFlags_SetSelected;
+                    g_openUpdatesPage = false;
+                }
                 if (ImGui::BeginTabItem(page.name, nullptr, flags))
                 {
                     ImGui::BeginChild("page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
@@ -1679,6 +1765,47 @@ namespace
                 ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
+
+        // the start's check found a new release: asked once per start, unless the player chose Never remind me (the
+        // Updates page turns the question on again)
+        static bool askedUpdate = false;
+        if (!askedUpdate && g_updater.state() == updates::Updater::State::Available &&
+            !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+        {
+            askedUpdate = true;
+            if (g_app.settings.get("launcher.update_reminders") != "0")
+                ImGui::OpenPopup("Update available");
+        }
+        if (ImGui::BeginPopupModal("Update available", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            const updates::Release release = g_updater.release();
+            const size_t files = g_updater.pending().size();
+            const bool firstDownload = updates::readInstalled(g_app.paths.root).checksum.empty() && g_app.paths.runner.empty();
+            if (firstDownload)
+                ImGui::Text("The game's files are not downloaded yet (%s).", release.tag.c_str());
+            else
+                ImGui::Text("A new version is out: %s (this launcher is %s).", release.tag.c_str(), launcher::kVersion);
+            ImGui::Text("%zu file%s to download, %s.", files, files == 1 ? "" : "s", megabytes(g_updater.pendingBytes()).c_str());
+            ImGui::Spacing();
+            if (ImGui::Button(firstDownload ? "Download" : "Update", ImVec2(150.0f, 0.0f)))
+            {
+                g_updater.install(g_app.paths.root);
+                g_openUpdatesPage = true;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Remind me later", ImVec2(150.0f, 0.0f)))
+                ImGui::CloseCurrentPopup();
+            ImGui::SameLine();
+            if (ImGui::Button("Never remind me", ImVec2(150.0f, 0.0f)))
+            {
+                g_app.settings.set("launcher.update_reminders", "0");
+                saveSettings();
+                setStatus("The launcher no longer asks about new versions; the Updates page can turn it on again.");
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
         ImGui::End();
     }
 
@@ -1722,6 +1849,17 @@ int main(int argc, char **argv)
         for (const char *folder : {"games", "Packs", "saves", "logs"})
             std::filesystem::create_directories(g_app.paths.root / folder, error);
         std::filesystem::remove(launcher::launcherFolder() / "WuShiLauncher.exe.old", error);
+        // v0.1.0 put the game's program and DLLs beside the launcher; since v0.1.1 they are in bin\: once bin holds
+        // the program, the old copies of the same names go
+        const std::filesystem::path bin = launcher::launcherFolder() / "bin";
+        if (std::filesystem::is_regular_file(bin / "ps2EntryRunner.exe", error))
+            for (const auto &entry : std::filesystem::directory_iterator(bin, error))
+            {
+                const std::filesystem::path old = launcher::launcherFolder() / entry.path().filename();
+                const std::string extension = entry.path().extension().string();
+                if ((extension == ".exe" || extension == ".dll") && std::filesystem::is_regular_file(old, error))
+                    std::filesystem::remove(old, error);
+            }
     }
     if (updateNow)
     {
@@ -1756,11 +1894,16 @@ int main(int argc, char **argv)
     findLanguages();
     if (play)
     {
-        // Steam's start: the game at once, the launcher waiting for it to close; the window only if it cannot start
+        // Steam's start: the game at once, the launcher waiting for it to close; then the window, when it cannot start
+        // or when the launcher opens again after the game (launcher.reopen_after_game)
         std::string error;
         if (launcher::startGame(g_app.paths, error, true))
-            return 0;
-        setStatus(error);
+        {
+            if (g_app.settings.get("launcher.reopen_after_game") == "0")
+                return 0;
+        }
+        else
+            setStatus(error);
     }
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI |
@@ -1826,6 +1969,21 @@ int main(int argc, char **argv)
     updates::Updater::State lastUpdate = updates::Updater::State::Idle;
     while (!WindowShouldClose() && !g_app.quit)
     {
+        // the game started from Play is running: the window stays hidden; when it closes, the launcher shows again
+        if (IsWindowState(FLAG_WINDOW_HIDDEN))
+        {
+            if (g_gameRun.running)
+            {
+                PollInputEvents();
+                WaitTime(0.25);
+                continue;
+            }
+            ClearWindowState(FLAG_WINDOW_HIDDEN);
+            SetWindowFocused();
+            std::lock_guard<std::mutex> lock(g_gameRun.mutex);
+            setStatus(g_gameRun.error.empty() ? std::string("The game has closed.") : g_gameRun.error);
+            g_gameRun.error.clear();
+        }
         // an install that ends: the game folder is checked again, the image kept for the game's sector reads
         const launcher::Installer::State state = g_app.installer.state();
         if (state != lastState && state == launcher::Installer::State::Done)

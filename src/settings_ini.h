@@ -22,15 +22,16 @@ namespace mksm_settings
         {"display.fullscreen", "MKSM_FULLSCREEN", "0", "1: the window fills the monitor, without borders (F11 switches)"},
         {"display.aspect", "MKSM_ASPECT", "4:3", "4:3, 16:9 or any w:h (widens the 3D view too), or window (fills the window)"},
         {"display.filter", "MKSM_FILTER", "bilinear", "bilinear or nearest: how the picture is scaled to the window"},
-        {"display.deinterlace", "MKSM_DEINTERLACE", "1", "1 weaves the two fields into one picture, 0 shows them one by one"},
         {"display.supersampling", "PS2X_GS_SSAA", "1", "1, 2, 4, 8 or 16: samples a pixel (the GPU's work grows with it)"},
-        {"display.progressive", "PS2X_GS_PROGRESSIVE", "0", "1: a progressive picture at twice the resolution (needs supersampling 4 or more)"},
+        {"display.resolution", "PS2X_GS_RESOLUTION", "1", "1 or 2: the picture's resolution; 2 is twice as wide and sharp, still woven from the two fields (super-sampling 4 or more is used)"},
         {"display.framerate", "MKSM_FRAMERATE", "60", "60 (one window frame per game frame), 120, 240, or monitor (the monitor's refresh rate); the game runs at 60 either way"},
         {"display.monitor", "MKSM_MONITOR", "0", "the monitor the window opens on: 1 the primary, 2 and up the others from left to right; 0 lets Windows choose"},
         {"game.language", "MKSM_LANGUAGE", "en", "en, fr, it, de, es, or the name of a text pack in Packs/lang (docs/TRANSLATING.md)"},
         {"game.classic", "MKSM_CLASSIC", "0", "1: Classic mode, the game as it was made, without the port's changes to its menus and text (no Continue or Quit Game rows, no PC settings rows, the original wording, label pictures and boot messages)"},
         {"game.iso", "MKSM_ISO", "", "the disc image the game files were installed from (the game reads a few sectors from it)"},
         {"launcher.close_on_play", "", "1", "1 closes the launcher when the game starts"},
+        {"launcher.reopen_after_game", "", "1", "1: a launcher closed for the game (or the game started by Steam) opens again when the game closes"},
+        {"launcher.update_reminders", "", "1", "1: when the launcher starts and a new release is out, it asks to update (0 after Never remind me)"},
     };
 
     inline const Setting *findSetting(const std::string &key)

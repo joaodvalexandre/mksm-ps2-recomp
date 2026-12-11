@@ -24,7 +24,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 | `tools/text_pack.py` | checks a text pack (`check <pack> [--base <template>]`) and lists changed ids between two templates (`diff`); tests in `tools/tests/` (`python -m unittest discover -s tools/tests`) |
 | `src/text_pack.h` | the text pack parser (decode/encode of a value, `parseTextPack`), no Windows dependencies; included by `mksm_overrides.cpp`; tested on Linux by `tools/tests/text_pack_test.cpp` (`g++ -std=c++17 -I src tools/tests/text_pack_test.cpp`) |
 | `tools/menu_labels.py` | builds menu label pictures in the game's lettering for any text (translations, new menu entries): letters cut from an HD pack's labels (`Packs/replacements`), a fallback font for the missing ones (`Packs/fonts/Cinzel.ttf`); `glyphs`, `render`, `compare`, `sheet`; the output is game art, kept in `Packs/` (see `docs/research/2026-12-10-menu-labels-and-font.md`) |
-| `launcher/` | the launcher (`WuShiLauncher.exe`, C++ with raylib and Dear ImGui): Play, the settings of `settings.ini` (table and format shared with the game: `src/settings_ini.h`), the first-run install from a disc image in its `games` folder, the game's own sound settings (written into the save), the saves, the mods and the HD pack download (from `joaodvalexandre/mksm-mods`), Add to Steam, the updates (a release is `WuShiLauncher.exe` and the package `WuShiRecomp-files.wspak`, made by `tools/make_release.py`; only the changed files' byte ranges are downloaded, the release checksum is kept in `release.txt`); a single exe that makes its folder around it on its first start; `scripts\build.cmd` builds it after the game (`-LauncherOnly` alone) into `PS2Recomp\out\build-launcher`; tests `launcher_tests` (run by `-Tests` and `-LauncherOnly`); game pictures only from `Packs` at run time |
+| `launcher/` | the launcher (`WuShiLauncher.exe`, C++ with raylib and Dear ImGui): Play, the settings of `settings.ini` (table and format shared with the game: `src/settings_ini.h`), the first-run install from a disc image in its `games` folder, the game's own sound settings (written into the save), the saves, the mods and the HD pack download (from `joaodvalexandre/mksm-mods`), Add to Steam, the updates (a release is `WuShiLauncher.exe` and the package `WuShiRecomp-files.wspak`, made by `tools/make_release.py`; the game's program and DLLs go in `bin\`; only the changed files' byte ranges are downloaded, the release checksum is kept in `bin\release.txt`; at start the launcher asks when a new release is out: Update, Remind me later, Never remind me, `launcher.update_reminders`); with "Close when the game starts" it hides while the game runs and opens again when it closes (`launcher.reopen_after_game`, a Steam start too); a single exe that makes its folder around it on its first start; `scripts\build.cmd` builds it after the game (`-LauncherOnly` alone) into `PS2Recomp\out\build-launcher`; tests `launcher_tests` (run by `-Tests` and `-LauncherOnly`); game pictures only from `Packs` at run time |
 | `tools/make_icon.py` | writes the game's icon `assets/icon.ico` (16 to 256 px) from the colour logo `assets/logo-1024.png`; the build puts it in the executable as the resource `GLFW_ICON` (`scripts/app-icon.cmake`), which GLFW's window class loads, so the file, the window and the taskbar show it; test in `tools/tests/` |
 | `tools/return_targets.py` | lists the return addresses of calls that fall inside another function without a resume point (run after a build; fix with an entry point in `config/recomp.toml`) |
 | `tools/vif1_dump.py` | decodes a recording of raw VIF1 data (the `MKVD` format): the commands, a summary, and the UNPACKs between program launches (`--launches`) |
@@ -72,10 +72,12 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `scripts\screenshot.ps1` saves a PNG of the game window. `PS2X_SHOT_DIR=<folder>` (with `PS2X_SHOT_EVERY=<seconds>`, 4 by
    default) saves the picture itself every few seconds from inside the game (`patches/0061`), which also works with the
    screen locked or the window covered, where a capture of the window comes out white.
-   The window title is "WuShi Recomp" (`patches/0079` keeps it plain); `MKSM_FRAME_INFO=1` shows a small frame panel in the top right corner (the game's displayed frames and the window's, rates, worst interval and a graph; F3 hides it), a diagnostic of the frame-rate work; the window draws once per vertical blank of the game with vertical sync (`patches/0080`; `MKSM_PACING=timer` keeps raylib's 60 Hz timer; the setting `display.framerate`, `MKSM_FRAMERATE=120|240|monitor`, raises the window's limit, with vertical sync up to the monitor's refresh rate, while the game stays at 60); `F1` hides and shows upstream's
-   runtime debug panel (registers, threads, IOP, RPC history, GS, logs), which starts hidden (`patches/0012`).
+   The window title is "WuShi Recomp" (`patches/0079` keeps it plain); `MKSM_FRAME_INFO=1` shows a small frame panel in the top right corner (the game's displayed frames and the window's, rates, worst interval and a graph; F3 hides it), a diagnostic of the frame-rate work; the window draws once per vertical blank of the game with vertical sync (`patches/0080`; `MKSM_PACING=timer` keeps raylib's 60 Hz timer; the setting `display.framerate`, `MKSM_FRAMERATE=120|240|monitor`, raises the window's limit, with vertical sync up to the monitor's refresh rate, while the game stays at 60); with `PS2X_DEBUG_PANEL=1`, `F1` hides
+   and shows upstream's runtime debug panel (registers, threads, IOP, RPC history, GS, logs), which starts hidden
+   (`patches/0012`; without the variable F1 does nothing, `patches/0082`: a player never opens it).
    The game's movies (CRI Sofdec) play, decoded by FFmpeg (`patches/0072`, `0073`); `MKSM_SKIP_MOVIES=1` skips
-   them, as the pad scripts below expect. The boot and Load Game show no message boxes and skip the waits made for a console card (autosave notice, save data checks;
+   them, as the pad scripts below expect. The boot and Load Game show no message boxes and skip the waits made for a console card (autosave notice, save data checks; on the first start, with no save, the
+   game's "create save data?" question is answered Yes, so it makes its save file itself;
    `MKSM_BOOT_MESSAGES=1` keeps them, as the pad scripts below, written before 2026-12-11, expect: their second Cross
    closes the notice). Diagnostics
    of the override module (`MKSM_TRACE_*`, `MKSM_PROFILE`, `MKSM_PAD_SCRIPT`) are described in `docs/MKSM.md`.
@@ -92,8 +94,8 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    `MKSM_TRACE_NODE_LOOP=1` guards the two bone-parent walks against a looping list (`[mksm-nodeloop]`, see `docs/MKSM.md`).
    PC settings live in `settings.ini` beside the game folder (`MKSM_SETTINGS=<file>` names another; environment
    variables still override it): the pause menu's Game Options has PC rows after the game's own, the main menu's
-   Options a "PC Settings" row and page (`MKSM_PC_OPTIONS=0` removes both), F2 opens the port's overlay menu
-   (`patches/0076`). The front end's label pictures are drawn as text in the game's font (`MKSM_FONT_LABELS=0` keeps
+   Options a "PC Settings" row and page (`MKSM_PC_OPTIONS=0` removes both), with `MKSM_SETTINGS_MENU=1`, F2 opens the
+   port's overlay menu (`patches/0076`; a developer's tool, players have the launcher and the game's menus). The front end's label pictures are drawn as text in the game's font (`MKSM_FONT_LABELS=0` keeps
    the pictures; `MKSM_TRACE_LABELS=1` logs each clip bitmap drawn, `[mksm-labels]`: clip, bitmap, CRC, box; `=2` dumps every
    shape of every Options frame).
    `MKSM_HOST_PAD=0` makes the game ignore the real controller and keyboard (a pad script still presses), for test runs beside another program.
@@ -136,11 +138,12 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    thread). VIF1 and GIF DMA, with the VU1 programs,
    run on a worker thread too (`patches/0059`, as PCSX2's MTVU; `PS2X_VIF1_THREAD=0` keeps them on the game thread). The IOP
    (with the sound unit it feeds) runs on a thread of its own as well, on the host clock when the game thread falls
-   behind (`patches/0062`; `PS2X_IOP_THREAD=0` keeps it on the game thread). Options of the GPU backend: `PS2X_GS_SSAA=2|4|8|16` super-samples the drawing, and with 4 or more
-   `PS2X_GS_PROGRESSIVE=1` scans out a progressive picture at twice the resolution instead of the weave (depends on
-   the game's field order; `PS2X_GS_FIELD_PHASE=flip` swaps it). The picture is 4:3 in a resizable window, scaled with
+   behind (`patches/0062`; `PS2X_IOP_THREAD=0` keeps it on the game thread). Options of the GPU backend: `PS2X_GS_SSAA=2|4|8|16` super-samples the drawing, and
+   `PS2X_GS_RESOLUTION=2` (`display.resolution`) draws the picture twice as wide and sharp, still woven from its two
+   fields (4 samples or more, `patches/0083`). The picture is 4:3 in a resizable window, scaled with
    bilinear filtering; `MKSM_ASPECT=16:9` (any `<w>:<h>`) or `MKSM_ASPECT=window` widens it and the game's 3D view
-   while the 2D screens keep their 4:3 shape at their anchors (`MKSM_WIDE_2D=stretch` stretches them); F4 steps
+   while the 2D screens (menus, HUD, their backgrounds) are drawn in a 4:3 box in the middle (`MKSM_WIDE_2D=anchor`
+   keeps them at their anchors, the layout still in work; `MKSM_WIDE_2D=stretch` stretches them); F4 steps
    through the aspect ratios and F11 switches fullscreen (`display.fullscreen`, `MKSM_FULLSCREEN=1`), both saved,
    `MKSM_FILTER=nearest` scales with nearest sampling, `MKSM_DEINTERLACE=0` shows the fields one by one.
    `MKSM_MONITOR=<n>` opens the window on monitor n (1 the primary, 2 and up the others from left to right) with its

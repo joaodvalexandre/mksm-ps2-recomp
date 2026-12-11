@@ -222,6 +222,10 @@ namespace
         const launcher::Paths shipped = launcher::findPaths(release);
         CHECK(shipped.root == release);
         CHECK(shipped.runner == release / "ps2EntryRunner.exe");
+        // since v0.1.1 in bin\, which comes first
+        std::filesystem::create_directories(release / "bin");
+        std::ofstream(release / "bin" / "ps2EntryRunner.exe") << "MZ";
+        CHECK(launcher::findPaths(release).runner == release / "bin" / "ps2EntryRunner.exe");
     }
 
     void put32(std::vector<uint8_t> &data, size_t at, uint32_t value)
@@ -570,8 +574,13 @@ namespace
         CHECK(updates::writeInstalled(root, {"v0.1.0", abc}));
         const updates::Installed installed = updates::readInstalled(root);
         CHECK(installed.tag == "v0.1.0" && installed.checksum == abc);
-        std::ofstream(root / "release.txt", std::ios::binary) << "v0.1.0 notachecksum\n";
+        CHECK(std::filesystem::exists(root / "bin" / "release.txt") && !std::filesystem::exists(root / "release.txt"));
+        std::ofstream(root / "bin" / "release.txt", std::ios::binary) << "v0.1.0 notachecksum\n";
         CHECK(updates::readInstalled(root).checksum.empty());
+        // v0.1.0 kept it beside the launcher
+        std::filesystem::remove(root / "bin" / "release.txt");
+        std::ofstream(root / "release.txt", std::ios::binary) << "v0.1.0 " << abc << "\n";
+        CHECK(updates::readInstalled(root).checksum == abc);
     }
 }
 

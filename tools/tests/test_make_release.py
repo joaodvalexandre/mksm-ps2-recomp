@@ -58,8 +58,8 @@ class MakeReleaseTest(unittest.TestCase):
         with open(os.path.join(out, make_release.PACKAGE_NAME), "rb") as f:
             version, checksum, files = read_package(f.read())
         self.assertEqual(version, "v1.2.3")
-        self.assertEqual(list(files), ["SDL2.dll", "ps2EntryRunner.exe", "WuShiLauncher.exe"])
-        digest, length, method, stored = files["ps2EntryRunner.exe"]
+        self.assertEqual(list(files), ["bin/SDL2.dll", "bin/ps2EntryRunner.exe", "WuShiLauncher.exe"])
+        digest, length, method, stored = files["bin/ps2EntryRunner.exe"]
         self.assertEqual((digest, length, method, stored),
                          (hashlib.sha256(b"MZrunner" * 4096).hexdigest(), 8 * 4096, 0, b"MZrunner" * 4096))
         with open(os.path.join(out, "release-notes.md")) as f:
@@ -70,10 +70,10 @@ class MakeReleaseTest(unittest.TestCase):
         out = self.release()
         with open(os.path.join(out, make_release.PACKAGE_NAME), "rb") as f:
             _, _, files = read_package(f.read())
-        _, length, method, stored = files["ps2EntryRunner.exe"]
+        _, length, method, stored = files["bin/ps2EntryRunner.exe"]
         self.assertEqual(method, make_release.LZMS)
         self.assertLess(len(stored), length)
-        self.assertEqual(files["SDL2.dll"][2], make_release.STORED)  # too small to gain
+        self.assertEqual(files["bin/SDL2.dll"][2], make_release.STORED)  # too small to gain
 
     def test_checksum_follows_the_files(self):
         files = make_release.collect(self.runner, self.launcher)
