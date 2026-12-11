@@ -221,7 +221,8 @@ the host: `patches/0079`), removed when the section is done. The window title is
   - [ ] **Later, detailed:** the area and room being played (the room manager at 0x5E32C0 holds the current map; the
     room table at 0x4E1260 has its name, as Map Select shows it), the fighter, the mode (Story, Ko-op, Versus,
     Survival); updated a few times a minute at most; a switch in the settings menu.
-- [ ] **Launcher with "Add to Steam"** (added 2026-12-09, the user's request) - new. A small launcher window (or a
+- [ ] **Launcher with "Add to Steam"** (added 2026-12-09, the user's request) - part (2026-12-11): built in the launcher's
+  Steam page, not yet tried on a Steam library; the description below was the plan. A small launcher window (or a
   first-run page) with a button that adds the game to the player's Steam library as a non-Steam game, complete
   with artwork. How: write the entry into Steam's per-user `userdata/<id>/config/shortcuts.vdf` (a binary VDF:
   app name, exe, start dir, launch options, tags; the app id is a CRC of exe and name), ask the user to close or
@@ -232,7 +233,10 @@ the host: `patches/0079`), removed when the section is done. The window title is
   from the Steam folder found in the registry, handle several Steam users, and offer the Steam Deck / controller
   layout (the game should start in Big Picture without the console window). The tool could also live as a script
   first (`tools/add_to_steam.py`, testable on synthetic VDF files on Linux).
-- [ ] **Launcher** (languages, mods, automatic updates) - new; last. Mods start with the texture packs; a
+- [ ] **Launcher** (languages, mods, automatic updates) - part (2026-12-11): `launcher/` (docs/MKSM.md, 2026-12-11) has
+  Play, the settings pages, the first-run install from the disc image, the saves page (list, delete, back up, restore,
+  import from a PCSX2 card), Add to Steam and the update check; still to do: installing updates (with the first
+  packaged release), the HD pack download and toggle, MKSMHook. Started first on 2026-12-11 (the user), not last. Mods start with the texture packs; a
   settings-recovery path ("Restore defaults" for the video settings) is worth having. The HD texture pack's download
   lives here (the user, 2026-12-10), never in the game: the game only detects a pack already placed (section 1).
   Scope asked for on 2026-12-10 (the user): check for updates (and install them), configure the graphics (aspect,

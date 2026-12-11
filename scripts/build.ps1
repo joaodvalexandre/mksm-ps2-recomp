@@ -12,7 +12,9 @@
 #   -ToolsOnly    stop after building ps2_analyzer and ps2_recomp
 #   -Regenerate   regenerate the C++ even if config\recomp.toml and the ELF are older than the last generation
 #   -Reset        check out the pinned PS2Recomp again and re-apply the patches even if the tree already matches
-#   -Tests        also build and run the PS2Recomp test suite (ps2x_tests)
+#   -Tests        also build and run the PS2Recomp test suite (ps2x_tests), and the launcher's tests
+#   -LauncherOnly build only the launcher (launcher\) into PS2Recomp\out\build-launcher; the game build is left alone
+#                 (the launcher is built after the game otherwise; it takes the game build's raylib and ImGui sources)
 #
 # Only what changed is rebuilt: the submodule is left alone while it is exactly the pinned commit plus the patches,
 # and regenerated functions are copied into the runtime only when their content differs, so a configuration or
@@ -23,7 +25,8 @@ param(
     [switch]$ToolsOnly,
     [switch]$Regenerate,
     [switch]$Reset,
-    [switch]$Tests
+    [switch]$Tests,
+    [switch]$LauncherOnly
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -32,6 +35,21 @@ function Step($text) { Write-Host ("==== [{0}] {1} ====" -f (Get-Date -Format 'H
 function Run($exe, [string[]]$arguments) {
     & $exe @arguments
     if ($LASTEXITCODE -ne 0) { throw "$exe $($arguments -join ' ') failed with code $LASTEXITCODE" }
+}
+# The launcher (launcher\): its own CMake project, built with the game build's copies of raylib, ImGui and rlImGui
+# when they are there (FetchContent downloads them otherwise).
+function Build-Launcher([string]$deps, [bool]$runTests) {
+    Step 'Building the launcher'
+    $out = Join-Path $PS2RecompDir 'out\build-launcher'
+    $arguments = @('-S', (Join-Path $RepoRoot 'launcher'), '-B', $out, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
+    foreach ($pair in @(@('RAYLIB', 'raylib-src'), @('IMGUI', 'imgui-src'), @('RLIMGUI', 'rlimgui-src'))) {
+        $source = Join-Path $deps $pair[1]
+        if (Test-Path -LiteralPath $source) { $arguments += "-DFETCHCONTENT_SOURCE_DIR_$($pair[0])=$($source.Replace('\', '/'))" }
+    }
+    Run 'cmake' $arguments
+    Run 'cmake' @('--build', $out, '--target', 'WuShiLauncher', '--target', 'launcher_tests')
+    if ($runTests) { Run (Join-Path $out 'launcher_tests.exe') @() }
+    Write-Host ("  launcher: {0}" -f (Join-Path $out 'WuShiLauncher.exe'))
 }
 function Hash-Text([string]$text) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -115,6 +133,10 @@ public static class MksmBuild {
 $rec = $PS2RecompDir
 $profile = if ($Release) { 'release' } else { 'quick' }
 $bld = Join-Path $rec ("out\build-" + $profile)
+if ($LauncherOnly) {
+    Build-Launcher (Join-Path $PS2RecompDir 'out\build-quick\_deps') $true
+    return
+}
 $gen = Join-Path $rec 'out\generated'
 $stamp = Join-Path $gen '.generated-from'
 # Written after a complete copy of the generated code into the runtime; removed when the submodule is reset, because
@@ -331,6 +353,8 @@ if ($Tests) {
     $vuTests = Get-ChildItem $bld -Recurse -Filter 'vu1n_tests.exe' | Select-Object -First 1
     if ($vuTests) { Run $vuTests.FullName @() }
 }
+
+Build-Launcher (Join-Path $bld '_deps') ([bool]$Tests)
 
 $exe = Get-ChildItem $bld -Recurse -Filter 'ps2EntryRunner.exe' | Select-Object -First 1
 Step "OK: $($exe.FullName)"

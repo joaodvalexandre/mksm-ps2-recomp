@@ -1,8 +1,8 @@
 # Saves a PNG of the game window (the window of the ps2EntryRunner process) so a run can be checked
-# without watching it: scripts\screenshot.ps1 [-Out logs\shot.png]
+# without watching it: scripts\screenshot.ps1 [-Out logs\shot.png] [-ProcessName WuShiLauncher] (another program's window)
 # The window is rendered with PrintWindow, so it is captured even when another window covers it; nothing else
 # on the screen ends up in the image.
-param([string]$Out = '')
+param([string]$Out = '', [string]$ProcessName = 'ps2EntryRunner')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 if (-not $Out) { $Out = Join-Path $LogsDir ('shot-' + (Get-Date -Format 'HHmmss') + '.png') }
@@ -17,9 +17,9 @@ public static class MksmWin {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
 }
 "@
-$process = Get-Process -Name ps2EntryRunner -ErrorAction SilentlyContinue |
+$process = Get-Process -Name $ProcessName -ErrorAction SilentlyContinue |
     Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-if (-not $process) { throw 'The game window (ps2EntryRunner) is not open.' }
+if (-not $process) { throw "The window of $ProcessName is not open." }
 $handle = $process.MainWindowHandle
 $rect = New-Object MksmWin+RECT
 [MksmWin]::GetClientRect($handle, [ref]$rect) | Out-Null

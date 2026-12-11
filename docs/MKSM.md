@@ -2335,3 +2335,55 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   with raylib's master volume): built, **not yet checked on screen**.
 - The main menu shows a dark box behind "Single Player" while Continue is highlighted: likely the highlight left at
   the row's old place since the Continue row was added (not the widescreen work); not looked into yet.
+
+## 2026-12-11 - widescreen paused; the launcher
+
+- **The Moves page's middle joints** (approved by the user at 16:9: "much better now, leave it like this"): the middle
+  column a pixel to the left (`kMovesMiddleLeft` 297.5), the divider and both joints on its boxes, the bars' ends
+  meeting the joints (the left bars reach a pixel into them, the right ones none), and that column rounded to whole
+  pixels as the tabs are (a seam showed between a bar and a joint at a quarter pixel).
+- **Widescreen problems found, left for later (the user: "we can handle it another way").** Traces (removed) showed:
+  - the Start screen breaks after going Moves, then Main: the sprite lists' **addresses rotate** each time a page
+    opens (`0x669200`/`0x669110` for the map, `0x669068`/`0x669050` for Moves at first, then `0x6692A8`, `0x6691B8`,
+    `0x669350`, `0x668CF0`...), so telling the screen by its lists fails. Stable marks: every sprite object is
+    allocated by `0x30F948`, and its return address names the routine that built it (the Start screen frame's sites
+    are in `sub_00193870`: corners `0x1946B0`, `0x194948`, `0x194FD0`, `0x195278`; joints `0x194DE8`, `0x195460`,
+    `0x1944D0`, `0x194BF0`; bars `0x19593C`, `0x1963EC`; edges `0x195E9C`, `0x1968D4`), or the layout element's
+    definition (0x38-byte records at `0x4BC000`..`0x4C1000`, built by `0x185608`);
+  - the main menu goes wrong after a level: `g_wideFullClips` keeps every clip player that once drew a full-screen
+    element, and is never cleared, so the main menu's player after a level (`0x0130D100`, flagged by a full-width
+    element) has all its elements anchored as a dialog's.
+  Other open notes of the play session: Raiden's message box not stretched; "Finish him/her" to be centred as one unit
+  with a small gap; the "Fatality Bonus: +650 EXP" line shows a wide gap between label and value while it slides in;
+  sound effects lost when going back to the main menu (not looked into).
+- **The launcher** (`launcher/`, docs/QOL.md section 7; the user's choices: C++ with raylib and Dear ImGui, a banner
+  with the logo and Play over tabs, and a first-run install from the player's disc image). Its own CMake project,
+  built by `scripts\build.cmd` after the game (or alone with `-LauncherOnly`) into `PS2Recomp\out\build-launcher`
+  with the game build's raylib/ImGui sources. Pages:
+  - Graphics, Sound, Game: the rows of `settings.ini`, read and written with the game's own table and format, now
+    shared (`src/settings_ini.h`; `z_settings.cpp` uses it). New settings: `game.pc_text` (`MKSM_PC_TEXT`),
+    `game.continue` (`MKSM_CONTINUE`), `game.iso` (`MKSM_ISO`, set by the install), `launcher.close_on_play`
+    (launcher only: a setting without a variable sets nothing in the game). A row set by its environment variable is
+    shown locked.
+  - Game files: an ISO 9660 reader copies the disc image into `game\` after checking SYSTEM.CNF boots
+    `SLES_535.24` (another disc is refused by name), file by file through `.part` files, on a thread with a progress
+    bar and Cancel; the saves in `game\mc0` are not touched. Play starts `ps2EntryRunner.exe` with the ELF, without a
+    console window, its output in `logs\game.log`.
+  - Saves: the nine saved games (character, room from the ELF's room table, progress, one player or Ko-op,
+    experience), Delete (the game's empty pattern, CRC written again), Back up, the backups with Restore (every
+    change backs the file up first, into `saves\backups`, never beside the save), Import from a PCSX2 card (`.ps2`,
+    with or without ECC; a US save renamed to the PAL name), as `tools/save_tool.py` and `tools/mc_import.py` do.
+  - Steam: adds the game as a non-Steam shortcut to a chosen local account's `shortcuts.vdf` (binary VDF, other
+    shortcuts kept byte for byte, the old file backed up), started as `WuShiLauncher.exe --play` (starts the game and
+    waits for it, so Steam sees it running), with artwork made at that moment in `config\grid` (portrait, wide,
+    hero, logo) from the port's logo and lettering and, when the HD pack is in `Packs`, the game's misty temples.
+    Disabled while Steam runs (it rewrites the file when it closes). Not pressed yet on this machine.
+  - Updates: asks GitHub's public releases API for the newest release (no release is published yet: "No release has
+    been published yet"); installing comes with the first packaged release.
+  - Mods & HD: what is found in `Packs` (the HD pack, MKSMHook); the toggles wait for the game's support.
+  Game pictures come from `Packs` at run time only (the user, 2026-12-11): the banner's backdrop is the HD pack's
+  sky texture `4c912549c69df556-...` (a band of it under a dark gradient), a plain gradient without the pack. The
+  lettering is Cinzel (OFL, `assets/fonts/` with its licence), the body text the system's Segoe UI.
+  `launcher_tests` (102 checks: an ISO image, a memory card with and without ECC, save files, the settings text, the
+  VDF round trip, the shortcut id against zlib's CRC-32, versions and JSON) runs with `-Tests` and `-LauncherOnly`.
+  `--page <tab>` opens a tab first; `scripts\screenshot.ps1 -ProcessName WuShiLauncher` captures its window.

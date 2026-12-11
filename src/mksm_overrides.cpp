@@ -4717,7 +4717,10 @@ namespace
     // corners a quarter of a field line lower (chosen by eye); the
     // side edges and bars end where the corners and joints begin, without the overlaps (darker shadows) and the gaps
     // (the map showing through) the game leaves; the Moves page takes the map page's boxes. False for another piece
-    constexpr float kMovesMiddleLeft = 298.5f; // the left edge of the Moves page's middle joints and divider, placed
+    constexpr float kMovesMiddleLeft = 297.5f; // the left edge of the Moves page's middle joints and divider, placed
+    // how far the bars beside the Moves page's middle joints run on under the joints' edges: the left ones a pixel, the
+    // right ones not at all (chosen by eye)
+    constexpr float kMovesBarReachLeft = 1.0f, kMovesBarReachRight = 0.0f;
     bool startFrameBox(float left, float right, float top, float bottom, std::array<float, 4> &box)
     {
         const float w = right - left, h = bottom - top;
@@ -4729,11 +4732,12 @@ namespace
         else if (left > 298.0f && left < 302.0f && right > 337.0f && right < 341.0f && h >= 18.0f)
         {
             // the Moves page's middle joints (299.5..338.5) and the divider between them (a pixel to their right): the
-            // joints on the rows of the corners and of the middle bar, centred alike, the divider in their column from
-            // one to the other, the column a pixel to the left (chosen by eye)
-            box = h > 30.0f ? std::array<float, 4>{kMovesMiddleLeft, kMovesMiddleLeft + 39.0f, 1978.0f, 2066.0f}
+            // joints on the rows of the corners and of the middle bar, centred alike, the divider from one to the other
+            // and a pixel to their right as the game has it (its line meets theirs there), the column two pixels to
+            // the left (chosen by eye)
+            box = h > 30.0f ? std::array<float, 4>{kMovesMiddleLeft + 1.0f, kMovesMiddleLeft + 40.0f, 1978.0f, 2066.5f}
                   : top < 2000.0f ? std::array<float, 4>{kMovesMiddleLeft, kMovesMiddleLeft + 39.0f, 1958.5f, 1978.0f}
-                                  : std::array<float, 4>{kMovesMiddleLeft, kMovesMiddleLeft + 39.0f, 2066.0f, 2085.5f};
+                                  : std::array<float, 4>{kMovesMiddleLeft, kMovesMiddleLeft + 39.0f, 2066.5f, 2086.0f};
         }
         else if (w >= 18.0f && w <= 21.0f && h >= 30.0f && (atLeft || atRight))
         {
@@ -4749,7 +4753,7 @@ namespace
             // the map), or a Moves page bar's half, ending at the middle joints' edges
             const bool topBar = top < 1970.0f, bottomBar = top > 2120.0f;
             const float outerLeft = topBar || bottomBar ? 81.0f : 82.5f, outerRight = topBar || bottomBar ? 560.0f : 558.5f;
-            box = {atLeft ? outerLeft : kMovesMiddleLeft + 39.0f, atRight ? outerRight : kMovesMiddleLeft, topBar ? 1963.25f : bottomBar ? 2130.25f : 2065.75f,
+            box = {atLeft ? outerLeft : kMovesMiddleLeft + 39.0f - kMovesBarReachRight, atRight ? outerRight : kMovesMiddleLeft + kMovesBarReachLeft, topBar ? 1963.25f : bottomBar ? 2130.25f : 2065.75f,
                    topBar ? 1972.75f : bottomBar ? 2139.75f : 2085.25f};
         }
         else
@@ -5012,8 +5016,10 @@ namespace
                 dy = (atTop ? frameBox[2] : frameBox[3]) - py;
             }
             // a tab's pieces (its ends and middle) meet on whole pixels: on a fraction of a pixel (16:9 puts the tabs'
-            // joints a quarter in) both pieces' textures fade at the joint and a gap shows
-            const float x = ((startTab ? std::round(place(px)) : place(px)) + origin) * 16.0f;
+            // joints a quarter in) both pieces' textures fade at the joint and a gap shows; so do the Moves page's middle
+            // joints, its divider and the bars' ends at the joints (the middle column of the frame)
+            const bool wholePixel = startTab || (hasFrameBox && px > kMovesMiddleLeft - 1.0f && px < kMovesMiddleLeft + 41.0f);
+            const float x = ((wholePixel ? std::round(place(px)) : place(px)) + origin) * 16.0f;
             if (dy != 0.0f)
             {
                 const int32_t y = static_cast<int32_t>(readU32(word, 4u)) + static_cast<int32_t>(std::lround(dy * 16.0f));
