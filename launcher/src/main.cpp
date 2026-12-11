@@ -154,7 +154,7 @@ namespace
         style.PopupRounding = 4.0f;
         style.FramePadding = ImVec2(10.0f, 5.0f);
         style.ItemSpacing = ImVec2(10.0f, 7.0f);
-        style.WindowPadding = ImVec2(0.0f, 0.0f);
+        style.WindowPadding = ImVec2(8.0f, 8.0f); // the dropdown lists and dialogs; the main window has none
         style.TabBarBorderSize = 2.0f;
         ImVec4 *c = style.Colors;
         c[ImGuiCol_Text] = kText;
@@ -816,6 +816,9 @@ namespace
     // and deleted, one at a time.
     struct HdDownload
     {
+        HdDownload(const char *prefix, const char *what) : prefix(prefix), what(what) {}
+        const char *prefix; // the release files taken: <prefix>*.zip, in lower case
+        const char *what;   // "The HD pack"
         enum class State { Idle, Working, Done, Failed };
         std::thread thread;
         std::atomic<State> state{State::Idle};
@@ -858,11 +861,11 @@ namespace
         }
         void run()
         {
-            setStep("Looking for the pack's release...");
+            setStep("Looking for the release...");
             std::string body;
             const int status = updates::get(std::string("https://api.github.com/repos/") + updates::kHdPackRepository + "/releases/latest", body);
             if (status == 404)
-                return fail("The HD pack's release is not published yet.");
+                return fail("The release is not published yet.");
             if (status != 200)
                 return fail(status ? "GitHub answered " + std::to_string(status) + "." : std::string("No connection to GitHub."));
             std::vector<updates::Asset> zips;
@@ -870,7 +873,7 @@ namespace
             {
                 std::string name = asset.name;
                 std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                if (name.rfind("hdtextures", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".zip") == 0 &&
+                if (name.rfind(prefix, 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".zip") == 0 &&
                     name.find_first_of("/\\:") == std::string::npos)
                 {
                     zips.push_back(asset);
@@ -878,18 +881,18 @@ namespace
                 }
             }
             if (zips.empty())
-                return fail("The HD pack's release holds no HDTextures*.zip.");
+                return fail(std::string(what) + " is not in the release.");
             std::sort(zips.begin(), zips.end(), [](const updates::Asset &a, const updates::Asset &b) { return a.name < b.name; });
 
             std::error_code error;
-            const std::filesystem::path folder = packsFolder() / ".download";
+            const std::filesystem::path folder = packsFolder() / (std::string(".download-") + prefix);
             std::filesystem::create_directories(folder, error);
             const uint64_t largest = std::max_element(zips.begin(), zips.end(), [](const updates::Asset &a, const updates::Asset &b) {
                                          return a.size < b.size; })->size;
             const std::filesystem::space_info space = std::filesystem::space(folder, error);
             const uint64_t needed = total + largest + (512ull << 20); // the pack, plus one zip while it is unpacked
             if (!error && space.available < needed)
-                return fail("Not enough free space: the pack needs about " + megabytes(needed) + ", the drive has " + megabytes(space.available) + ".");
+                return fail("Not enough free space: it needs about " + megabytes(needed) + ", the drive has " + megabytes(space.available) + ".");
 
             int installed = 0;
             for (size_t i = 0; i < zips.size(); ++i)
@@ -925,18 +928,51 @@ namespace
                 ++installed;
             }
             std::filesystem::remove_all(folder, error);
-            setStep("The HD pack is installed (" + std::to_string(installed) + " parts).");
+            setStep(std::string(what) + " is installed" + (installed > 1 ? " (" + std::to_string(installed) + " parts)." : std::string(".")));
             state = State::Done;
         }
     };
-    HdDownload g_hd;
+    HdDownload g_hd("hdtextures", "The HD pack");
+    HdDownload g_hook("mksmhook", "MKSMHook");
+    bool downloading() { return g_hd.state == HdDownload::State::Working || g_hook.state == HdDownload::State::Working; }
+
+    // A download's button, or its progress and Cancel while it runs, and its last message
+    void downloadControls(HdDownload &job, const char *button)
+    {
+        ImGui::PushID(button);
+        if (job.state == HdDownload::State::Working)
+        {
+            ImGui::TextUnformatted(job.stepText().c_str());
+            const uint64_t total = job.total, done = job.done;
+            const std::string label = megabytes(done) + " of " + megabytes(total);
+            ImGui::ProgressBar(total ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.0f,
+                               ImVec2(ImGui::GetContentRegionAvail().x - 110.0f, 0.0f), label.c_str());
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(90.0f, 0.0f)))
+                job.cancel = true;
+        }
+        else
+        {
+            ImGui::BeginDisabled(downloading());
+            if (ImGui::Button(button))
+                job.start();
+            ImGui::EndDisabled();
+            if (job.state != HdDownload::State::Idle)
+            {
+                ImGui::SameLine(0.0f, 16.0f);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(job.state == HdDownload::State::Failed ? kGold : kDim, "%s", job.stepText().c_str());
+            }
+        }
+        ImGui::PopID();
+    }
 
     void modsPage()
     {
         heading("Mods");
         note("Mods go in the Packs folder: texture packs in Packs\\replacements, translations in Packs\\lang, MKSMHook in "
              "Packs. Install one from a file here (a .zip is unpacked into the right folders), or put its files there yourself.");
-        ImGui::BeginDisabled(g_hd.state == HdDownload::State::Working); // both unpack through Packs\.incoming
+        ImGui::BeginDisabled(downloading()); // they all unpack through Packs\.incoming
         if (ImGui::Button("Install a mod..."))
         {
             const std::filesystem::path file = launcher::chooseModFile();
@@ -969,23 +1005,7 @@ namespace
         note("The HD texture pack is by TheSampaio (gbatemp.net/members/thesampaio.671890). It downloads from the port's copy "
              "on GitHub (about 2.5 GB, and as much again while it unpacks) into Packs\\replacements. The game's support for "
              "it (the Classic / HD choice) is being built.");
-        if (g_hd.state == HdDownload::State::Working)
-        {
-            ImGui::TextUnformatted(g_hd.stepText().c_str());
-            const uint64_t total = g_hd.total, done = g_hd.done;
-            const std::string label = megabytes(done) + " of " + megabytes(total);
-            ImGui::ProgressBar(total ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.0f,
-                               ImVec2(-1.0f, 0.0f), label.c_str());
-            if (ImGui::Button("Cancel"))
-                g_hd.cancel = true;
-        }
-        else
-        {
-            if (ImGui::Button("Download the HD pack"))
-                g_hd.start();
-            if (g_hd.state != HdDownload::State::Idle)
-                note(g_hd.stepText().c_str());
-        }
+        downloadControls(g_hd, "Download the HD pack");
 
         ImGui::Spacing();
         heading("MKSMHook");
@@ -993,7 +1013,9 @@ namespace
             ImGui::TextUnformatted("MKSMHook is in Packs.");
         else
             ImGui::TextUnformatted("MKSMHook is not in Packs.");
-        note("ermaccer's MKSMHook (free camera, game modes, enemy spawner) for the recompiled game: planned.");
+        note("ermaccer's MKSMHook (free camera, game modes, enemy spawner), from the port's copy on GitHub into Packs. "
+             "Running it in the recompiled game is planned.");
+        downloadControls(g_hook, "Download MKSMHook");
     }
 
     updates::Updater g_updater;
@@ -1071,17 +1093,159 @@ namespace
         int user = 0;
         bool running = false;
         double runningAt = -100.0;
+        // Steam rewrites its shortcuts when it closes, so a change is written while it is closed: with Steam open,
+        // it is asked to close, the change waits for it, then Steam opens again on the library
+        enum class Change { None, Add, Remove } pending = Change::None;
+        double closingSince = 0.0;
     } g_steam;
 
-    constexpr const char *kSteamName = "WuShi Recomp";
+    constexpr const char *kSteamName = "Mortal Kombat: Shaolin Monks"; // the user's choice for the library
+    constexpr const char *kOldSteamName = "WuShi Recomp";                // the name of the first launcher's shortcut
 
-    // Draws a picture over a target rectangle, cropped to fill it (cover)
-    void drawCover(Image &target, const Image &source, Rectangle area)
+    // Draws a picture over a target rectangle, cropped to fill it (cover); fx, fy place the crop (0 left/top, 1 right/bottom)
+    void drawCover(Image &target, const Image &source, Rectangle area, float fx = 0.5f, float fy = 0.55f)
     {
         const float scale = std::max(area.width / source.width, area.height / source.height);
         const float w = area.width / scale, h = area.height / scale;
-        const Rectangle crop{(source.width - w) * 0.5f, (source.height - h) * 0.55f, w, h};
+        const Rectangle crop{(source.width - w) * fx, (source.height - h) * fy, w, h};
         ImageDraw(&target, source, crop, area, WHITE);
+    }
+
+    // A texture of the HD pack by its texture hash (the start of its file name), as RGBA8; empty when not there
+    Image packTexture(const char *hash)
+    {
+        std::error_code error;
+        const std::filesystem::path pack = g_app.paths.root / "Packs" / "replacements";
+        const std::string prefix = std::string(hash) + "-";
+        if (std::filesystem::is_directory(pack, error))
+            for (const auto &entry : std::filesystem::directory_iterator(pack, error))
+                if (entry.path().filename().string().rfind(prefix, 0) == 0 && entry.path().extension() == ".png")
+                {
+                    Image image = LoadImage(entry.path().string().c_str());
+                    if (image.data)
+                        ImageFormat(&image, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+                    return image;
+                }
+        return {};
+    }
+
+    // Per-pixel edits of an RGBA8 picture
+    template <typename Edit>
+    void editPixels(Image &image, Edit edit)
+    {
+        unsigned char *p = static_cast<unsigned char *>(image.data);
+        for (int i = 0, n = image.width * image.height; i < n; ++i, p += 4)
+            edit(p);
+    }
+    // The GS's alpha: 0x80 is opaque
+    void ps2Alpha(Image &image)
+    {
+        editPixels(image, [](unsigned char *p) { p[3] = static_cast<unsigned char>(std::min(255, p[3] * 2)); });
+    }
+    // Darkens towards the bottom (or the top): amount 0 to 1 at the top and at the bottom
+    void shade(Image &image, float top, float bottom)
+    {
+        unsigned char *p = static_cast<unsigned char *>(image.data);
+        for (int y = 0; y < image.height; ++y)
+        {
+            const float t = top + (bottom - top) * static_cast<float>(y) / static_cast<float>(image.height - 1);
+            for (int x = 0; x < image.width; ++x, p += 4)
+                for (int c = 0; c < 3; ++c)
+                    p[c] = static_cast<unsigned char>(p[c] * (1.0f - t) + 7.0f * t);
+        }
+    }
+    // Scaled to a width (or a height when width is 0), kept in proportion
+    Image fitted(const Image &source, int width, int height)
+    {
+        Image copy = ImageCopy(source);
+        if (width)
+            ImageResize(&copy, width, std::max(1, source.height * width / source.width));
+        else
+            ImageResize(&copy, std::max(1, source.width * height / source.height), height);
+        return copy;
+    }
+    void drawAt(Image &target, const Image &source, int x, int y)
+    {
+        ImageDraw(&target, source, Rectangle{0, 0, static_cast<float>(source.width), static_cast<float>(source.height)},
+                  Rectangle{static_cast<float>(x), static_cast<float>(y), static_cast<float>(source.width), static_cast<float>(source.height)}, WHITE);
+    }
+
+    // The game's own pictures for Steam, from the HD pack in Packs (never shipped with the port): the main menu's
+    // scene (the lion and the skulls), the title screen's logo and Liu Kang and Kung Lao as the character select
+    // shows them. False when the pack (or one of them) is not there.
+    bool writeGameArtwork(const std::filesystem::path &grid, const std::string &base, bool &ok)
+    {
+        // the character select's courtyard and its sky's cloud tile, behind the portrait
+        Image courtyard = packTexture("7a03b91e0f47047c"), clouds = packTexture("931f4356ea81a701");
+        Image scene = packTexture("4e792bee6537120b"), logo = packTexture("f1b202457a920c39"),
+              liu = packTexture("4a779e264b942202"), lao = packTexture("203257ea34e05761");
+        const bool found = scene.data && logo.data && liu.data && lao.data && courtyard.data && clouds.data;
+        if (found)
+        {
+            ps2Alpha(courtyard);
+            ps2Alpha(clouds);
+            ImageResize(&clouds, courtyard.width, courtyard.height); // the sky behind the courtyard's open top
+            drawAt(clouds, courtyard, 0, 0);
+            editPixels(clouds, [](unsigned char *p) {
+                for (int c = 0; c < 3; ++c)
+                    p[c] = static_cast<unsigned char>(std::min(255, p[c] * 13 / 10));
+                p[3] = 255;
+            });
+            ps2Alpha(scene);
+            ImageCrop(&scene, Rectangle{0, 8, static_cast<float>(scene.width), static_cast<float>(scene.height - 16)});
+            editPixels(scene, [](unsigned char *p) { // brighter than the menu shows it, for a small picture
+                for (int c = 0; c < 3; ++c)
+                    p[c] = static_cast<unsigned char>(std::min(255, p[c] * 17 / 10));
+                p[3] = 255;
+            });
+            // the logo is drawn on black: the black around it becomes transparent, the dragon's dark stone stays
+            editPixels(logo, [](unsigned char *p) {
+                const int top = std::max({p[0], p[1], p[2]});
+                p[3] = static_cast<unsigned char>(std::clamp((top - 6) * 16, 0, 255));
+            });
+            ImageAlphaCrop(&logo, 0.02f);
+            for (Image *figure : {&liu, &lao})
+            {
+                ps2Alpha(*figure);
+                ImageAlphaCrop(figure, 0.06f);
+            }
+            auto save = [&](Image &image, const std::string &name) {
+                ok &= ExportImage(image, (grid / name).string().c_str());
+                UnloadImage(image);
+            };
+
+            Image portrait = GenImageColor(600, 900, BLACK); // the library's capsule: the monks under the logo
+            drawCover(portrait, clouds, Rectangle{0, 0, 600, 900}, 0.45f, 0.0f);
+            shade(portrait, 70.0f / 255.0f, 30.0f / 255.0f);
+            Image kungLao = fitted(lao, 0, 585), liuKang = fitted(liu, 0, 600);
+            drawAt(portrait, kungLao, 290 - kungLao.width, 900 - kungLao.height);
+            drawAt(portrait, liuKang, 310, 900 - liuKang.height);
+            UnloadImage(kungLao);
+            UnloadImage(liuKang);
+            Image big = fitted(logo, 540, 0);
+            drawAt(portrait, big, (600 - big.width) / 2, 36);
+            UnloadImage(big);
+            save(portrait, base + "p.png");
+
+            Image wide = GenImageColor(920, 430, BLACK); // the wide capsule: the scene and the logo
+            drawCover(wide, scene, Rectangle{0, 0, 920, 430}, 0.5f, 0.5f);
+            shade(wide, 90.0f / 255.0f, 60.0f / 255.0f);
+            Image middle = fitted(logo, 500, 0);
+            drawAt(wide, middle, (920 - middle.width) / 2, (430 - middle.height) / 2);
+            UnloadImage(middle);
+            save(wide, base + ".png");
+
+            Image hero = GenImageColor(1920, 620, BLACK); // behind the game's page; Steam lays the logo over it
+            drawCover(hero, scene, Rectangle{0, 0, 1920, 620}, 0.5f, 0.45f);
+            save(hero, base + "_hero.png");
+
+            Image mark = fitted(logo, 1200, 0); // the title screen's logo, transparent around it
+            save(mark, base + "_logo.png");
+        }
+        for (Image *image : {&scene, &logo, &liu, &lao, &courtyard, &clouds})
+            if (image->data)
+                UnloadImage(*image);
+        return found;
     }
 
     std::filesystem::path packBackdrop()
@@ -1101,6 +1265,16 @@ namespace
     {
         std::error_code code;
         std::filesystem::create_directories(grid, code);
+        {
+            bool written = true;
+            if (writeGameArtwork(grid, std::to_string(id), written))
+            {
+                if (!written)
+                    error = "the pictures could not be written to " + grid.string();
+                return written;
+            }
+        }
+        // without the HD pack: the port's logo and its lettering
         Image logo = logoImage();
         if (!logo.data)
         {
@@ -1202,12 +1376,16 @@ namespace
             ImGui::TextColored(kGold, "Steam's list of shortcuts is damaged; the launcher leaves it alone.");
         else if (added)
             ImGui::TextUnformatted("The game is in your Steam library.");
-        if (g_steam.running)
-            ImGui::TextColored(kGold, "Close Steam first: it writes its shortcuts again when it closes, over any change.");
-        ImGui::Spacing();
-        ImGui::BeginDisabled(!readable || g_steam.running);
-        if (ImGui::Button(added ? "Update in Steam" : "Add to Steam", ImVec2(180.0f, 0.0f)))
-        {
+        // writes the change into Steam's files (Steam closed)
+        auto apply = [&](SteamView::Change change) {
+            std::string error;
+            if (change == SteamView::Change::Remove)
+            {
+                steam::remove(root, kSteamName);
+                setStatus(steam::writeFile(shortcuts, root, g_app.paths.root / "saves" / "backups", error) ? "Removed from Steam."
+                                                                                                       : "Not removed: " + error + ".");
+                return true;
+            }
             const std::filesystem::path exe = launcher::launcherFolder() / "WuShiLauncher.exe";
             steam::Shortcut shortcut;
             shortcut.name = kSteamName;
@@ -1215,27 +1393,89 @@ namespace
             shortcut.startDir = "\"" + exe.parent_path().u8string() + "\"";
             shortcut.icon = exe.u8string();
             shortcut.launchOptions = "--play";
+            // the first launcher's shortcut, named WuShi Recomp, and its pictures go
+            if (steam::remove(root, kOldSteamName))
+            {
+                const std::string old = std::to_string(steam::shortcutId(shortcut.exe, kOldSteamName));
+                std::error_code code;
+                for (const char *suffix : {"p.png", ".png", "_hero.png", "_logo.png"})
+                    std::filesystem::remove(config / "grid" / (old + suffix), code);
+            }
             const uint32_t id = steam::addOrUpdate(root, shortcut);
-            std::string error;
             if (!steam::writeFile(shortcuts, root, g_app.paths.root / "saves" / "backups", error))
+            {
                 setStatus("Not added: " + error + ".");
-            else if (!writeSteamArtwork(config / "grid", id, error))
+                return false;
+            }
+            if (!writeSteamArtwork(config / "grid", id, error))
                 setStatus("Added, without artwork: " + error + ".");
             else
-                setStatus("Added to Steam. Start Steam to see it in the library.");
+                setStatus("Added to Steam with its name, icon, banner and logo.");
+            return true;
+        };
+
+        // a change waiting for Steam to close
+        if (g_steam.pending != SteamView::Change::None)
+        {
+            const bool open = steam::steamRunning();
+            if (!open)
+            {
+                const SteamView::Change change = g_steam.pending;
+                g_steam.pending = SteamView::Change::None;
+                steam::Node fresh; // Steam may have written the file as it closed
+                if (steam::readFile(shortcuts, fresh))
+                    root = fresh;
+                if (apply(change))
+                    steam::openLibrary();
+                g_steam.running = false;
+            }
+            else if (GetTime() - g_steam.closingSince > 60.0)
+            {
+                g_steam.pending = SteamView::Change::None;
+                setStatus("Steam did not close; nothing was changed. Close it yourself and try again.");
+            }
+            else
+            {
+                ImGui::TextColored(kGold, "Waiting for Steam to close...");
+                return;
+            }
         }
+
+        // with Steam open: ask to restart it; with Steam closed: write, then offer the library
+        auto change = [&](SteamView::Change what) {
+            if (steam::steamRunning())
+            {
+                if (!launcher::askYesNo("Restart Steam", "Steam is open. To change its library, the launcher closes Steam, "
+                                                         "makes the change and opens Steam again on the library.\n\nRestart Steam now?"))
+                    return;
+                if (!steam::shutdownSteam(g_steam.folder))
+                {
+                    setStatus("Steam could not be asked to close; close it yourself and try again.");
+                    return;
+                }
+                g_steam.pending = what;
+                g_steam.closingSince = GetTime();
+                setStatus("Closing Steam...");
+                return;
+            }
+            if (apply(what) && what == SteamView::Change::Add &&
+                launcher::askYesNo("Open Steam", "The game is in your Steam library. Open Steam's library now?"))
+                steam::openLibrary();
+        };
+
+        ImGui::Spacing();
+        ImGui::BeginDisabled(!readable);
+        if (ImGui::Button(added ? "Update in Steam" : "Add to Steam", ImVec2(180.0f, 0.0f)))
+            change(SteamView::Change::Add);
         if (added)
         {
             ImGui::SameLine();
             if (ImGui::Button("Remove from Steam") && launcher::askYesNo("Remove from Steam", "Remove the game from your Steam library?"))
-            {
-                std::string error;
-                steam::remove(root, kSteamName);
-                setStatus(steam::writeFile(shortcuts, root, g_app.paths.root / "saves" / "backups", error) ? "Removed from Steam."
-                                                                                                       : "Not removed: " + error + ".");
-            }
+                change(SteamView::Change::Remove);
         }
         ImGui::EndDisabled();
+        if (g_steam.running)
+            note("Steam is open: it is closed and opened again for the change.");
     }
 
     // ---- frame ------------------------------------------------------------------------------------------------------
@@ -1317,8 +1557,10 @@ namespace
         const ImGuiViewport *viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->Pos);
         ImGui::SetNextWindowSize(viewport->Size);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGui::Begin("launcher", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+        ImGui::PopStyleVar();
         banner(viewport->Size.x);
 
         ImGui::SetCursorPos(ImVec2(20.0f, ImGui::GetCursorPosY() + 8.0f));
@@ -1418,8 +1660,11 @@ namespace
 int main(int argc, char **argv)
 {
     bool play = false;
+    std::filesystem::path steamArt; // --steam-art <folder>: writes the Steam pictures there and quits (a check)
     for (int i = 1; i < argc; ++i)
     {
+        if (std::string(argv[i]) == "--steam-art" && i + 1 < argc)
+            steamArt = std::filesystem::u8path(argv[++i]);
         if (std::string(argv[i]) == "--page" && i + 1 < argc)
             g_app.startPage = argv[++i];
         else if (std::string(argv[i]) == "--play")
@@ -1427,7 +1672,7 @@ int main(int argc, char **argv)
     }
     g_app.paths = launcher::findPaths(launcher::launcherFolder());
     // a launcher started alone (downloaded to the Desktop, say) moves into a folder of its own first
-    if (!play && g_app.paths.root == launcher::launcherFolder() && launcher::moveIntoOwnFolder("WuShi Recomp"))
+    if (!play && steamArt.empty() && g_app.paths.root == launcher::launcherFolder() && launcher::moveIntoOwnFolder("WuShi Recomp"))
         return 0;
     {
         // the folders around it, and the file the settings go in; the copy an update replaced
@@ -1453,9 +1698,18 @@ int main(int argc, char **argv)
         setStatus(error);
     }
 
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI |
+                   (steamArt.empty() ? 0u : static_cast<unsigned>(FLAG_WINDOW_HIDDEN)));
     SetTraceLogLevel(LOG_WARNING);
     InitWindow(1040, 680, "WuShi Recomp Launcher");
+    if (!steamArt.empty())
+    {
+        std::string error;
+        const bool ok = writeSteamArtwork(steamArt, 1u, error);
+        std::printf("%s\n", ok ? "written" : error.c_str());
+        CloseWindow();
+        return ok ? 0 : 1;
+    }
     SetWindowMinSize(900, 600);
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);

@@ -4,12 +4,14 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <map>
 #include <system_error>
+#include <tuple>
 
 namespace steam
 {
@@ -26,10 +28,11 @@ namespace steam
 
     namespace
     {
-        // loginusers.vdf (text VDF): "users" { "<steam id 64>" { "AccountName" "..." "PersonaName" "..." "MostRecent" "1" } }
-        std::map<std::string, std::pair<std::string, bool>> loginUsers(const std::filesystem::path &steam)
+        // loginusers.vdf (text VDF): "users" { "<steam id 64>" { "AccountName" "..." "PersonaName" "..." "MostRecent" "1"
+        // (older Steam) "AutoLogin" "1" "timestamp" "<unix time>" } }
+        std::map<std::string, User> loginUsers(const std::filesystem::path &steam)
         {
-            std::map<std::string, std::pair<std::string, bool>> found;
+            std::map<std::string, User> found;
             FILE *file = _wfopen((steam / "config" / "loginusers.vdf").wstring().c_str(), L"rb");
             if (!file)
                 return found;
@@ -61,16 +64,22 @@ namespace steam
                     continue;
                 const unsigned long long id64 = std::stoull(tokens[i]);
                 const std::string account = std::to_string(id64 - 76561197960265728ull);
-                std::string persona;
-                bool recent = false;
+                User user;
+                user.id = account;
+                user.known = true;
                 for (size_t j = i + 2; j + 1 < tokens.size() && tokens[j] != "}"; j += 2)
                 {
-                    if (tokens[j] == "PersonaName")
-                        persona = tokens[j + 1];
-                    else if (tokens[j] == "MostRecent")
-                        recent = tokens[j + 1] == "1";
+                    const std::string &key = tokens[j], &value = tokens[j + 1];
+                    if (key == "PersonaName")
+                        user.name = value;
+                    else if (key == "MostRecent")
+                        user.mostRecent = value == "1";
+                    else if (key == "AutoLogin")
+                        user.autoLogin = value == "1";
+                    else if (key == "timestamp" && !value.empty() && value.find_first_not_of("0123456789") == std::string::npos)
+                        user.timestamp = std::stoull(value);
                 }
-                found[account] = {persona, recent};
+                found[account] = user;
             }
             return found;
         }
@@ -82,6 +91,11 @@ namespace steam
         if (steam.empty())
             return list;
         const auto logins = loginUsers(steam);
+        // the account signed in now, while Steam runs (0 otherwise)
+        DWORD active = 0, size = sizeof(active);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam\\ActiveProcess", L"ActiveUser", RRF_RT_REG_DWORD, nullptr, &active,
+                         &size) != ERROR_SUCCESS)
+            active = 0;
         std::error_code error;
         for (const auto &entry : std::filesystem::directory_iterator(steam / "userdata", error))
         {
@@ -91,13 +105,15 @@ namespace steam
             User user;
             user.id = id;
             if (auto login = logins.find(id); login != logins.end())
-            {
-                user.name = login->second.first;
-                user.mostRecent = login->second.second;
-            }
+                user = login->second;
+            user.active = active != 0 && id == std::to_string(active);
             list.push_back(user);
         }
-        std::sort(list.begin(), list.end(), [](const User &a, const User &b) { return a.mostRecent > b.mostRecent; });
+        std::sort(list.begin(), list.end(), [](const User &a, const User &b) {
+            // signed in now, then the last to sign in (MostRecent on older Steam, else the newest timestamp)
+            return std::make_tuple(a.active, a.known, a.mostRecent, a.timestamp, a.autoLogin, a.id) >
+                   std::make_tuple(b.active, b.known, b.mostRecent, b.timestamp, b.autoLogin, b.id);
+        });
         return list;
     }
 
@@ -113,5 +129,16 @@ namespace steam
             running = _wcsicmp(entry.szExeFile, L"steam.exe") == 0;
         CloseHandle(snapshot);
         return running;
+    }
+
+    bool shutdownSteam(const std::filesystem::path &steam)
+    {
+        const std::wstring exe = (steam / "steam.exe").wstring();
+        return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), L"-shutdown", nullptr, SW_HIDE)) > 32;
+    }
+
+    void openLibrary()
+    {
+        ShellExecuteW(nullptr, L"open", L"steam://open/games", nullptr, nullptr, SW_SHOWNORMAL);
     }
 }

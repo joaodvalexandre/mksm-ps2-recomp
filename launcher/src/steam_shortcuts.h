@@ -60,9 +60,16 @@ namespace steam
     {
         std::string id;   // the userdata folder's name (the account id)
         std::string name; // the persona name from loginusers.vdf, when found
-        bool mostRecent = false;
+        // the order of the list: the account signed in now (the registry's ActiveUser), then the last one to sign in
+        // (loginusers.vdf's MostRecent, else its newest timestamp); folders of accounts not in loginusers.vdf last
+        bool active = false, known = false, mostRecent = false, autoLogin = false;
+        unsigned long long timestamp = 0;
     };
     std::filesystem::path steamFolder(); // from the registry; empty when Steam is not installed
     std::vector<User> users(const std::filesystem::path &steam);
     bool steamRunning();
+    // Asks a running Steam to close (steam.exe -shutdown); false when it could not be asked
+    bool shutdownSteam(const std::filesystem::path &steam);
+    // Starts Steam (or brings it forward) on the library
+    void openLibrary();
 }
