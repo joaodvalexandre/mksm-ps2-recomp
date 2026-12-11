@@ -2409,9 +2409,22 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   - **A single exe**: started where none of its files are (the Desktop, say), it makes a folder `WuShi Recomp`, moves
     itself into it and starts again from there, making `games`, `Packs`, `saves`, `logs` and `settings.ini`. The
     logo and Cinzel are built into it (resources `LOGO`, `CINZEL`).
-  - **Updates** like a store's: a release holds `manifest.txt` (SHA-256, size, path a line, `tools/make_release.py`)
-    and the files as assets; only the files whose hash differs are downloaded (WinHTTP, into `.update`, checked,
-    then put in place; the running launcher is renamed aside and replaced).
+  - **Updates** like a store's: a release holds `WuShiLauncher.exe` (all a player downloads by hand) and
+    `WuShiRecomp-files.wspak`, a package only the launcher reads (`tools/make_release.py` writes both and the release
+    notes): an 80-byte header (magic `WSPAK\0\0\1`, the index size, the index's SHA-256), the index (`#version <tag>`,
+    then `<sha256> <size> <method> <packed> <offset> <path>` a line) and the files, stored or LZMS compressed (the
+    Windows Compression API, cabinet.dll; Python reaches it through ctypes). The launcher reads the header and the
+    index with HTTP range requests (a server answering 200 is read up to the range), checks the index against the
+    header's SHA-256, and downloads only the byte ranges of the files whose hash differs (into `.update`, unpacked and
+    checked, then put in place; the running launcher is renamed aside and replaced). **The release checksum** (the
+    index's SHA-256) names the exact set of files: it is written in `release.txt` beside the launcher after an update
+    (or a check that finds every file equal), shown on the Updates page with the newest release's, and printed in the
+    release notes; the same tag with other files is a new release. The first update of a new folder is the download
+    of the game's program. `WUSHI_UPDATE_SERVER=<http://host:port>` replaces GitHub's API and download addresses (a
+    local test server); `--update-now` checks and installs without the window. Release 2026-12-11 (v0.1.0): 30 files,
+    167 MB, 41 MB packed (LZMS took 30 s); tested on a local server with range support: a folder with only the launcher
+    downloaded the other 29 files (38.6 MB), all hashes equal, then "up to date"; v0.1.0 published again with one
+    changed DLL: the new checksum showed, only that file came (110 KB); a server without ranges also worked.
   - **Mods**: "Install a mod..." takes a `.zip` (unpacked by Windows' `tar`: textures to `Packs\replacements`, text
     packs to `Packs\lang`, `.elf` to `Packs`), a `.txt` or an `.elf`. **The HD pack download**: the newest release of
     `joaodvalexandre/mksm-mods` (a mirror of TheSampaio's pack and ermaccer's MKSMHook, made by the user) holds
@@ -2419,6 +2432,14 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
     GitHub's SHA-256 digest, unpacked and deleted (free space checked first, Cancel). The two zips were checked
     against `Packs/replacements`: 1443 + 1443 PNGs, none repeated within or between them, together exactly the 2886
     of the pack, every one equal in size and CRC. Not tried for real: the repository was still private.
-  - **Steam**: no account list; the shortcut goes to the most recent account, with its name, icon, banner and logo.
+  - **Steam**: no account list; the shortcut goes to the signed-in account (`HKCU\Software\Valve\Steam\ActiveProcess\ActiveUser`),
+    else the most recent one in `loginusers.vdf` (`MostRecent`, then the newest `Timestamp`, then `AutoLogin`). It is
+    named "Mortal Kombat: Shaolin Monks" (the user's choice for the Steam library) with pictures composed at run time
+    from the HD pack in `Packs/replacements` (never committed): the cover is the character select's courtyard with
+    Kung Lao left and Liu Kang right and the title logo, the banner and hero the main menu's scene, the logo the title
+    screen's (keyed out of its black). Steam running: the button offers to close Steam, waits for it to exit
+    (`steam.exe -shutdown`), writes, and opens the library again (`steam://open/games`). The pictures are rewritten
+    once the HD pack is downloaded. `--steam-art <folder>` writes the four pictures for a look. Tried on this
+    machine's Steam: the shortcut and its pictures showed in the library (the user, 2026-12-11).
   - **Compact pages**: the help beside each setting instead of under it, a lower banner, tighter rows; the Saves page
     has its backups (a list and Restore) and the PCSX2 import side by side.

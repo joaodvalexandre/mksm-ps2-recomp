@@ -15,6 +15,13 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <compressapi.h>
+#endif
+
 namespace
 {
     int g_failures = 0;
@@ -475,12 +482,56 @@ namespace
 
         const std::string abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         std::vector<updates::FileEntry> files;
-        CHECK(updates::parseManifest("# header\n" + abc + " 3 a.dll\r\n" + abc + " 3 sub/b.txt\n", files));
-        CHECK(files.size() == 2 && files[1].path == "sub/b.txt" && files[1].size == 3);
-        CHECK(!updates::parseManifest(abc + " 3 ../evil.dll\n", files));
-        CHECK(!updates::parseManifest(abc + " 3 C:/evil.dll\n", files));
-        CHECK(!updates::parseManifest("abc 3 a.dll\n", files));
-        CHECK(updates::assetName("sub/b.txt") == "sub__b.txt");
+        std::string version;
+        CHECK(updates::parsePackageIndex("#version v1.2.3\n" + abc + " 3 0 3 80 a.dll\r\n" + abc + " 3 1 9 83 sub/my file.txt\n", version, files));
+        CHECK(version == "v1.2.3" && files.size() == 2);
+        if (files.size() == 2)
+        {
+            CHECK(files[0].method == 0 && files[0].packed == 3 && files[0].offset == 80);
+            CHECK(files[1].path == "sub/my file.txt" && files[1].size == 3 && files[1].method == 1 && files[1].packed == 9 && files[1].offset == 83);
+        }
+        CHECK(!updates::parsePackageIndex(abc + " 3 0 3 80 ../evil.dll\n", version, files));
+        CHECK(!updates::parsePackageIndex(abc + " 3 0 3 80 C:/evil.dll\n", version, files));
+        CHECK(!updates::parsePackageIndex(abc + " 3 2 3 80 a.dll\n", version, files)); // unknown method
+        CHECK(!updates::parsePackageIndex(abc + " 3 0 4 80 a.dll\n", version, files)); // stored, sizes differ
+        CHECK(!updates::parsePackageIndex(abc + " 3 a.dll\n", version, files));        // the old manifest line
+        CHECK(!updates::parsePackageIndex("#version v1\n", version, files));
+
+        std::string header("WSPAK\0\0\1", 8);
+        header += std::string("\x2a\x01\0\0\0\0\0\0", 8) + abc;
+        uint32_t indexSize = 0;
+        std::string checksum;
+        CHECK(updates::parsePackageHeader(header, indexSize, checksum) && indexSize == 0x12a && checksum == abc);
+        CHECK(!updates::parsePackageHeader(header.substr(0, 79), indexSize, checksum));
+        std::string other = header;
+        other[7] = 2; // a later format
+        CHECK(!updates::parsePackageHeader(other, indexSize, checksum));
+
+        // stored and LZMS files unpack to their bytes
+        updates::FileEntry stored;
+        stored.size = stored.packed = 3;
+        std::string data;
+        CHECK(updates::unpack(stored, "abc", data) && data == "abc");
+        CHECK(!updates::unpack(stored, "abcd", data));
+#ifdef _WIN32
+        {
+            const std::string original = std::string(100000, 'x') + "the end";
+            COMPRESSOR_HANDLE compressor = nullptr;
+            CHECK(CreateCompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &compressor));
+            std::string packed(original.size() + 4096, '\0');
+            SIZE_T written = 0;
+            CHECK(Compress(compressor, original.data(), original.size(), &packed[0], packed.size(), &written));
+            CloseCompressor(compressor);
+            packed.resize(written);
+            updates::FileEntry lzms;
+            lzms.method = 1;
+            lzms.size = original.size();
+            lzms.packed = packed.size();
+            CHECK(packed.size() < original.size() && updates::unpack(lzms, packed, data) && data == original);
+            lzms.size += 1; // the index says another size
+            CHECK(!updates::unpack(lzms, packed, data));
+        }
+#endif
 
         // the releases API's shape: the release's own name first, an uploader with a name inside each asset
         const std::string release =
@@ -508,10 +559,19 @@ namespace
         std::ofstream(root / "sub" / "b.txt", std::ios::binary) << "abd"; // differs
         const std::string abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         std::vector<updates::FileEntry> files;
-        CHECK(updates::parseManifest(abc + " 3 a.dll\n" + abc + " 3 sub/b.txt\n" + abc + " 3 c.exe\n", files));
+        std::string version;
+        CHECK(updates::parsePackageIndex(abc + " 3 0 3 80 a.dll\n" + abc + " 3 0 3 83 sub/b.txt\n" + abc + " 3 0 3 86 c.exe\n", version, files));
         const std::vector<updates::FileEntry> changed = updates::changedFiles(files, root);
         CHECK(changed.size() == 2 && changed[0].path == "sub/b.txt" && changed[1].path == "c.exe");
         CHECK(updates::sha256File(root / "a.dll") == abc);
+
+        // release.txt: the installed release's tag and checksum
+        CHECK(updates::readInstalled(root).tag.empty());
+        CHECK(updates::writeInstalled(root, {"v0.1.0", abc}));
+        const updates::Installed installed = updates::readInstalled(root);
+        CHECK(installed.tag == "v0.1.0" && installed.checksum == abc);
+        std::ofstream(root / "release.txt", std::ios::binary) << "v0.1.0 notachecksum\n";
+        CHECK(updates::readInstalled(root).checksum.empty());
     }
 }
 

@@ -221,8 +221,10 @@ the host: `patches/0079`), removed when the section is done. The window title is
   - [ ] **Later, detailed:** the area and room being played (the room manager at 0x5E32C0 holds the current map; the
     room table at 0x4E1260 has its name, as Map Select shows it), the fighter, the mode (Story, Ko-op, Versus,
     Survival); updated a few times a minute at most; a switch in the settings menu.
-- [ ] **Launcher with "Add to Steam"** (added 2026-12-09, the user's request) - part (2026-12-11): built in the launcher's
-  Steam page, not yet tried on a Steam library; the description below was the plan. A small launcher window (or a
+- [x] ~~**Launcher with "Add to Steam"**~~ (added 2026-12-09, the user's request) - done (2026-12-11): the launcher's
+  Steam page adds "Mortal Kombat: Shaolin Monks" to the signed-in account with pictures made from the HD pack,
+  closing and reopening Steam when it runs; tried by the user on their library (docs/MKSM.md). The description below
+  was the plan. A small launcher window (or a
   first-run page) with a button that adds the game to the player's Steam library as a non-Steam game, complete
   with artwork. How: write the entry into Steam's per-user `userdata/<id>/config/shortcuts.vdf` (a binary VDF:
   app name, exe, start dir, launch options, tags; the app id is a CRC of exe and name), ask the user to close or
@@ -237,8 +239,9 @@ the host: `patches/0079`), removed when the section is done. The window title is
   Play, the settings pages, the first-run install from the disc image, the saves page (list, delete, back up, restore,
   import from a PCSX2 card), Add to Steam and the update check; second round (2026-12-11): the game's sound settings,
   Classic mode, the text-only language, the games folder, a single exe, updates of the changed files only, installing
-  mods, the HD pack download (from `joaodvalexandre/mksm-mods`), compact pages; still to do: a first packaged release
-  to try the updates on, the HD toggle (with the game's support), MKSMHook. Started first on 2026-12-11 (the user), not last. Mods start with the texture packs; a
+  mods, the HD pack download (from `joaodvalexandre/mksm-mods`), compact pages; third round (2026-12-11): the releases
+  (the exe and a launcher-only package of the files, range downloads, a release checksum, v0.1.0 published); still to
+  do: the HD toggle (with the game's support), MKSMHook. Started first on 2026-12-11 (the user), not last. Mods start with the texture packs; a
   settings-recovery path ("Restore defaults" for the video settings) is worth having. The HD texture pack's download
   lives here (the user, 2026-12-10), never in the game: the game only detects a pack already placed (section 1).
   Scope asked for on 2026-12-10 (the user): check for updates (and install them), configure the graphics (aspect,

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <cstdio>
@@ -863,7 +864,7 @@ namespace
         {
             setStep("Looking for the release...");
             std::string body;
-            const int status = updates::get(std::string("https://api.github.com/repos/") + updates::kHdPackRepository + "/releases/latest", body);
+            const int status = updates::get(updates::apiBase() + "/repos/" + updates::kHdPackRepository + "/releases/latest", body);
             if (status == 404)
                 return fail("The release is not published yet.");
             if (status != 200)
@@ -1031,6 +1032,17 @@ namespace
     {
         heading("Updates");
         ImGui::Text("This launcher: version %s", launcher::kVersion);
+        // the release checksum names an exact set of files: the same version with another checksum is a new release
+        auto shortSum = [](const std::string &checksum) { return checksum.substr(0, 16); };
+        const updates::Installed installed = updates::readInstalled(g_app.paths.root);
+        if (installed.checksum.empty())
+            ImGui::TextUnformatted("Installed game files: none from a release yet");
+        else
+        {
+            ImGui::Text("Installed game files: %s, checksum %s", installed.tag.c_str(), shortSum(installed.checksum).c_str());
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", installed.checksum.c_str());
+        }
         const updates::Updater::State state = g_updater.state();
         using State = updates::Updater::State;
         const bool busy = state == State::Checking || state == State::Downloading;
@@ -1045,19 +1057,25 @@ namespace
         case State::Checking: ImGui::TextUnformatted("Checking..."); break;
         case State::NoRelease: ImGui::TextUnformatted("No release has been published yet."); break;
         case State::Failed: ImGui::TextColored(kGold, "The update stopped: %s.", g_updater.error().c_str()); break;
-        case State::UpToDate: ImGui::Text("Up to date (%s).", g_updater.release().tag.c_str()); break;
+        case State::UpToDate:
+            ImGui::Text("Up to date (%s, checksum %s).", g_updater.release().tag.c_str(), shortSum(g_updater.checksum()).c_str());
+            break;
         case State::Available:
         {
             const updates::Release release = g_updater.release();
             const size_t files = g_updater.pending().size();
-            ImGui::TextColored(kGold, "%s is available: %zu file%s to download, %s.", release.tag.c_str(), files, files == 1 ? "" : "s",
-                               megabytes(g_updater.pendingBytes()).c_str());
-            if (ImGui::Button("Update"))
+            ImGui::TextColored(kGold, "%s (checksum %s) is available: %zu file%s to download, %s.", release.tag.c_str(),
+                               shortSum(g_updater.checksum()).c_str(), files, files == 1 ? "" : "s", megabytes(g_updater.pendingBytes()).c_str());
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", g_updater.checksum().c_str());
+            if (ImGui::Button(installed.checksum.empty() ? "Download the game files" : "Update"))
                 g_updater.install(g_app.paths.root);
-            if (!release.notes.empty())
+            // the notes up to the checksum section (its table of hashes is for the release page)
+            const std::string notes = release.notes.substr(0, release.notes.find("## Release checksum"));
+            if (!notes.empty())
             {
                 ImGui::Spacing();
-                note(release.notes.c_str());
+                note(notes.c_str());
             }
             break;
         }
@@ -1478,6 +1496,24 @@ namespace
             note("Steam is open: it is closed and opened again for the change.");
     }
 
+    // After the HD pack is installed: the game's Steam pictures (when it is in Steam) are made again from the pack.
+    // The pictures need no restart of Steam.
+    void refreshSteamArtwork()
+    {
+        const std::filesystem::path folder = steam::steamFolder();
+        const std::vector<steam::User> users = steam::users(folder);
+        if (folder.empty() || users.empty())
+            return;
+        const std::filesystem::path config = folder / "userdata" / users.front().id / "config";
+        steam::Node root;
+        if (!steam::readFile(config / "shortcuts.vdf", root) || !steam::has(root, kSteamName))
+            return;
+        const std::string exe = "\"" + (launcher::launcherFolder() / "WuShiLauncher.exe").u8string() + "\"";
+        std::string error;
+        if (writeSteamArtwork(config / "grid", steam::shortcutId(exe, kSteamName), error))
+            setStatus("The HD pack is installed; the game's pictures in Steam now come from it.");
+    }
+
     // ---- frame ------------------------------------------------------------------------------------------------------
 
     void banner(float width)
@@ -1585,6 +1621,9 @@ namespace
                 ImGuiTabItemFlags flags = 0;
                 if (first && (g_app.startPage.empty() ? !g_app.gameReady && page.draw == gameFilesPage : g_app.startPage == page.name))
                     flags |= ImGuiTabItemFlags_SetSelected;
+                // a Steam change waiting for Steam to close is carried out by the Steam page: it stays open meanwhile
+                if (g_steam.pending != SteamView::Change::None && page.draw == steamPage)
+                    flags |= ImGuiTabItemFlags_SetSelected;
                 if (ImGui::BeginTabItem(page.name, nullptr, flags))
                 {
                     ImGui::BeginChild("page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
@@ -1661,9 +1700,12 @@ int main(int argc, char **argv)
 {
     bool play = false;
     std::filesystem::path steamArt; // --steam-art <folder>: writes the Steam pictures there and quits (a check)
+    bool updateNow = false;         // --update-now: checks for an update and installs it, without the window
     for (int i = 1; i < argc; ++i)
     {
-        if (std::string(argv[i]) == "--steam-art" && i + 1 < argc)
+        if (std::string(argv[i]) == "--update-now")
+            updateNow = true;
+        else if (std::string(argv[i]) == "--steam-art" && i + 1 < argc)
             steamArt = std::filesystem::u8path(argv[++i]);
         if (std::string(argv[i]) == "--page" && i + 1 < argc)
             g_app.startPage = argv[++i];
@@ -1672,7 +1714,7 @@ int main(int argc, char **argv)
     }
     g_app.paths = launcher::findPaths(launcher::launcherFolder());
     // a launcher started alone (downloaded to the Desktop, say) moves into a folder of its own first
-    if (!play && steamArt.empty() && g_app.paths.root == launcher::launcherFolder() && launcher::moveIntoOwnFolder("WuShi Recomp"))
+    if (!play && !updateNow && steamArt.empty() && g_app.paths.root == launcher::launcherFolder() && launcher::moveIntoOwnFolder("WuShi Recomp"))
         return 0;
     {
         // the folders around it, and the file the settings go in; the copy an update replaced
@@ -1680,6 +1722,29 @@ int main(int argc, char **argv)
         for (const char *folder : {"games", "Packs", "saves", "logs"})
             std::filesystem::create_directories(g_app.paths.root / folder, error);
         std::filesystem::remove(launcher::launcherFolder() / "WuShiLauncher.exe.old", error);
+    }
+    if (updateNow)
+    {
+        g_updater.check(g_app.paths.root);
+        while (g_updater.state() == updates::Updater::State::Checking)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (g_updater.state() == updates::Updater::State::Available)
+        {
+            std::printf("release %s (checksum %s): %zu files, %llu bytes to download\n", g_updater.release().tag.c_str(),
+                        g_updater.checksum().c_str(), g_updater.pending().size(), static_cast<unsigned long long>(g_updater.pendingBytes()));
+            for (const updates::FileEntry &file : g_updater.pending())
+                std::printf("  %s\n", file.path.c_str());
+            g_updater.install(g_app.paths.root);
+            while (g_updater.state() == updates::Updater::State::Downloading)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        static const char *kStates[] = {"idle", "checking", "up to date", "available", "no release", "downloading", "installed", "failed"};
+        const updates::Installed installed = updates::readInstalled(g_app.paths.root);
+        if (!installed.checksum.empty())
+            std::printf("installed: %s, checksum %s\n", installed.tag.c_str(), installed.checksum.c_str());
+        std::printf("updater: %s%s%s\n", kStates[static_cast<int>(g_updater.state())], g_updater.error().empty() ? "" : ": ",
+                    g_updater.error().c_str());
+        return g_updater.state() == updates::Updater::State::Failed ? 1 : 0;
     }
     g_app.settings.load(g_app.paths.settings);
     {
@@ -1777,6 +1842,11 @@ int main(int argc, char **argv)
         if (g_updater.state() != lastUpdate && g_updater.state() == updates::Updater::State::Installed)
             g_app.paths.runner = launcher::findRunner(g_app.paths.root, launcher::launcherFolder());
         lastUpdate = g_updater.state();
+        // the HD pack just installed
+        static HdDownload::State lastHd = HdDownload::State::Idle;
+        if (g_hd.state != lastHd && g_hd.state == HdDownload::State::Done)
+            refreshSteamArtwork();
+        lastHd = g_hd.state;
 
         BeginDrawing();
         ClearBackground(Color{21, 21, 23, 255});

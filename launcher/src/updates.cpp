@@ -14,6 +14,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <compressapi.h>
 #include <winhttp.h>
 #endif
 
@@ -198,40 +199,134 @@ namespace updates
         return hash.finish();
     }
 
-    bool parseManifest(const std::string &text, std::vector<FileEntry> &files)
+    namespace
+    {
+        bool safePath(const std::string &path)
+        {
+            return !path.empty() && path[0] != '/' && path.find('\\') == std::string::npos && path.find(':') == std::string::npos &&
+                   ("/" + path + "/").find("/../") == std::string::npos && ("/" + path + "/").find("/./") == std::string::npos;
+        }
+
+        bool isHex64(const std::string &text)
+        {
+            return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
+        }
+
+        uint32_t le32(const std::string &bytes, size_t at)
+        {
+            return static_cast<uint32_t>(static_cast<uint8_t>(bytes[at])) | static_cast<uint32_t>(static_cast<uint8_t>(bytes[at + 1])) << 8 |
+                   static_cast<uint32_t>(static_cast<uint8_t>(bytes[at + 2])) << 16 | static_cast<uint32_t>(static_cast<uint8_t>(bytes[at + 3])) << 24;
+        }
+    }
+
+    bool parsePackageHeader(const std::string &bytes, uint32_t &indexSize, std::string &checksum)
+    {
+        static const char magic[8] = {'W', 'S', 'P', 'A', 'K', 0, 0, 1};
+        if (bytes.size() < kPackageHeaderSize || std::memcmp(bytes.data(), magic, 8) != 0 || le32(bytes, 12) != 0)
+            return false;
+        indexSize = le32(bytes, 8);
+        checksum = bytes.substr(16, 64);
+        return isHex64(checksum) && indexSize > 0 && indexSize < (16u << 20);
+    }
+
+    bool parsePackageIndex(const std::string &text, std::string &version, std::vector<FileEntry> &files)
     {
         files.clear();
+        version.clear();
         std::istringstream lines(text);
         std::string line;
         while (std::getline(lines, line))
         {
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
+            if (line.rfind("#version ", 0) == 0)
+            {
+                version = line.substr(9);
+                continue;
+            }
             if (line.empty() || line[0] == '#')
                 continue;
+            // five fields separated by single spaces, then the path (which may hold spaces)
+            size_t at = 0;
+            std::string field[5];
+            for (std::string &value : field)
+            {
+                const size_t space = line.find(' ', at);
+                if (space == std::string::npos)
+                    return false;
+                value = line.substr(at, space - at);
+                at = space + 1;
+            }
+            auto number = [](const std::string &digits, uint64_t &value) {
+                if (digits.empty() || digits.size() > 19 || digits.find_first_not_of("0123456789") != std::string::npos)
+                    return false;
+                value = std::strtoull(digits.c_str(), nullptr, 10);
+                return true;
+            };
             FileEntry entry;
-            const size_t first = line.find(' ');
-            const size_t second = first == std::string::npos ? first : line.find(' ', first + 1);
-            if (second == std::string::npos)
+            uint64_t method = 0;
+            entry.sha256 = field[0];
+            entry.path = line.substr(at);
+            if (!isHex64(entry.sha256) || !number(field[1], entry.size) || !number(field[2], method) || method > 1 ||
+                !number(field[3], entry.packed) || !number(field[4], entry.offset) || !safePath(entry.path) ||
+                (method == 0 && entry.packed != entry.size))
                 return false;
-            entry.sha256 = line.substr(0, first);
-            entry.size = std::strtoull(line.substr(first + 1, second - first - 1).c_str(), nullptr, 10);
-            entry.path = line.substr(second + 1);
-            if (entry.sha256.size() != 64 || entry.sha256.find_first_not_of("0123456789abcdef") != std::string::npos ||
-                entry.path.empty() || entry.path[0] == '/' || entry.path.find('\\') != std::string::npos ||
-                entry.path.find(':') != std::string::npos || ("/" + entry.path + "/").find("/../") != std::string::npos)
-                return false;
+            entry.method = static_cast<int>(method);
             files.push_back(entry);
         }
         return !files.empty();
     }
 
-    std::string assetName(const std::string &path)
+    bool unpack(const FileEntry &entry, const std::string &packed, std::string &data)
     {
-        std::string name;
-        for (char c : path)
-            name += c == '/' ? std::string("__") : std::string(1, c);
-        return name;
+        if (packed.size() != entry.packed)
+            return false;
+        if (entry.method == 0)
+        {
+            data = packed;
+            return true;
+        }
+#ifdef _WIN32
+        DECOMPRESSOR_HANDLE decompressor = nullptr;
+        if (entry.method != 1 || !CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &decompressor))
+            return false;
+        data.assign(static_cast<size_t>(entry.size), '\0');
+        SIZE_T written = 0;
+        const bool ok = Decompress(decompressor, packed.data(), packed.size(), data.empty() ? nullptr : &data[0], data.size(), &written) &&
+                        written == entry.size;
+        CloseDecompressor(decompressor);
+        return ok;
+#else
+        return false;
+#endif
+    }
+
+    Installed readInstalled(const std::filesystem::path &root)
+    {
+        Installed installed;
+        FILE *in = openFile(root / "release.txt", "rb");
+        if (!in)
+            return installed;
+        char line[256] = {};
+        if (std::fgets(line, sizeof(line), in))
+        {
+            std::istringstream fields(line);
+            fields >> installed.tag >> installed.checksum;
+            if (!isHex64(installed.checksum))
+                installed = {};
+        }
+        std::fclose(in);
+        return installed;
+    }
+
+    bool writeInstalled(const std::filesystem::path &root, const Installed &installed)
+    {
+        FILE *out = openFile(root / "release.txt", "wb");
+        if (!out)
+            return false;
+        const std::string line = installed.tag + " " + installed.checksum + "\n";
+        const bool ok = std::fwrite(line.data(), 1, line.size(), out) == line.size();
+        return std::fclose(out) == 0 && ok;
     }
 
     std::vector<Asset> parseAssets(const std::string &json)
@@ -290,9 +385,10 @@ namespace updates
 #ifdef _WIN32
     namespace
     {
-        // GET a URL; the body goes to sink (false from it stops); the HTTP status, 0 without an answer
+        // GET a URL; the body goes to sink (data, size, status; false from it stops); the HTTP status, 0 without an
+        // answer, -1 when the sink stopped it
         template <typename Sink>
-        int request(const std::string &url, Sink sink, std::string &error)
+        int request(const std::string &url, Sink sink, std::string &error, const std::wstring &headers = std::wstring())
         {
             const std::wstring wide(url.begin(), url.end());
             URL_COMPONENTS parts{};
@@ -316,7 +412,8 @@ namespace updates
                                           : nullptr;
             if (handle)
                 WinHttpSetTimeouts(handle, 10000, 10000, 30000, 30000);
-            if (handle && WinHttpSendRequest(handle, L"Accept: application/vnd.github+json, */*\r\n", static_cast<DWORD>(-1L),
+            const std::wstring allHeaders = L"Accept: application/vnd.github+json, */*\r\n" + headers;
+            if (handle && WinHttpSendRequest(handle, allHeaders.c_str(), static_cast<DWORD>(-1L),
                                              WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
                 WinHttpReceiveResponse(handle, nullptr))
             {
@@ -325,8 +422,9 @@ namespace updates
                                     WINHTTP_NO_HEADER_INDEX);
                 status = static_cast<int>(code);
                 std::vector<char> chunk(1u << 16);
-                for (DWORD read = 0; status == 200 && WinHttpReadData(handle, chunk.data(), static_cast<DWORD>(chunk.size()), &read) && read > 0;)
-                    if (!sink(chunk.data(), read))
+                for (DWORD read = 0; (status == 200 || status == 206) &&
+                                     WinHttpReadData(handle, chunk.data(), static_cast<DWORD>(chunk.size()), &read) && read > 0;)
+                    if (!sink(chunk.data(), read, status))
                     {
                         error = "the download stopped";
                         status = -1;
@@ -349,7 +447,7 @@ namespace updates
     {
         std::string error;
         body.clear();
-        return request(url, [&](const char *data, size_t size) {
+        return request(url, [&](const char *data, size_t size, int) {
             body.append(data, size);
             return body.size() < (16u << 20);
         }, error);
@@ -366,7 +464,7 @@ namespace updates
             error = "cannot write " + file.filename().string();
             return false;
         }
-        const int status = request(url, [&](const char *data, size_t size) {
+        const int status = request(url, [&](const char *data, size_t size, int) {
             if (progress)
                 *progress += size;
             if (cancel && *cancel)
@@ -383,14 +481,67 @@ namespace updates
         }
         return true;
     }
+
+    bool getRange(const std::string &url, uint64_t offset, uint64_t length, std::string &bytes, std::string &error,
+                  std::atomic<uint64_t> *progress)
+    {
+        bytes.clear();
+        if (length == 0)
+            return true;
+        const std::wstring range = L"Range: bytes=" + std::to_wstring(offset) + L"-" + std::to_wstring(offset + length - 1) + L"\r\n";
+        uint64_t skipped = 0; // a 200 answer is the whole file: its bytes before offset are skipped
+        bool complete = false;
+        const int status = request(url, [&](const char *data, size_t size, int answer) {
+            if (answer == 200 && skipped < offset)
+            {
+                const uint64_t skip = std::min<uint64_t>(offset - skipped, size);
+                skipped += skip;
+                data += skip;
+                size -= static_cast<size_t>(skip);
+            }
+            const size_t take = static_cast<size_t>(std::min<uint64_t>(size, length - bytes.size()));
+            bytes.append(data, take);
+            if (progress)
+                *progress += take;
+            complete = bytes.size() == length;
+            return !complete; // stop once the range is read
+        }, error, range);
+        if (complete)
+        {
+            error.clear();
+            return true;
+        }
+        if (status == 200 || status == 206 || status == -1)
+            error = "the download ended early";
+        else if (error.empty() || status > 0)
+            error = "the server answered " + std::to_string(status);
+        return false;
+    }
 #else
     int get(const std::string &, std::string &) { return 0; }
+    bool getRange(const std::string &, uint64_t, uint64_t, std::string &, std::string &error, std::atomic<uint64_t> *)
+    {
+        error = "only written for Windows";
+        return false;
+    }
     bool download(const std::string &, const std::filesystem::path &, std::atomic<uint64_t> *, std::string &error, const std::atomic<bool> *)
     {
         error = "only written for Windows";
         return false;
     }
 #endif
+
+    std::string apiBase()
+    {
+        const char *server = std::getenv("WUSHI_UPDATE_SERVER");
+        return server && *server ? std::string(server) : std::string("https://api.github.com");
+    }
+
+    std::string downloadBase()
+    {
+        const char *server = std::getenv("WUSHI_UPDATE_SERVER");
+        return server && *server ? std::string(server) : std::string("https://github.com");
+    }
 
     // ---- the updater --------------------------------------------------------------------------------------------------
 
@@ -412,6 +563,12 @@ namespace updates
         return m_error;
     }
 
+    std::string Updater::checksum() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_checksum;
+    }
+
     std::vector<FileEntry> Updater::pending() const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -423,7 +580,7 @@ namespace updates
         std::lock_guard<std::mutex> lock(m_mutex);
         uint64_t total = 0;
         for (const FileEntry &entry : m_pending)
-            total += entry.size;
+            total += entry.packed;
         return total;
     }
 
@@ -460,11 +617,10 @@ namespace updates
             m_error = why;
             m_state = State::Failed;
         };
-        const std::string base = std::string("https://github.com/") + kRepository + "/releases/download/";
         if (!install)
         {
             std::string body;
-            const int status = get(std::string("https://api.github.com/repos/") + kRepository + "/releases/latest", body);
+            const int status = get(apiBase() + "/repos/" + kRepository + "/releases/latest", body);
             if (status == 404)
             {
                 m_state = State::NoRelease;
@@ -477,22 +633,44 @@ namespace updates
             release.name = jsonString(body, "name");
             release.url = jsonString(body, "html_url");
             release.notes = jsonString(body, "body");
-            std::string manifestText;
-            if (get(base + release.tag + "/manifest.txt", manifestText) != 200)
-                return fail("the release " + release.tag + " has no file list (manifest.txt)");
+            std::string url;
+            for (const Asset &asset : parseAssets(body))
+                if (asset.name == kPackageName)
+                    url = asset.url;
+            if (url.empty())
+                return fail("the release " + release.tag + " has no package of files (" + kPackageName + ")");
+            // the header, then the index it announces, checked against the release checksum
+            std::string header, index, checksum, version, error;
+            uint32_t indexSize = 0;
+            if (!getRange(url, 0, kPackageHeaderSize, header, error))
+                return fail("the release's package: " + error);
+            if (!parsePackageHeader(header, indexSize, checksum))
+                return fail("the release's package is not one the launcher reads (a newer format?)");
+            if (!getRange(url, kPackageHeaderSize, indexSize, index, error))
+                return fail("the release's file list: " + error);
             std::vector<FileEntry> files;
-            if (!parseManifest(manifestText, files))
+            if (sha256(index.data(), index.size()) != checksum || !parsePackageIndex(index, version, files))
                 return fail("the release's file list is damaged");
             std::vector<FileEntry> changed = changedFiles(files, root);
+            if (changed.empty())
+                writeInstalled(root, {release.tag, checksum}); // the files are those of the release
             std::lock_guard<std::mutex> lock(m_mutex);
             m_release = release;
+            m_checksum = checksum;
+            m_packageUrl = url;
             m_pending = std::move(changed);
             m_state = m_pending.empty() ? State::UpToDate : State::Available;
             return;
         }
 
-        // download every changed file into .update, check it, then put them in place
+        // download every changed file's bytes from the package, unpack and check it into .update, then put them in place
         const std::vector<FileEntry> files = pending();
+        std::string url, checksum;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            url = m_packageUrl;
+            checksum = m_checksum;
+        }
         const std::string tag = release().tag;
         const std::filesystem::path staging = root / ".update";
         m_done = 0;
@@ -500,11 +678,17 @@ namespace updates
         for (const FileEntry &entry : files)
         {
             const std::filesystem::path target = staging / std::filesystem::u8path(entry.path);
-            std::string error;
-            if (!download(base + tag + "/" + assetName(entry.path), target, &m_done, error))
+            std::string packed, data, error;
+            if (!getRange(url, entry.offset, entry.packed, packed, error, &m_done))
                 return fail(entry.path + ": " + error);
-            if (sha256File(target) != entry.sha256)
+            if (!unpack(entry, packed, data) || sha256(data.data(), data.size()) != entry.sha256)
                 return fail(entry.path + " arrived damaged (its check sum differs)");
+            std::error_code made;
+            std::filesystem::create_directories(target.parent_path(), made);
+            FILE *out = openFile(target, "wb");
+            const bool written = out && std::fwrite(data.data(), 1, data.size(), out) == data.size();
+            if (!out || std::fclose(out) != 0 || !written)
+                return fail("cannot write " + entry.path + " (is the disk full?)");
         }
         std::error_code code;
         for (const FileEntry &entry : files)
@@ -526,6 +710,7 @@ namespace updates
                 std::filesystem::remove(aside, code);
         }
         std::filesystem::remove_all(staging, code);
+        writeInstalled(root, {tag, checksum});
         m_state = State::Installed;
     }
 }

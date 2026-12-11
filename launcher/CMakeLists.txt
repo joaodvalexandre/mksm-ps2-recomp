@@ -41,7 +41,7 @@ target_include_directories(launcher_core PUBLIC src "${CMAKE_CURRENT_SOURCE_DIR}
 
 add_executable(WuShiLauncher WIN32 src/main.cpp src/win_dialogs.cpp src/steam_windows.cpp src/launcher.rc)
 target_link_libraries(WuShiLauncher PRIVATE launcher_core launcher_imgui comdlg32 shell32 advapi32)
-target_link_libraries(launcher_core PUBLIC winhttp)
+target_link_libraries(launcher_core PUBLIC winhttp cabinet)
 if(MSVC)
     # a WIN32 program with main(): the C runtime's entry point
     target_link_options(WuShiLauncher PRIVATE /ENTRY:mainCRTStartup)
