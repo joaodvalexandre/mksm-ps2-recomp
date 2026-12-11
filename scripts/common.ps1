@@ -1,7 +1,7 @@
 # Shared settings of the scripts: the pinned PS2Recomp commit, the folders and where the game files are.
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $PS2RecompDir = Join-Path $RepoRoot 'PS2Recomp'
-$PS2RecompCommit = 'e563698'   # ran-j/PS2Recomp, "GIF: treat FLG=3 like IMAGE everywhere a GIFtag is parsed (#384)"
+$PS2RecompCommit = 'e563698'   # ran-j/PS2Recomp (also in the fork joaodvalexandre/PS2Recomp), "GIF: treat FLG=3 like IMAGE everywhere a GIFtag is parsed (#384)"
 $LogsDir = Join-Path $RepoRoot 'logs'
 $GameDir = Join-Path $RepoRoot 'game'
 $GameElfName = 'SLES_535.24'   # MKSM, PAL (SLES-53524)

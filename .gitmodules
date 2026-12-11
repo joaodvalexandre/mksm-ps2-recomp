@@ -1,4 +1,4 @@
 [submodule "PS2Recomp"]
 	path = PS2Recomp
-	url = https://github.com/ran-j/PS2Recomp.git
+	url = https://github.com/joaodvalexandre/PS2Recomp.git
 	ignore = dirty

@@ -2488,3 +2488,11 @@ The changes asked for after the first release (the user), published as v0.1.1 to
   The pictures are 1280x448; ten title screens 3 s apart are identical in the logo area. The main menu sits in the
   middle 4:3 (x 160..1115 of 1280); a strip of the menu's own screen effect stays at the top left of the margin (the
   menu never clears the margins; to be handled with the wide UI rework the user plans).
+
+## 2026-12-11 - PS2Recomp fork
+
+The submodule now comes from the project's fork `joaodvalexandre/PS2Recomp` (level with upstream `ran-j/PS2Recomp`
+on 2026-12-11, so the pinned commit `e563698` is the same). The fork's branch `wushi` is `e563698` plus the 77 patches
+of `patches/`, one commit each, in name order (`MKSM patch NNNN: topic`); its 99 changed files were compared with the
+build's patched submodule and are identical. The build still applies `patches/` on the pinned commit: the branch is
+for sending the patches upstream and for reusing the runtime in other recomps, refreshed after a patch changes.

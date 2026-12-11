@@ -9,7 +9,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
 
 | Path | What |
 |---|---|
-| `PS2Recomp/` | upstream PS2Recomp, submodule pinned at the commit in `scripts/common.ps1` (`$PS2RecompCommit`) |
+| `PS2Recomp/` | PS2Recomp, submodule from the project's fork [joaodvalexandre/PS2Recomp](https://github.com/joaodvalexandre/PS2Recomp) (kept level with upstream `ran-j/PS2Recomp`), pinned at the upstream commit in `scripts/common.ps1` (`$PS2RecompCommit`); the fork's branch `wushi` is that commit plus each patch of `patches/` as a commit of its own (to send them upstream and reuse them in other recomps; `patches/` stays what the build applies, refresh the branch after a patch changes) |
 | `patches/` | small patches applied on the submodule at build time, in name order (`NNNN-topic.patch`), each with a test in `ps2xTest` (the IOP's also in `ps2xIOP/tests`; `scripts\build.cmd -Tests` runs both, and `tools/vu1gen`'s `vu1n_tests`) |
 | `config/recomp.toml` | the recompiler configuration for `SLES_535.24` (`@ELF@`, `@MAP@`, `@OUT@` are filled by the build) |
 | `src/` | the game override module, copied next to the generated code: `mksm_overrides.cpp` (bindings, replacements, diagnostics), `vu1_runtime.cpp` (runs the translated VU1 programs), `vu0_runtime.cpp` (the translated VU0 microprograms), `trace_gs_dump.cpp` (`MKSM_GS_DUMP`), `z_discord_presence.cpp` (`MKSM_DISCORD_APP_ID`), `z_settings.cpp` (`settings.ini`), `z_settings_menu.cpp`
