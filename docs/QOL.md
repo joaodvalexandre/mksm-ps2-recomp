@@ -21,8 +21,8 @@ keeps the choices; the environment variables stay as overrides for testing.
   page; Cross steps a value forward there) keeps the values in `settings.ini` beside the game folder
   (`src/z_settings.cpp`), Back or Triangle ("Cancel") restores them. The front end's label
   pictures are drawn in the font too (`MKSM_FONT_LABELS`, below). The F2 overlay (`src/z_settings_menu.cpp`,
-  `patches/0076`) stays as a fallback with the volume row. Next: a volume row in the native pages; the language live;
-  the Select pause menu entry (OpenShao's root rows design).
+  `patches/0076`) stays as a fallback with the volume row. A volume row in the native pages is built (2026-12-10, not
+  yet checked on screen). Next: the language live; the Select pause menu entry (OpenShao's root rows design).
 - [x] ~~**Menu labels in the font**~~ (2026-12-10): every label picture of the front end (main menu, Options and its
   pages, Kontent, the select screens' and Load Game's titles) is hidden and its word drawn in the game's font with
   the pictures' glow, at the picture's place and fade; words are the disc's strings where it has them, port strings
@@ -34,7 +34,10 @@ keeps the choices; the environment variables stay as overrides for testing.
 - [ ] **Quality** - part. Super-sampling (`PS2X_GS_SSAA` 1/2/4/8/16), the window filter (`MKSM_FILTER`), weave on or
   off (`MKSM_DEINTERLACE`). Anisotropic filtering: new (paraLLEl-GS samples like the GS; would need a change there).
 - [ ] **HD textures on/off** - new. PCSX2-format replacement packs (`Packs/replacements`, never committed): hash the
-  textures as PCSX2 does and substitute at upload in the GS backend.
+  textures as PCSX2 does and substitute at upload in the GS backend. Decided 2026-12-10 (the user): a toggle Classic /
+  HD, not HD only; the game detects a pack placed in the project (the pack's zip, or its folder) and only then enables
+  the toggle (HD by default when found; greyed out, Classic, without one). Downloading a pack is offered by the launcher
+  only, never by the game itself. The Start screen's frame fixes (corners, bars, joints) apply to both.
 - [x] ~~**V-Sync and frame-rate limit**~~ (2026-12-10) - done: a row "Frame Rate Limit" (the pause menu's PC rows, the
   main menu's PC Settings page, the F2 overlay; `display.framerate`, `MKSM_FRAMERATE`): 60 (the default: one window
   frame per vertical blank of the game, with vertical sync, section 2), 120, 240 or Monitor (every refresh, vertical
@@ -48,7 +51,9 @@ keeps the choices; the environment variables stay as overrides for testing.
   whole in the middle, backgrounds stretched whole, the brightness frame joined, the Options value boxes in place,
   the character select's characters together in the middle (Versus too). The HUD keeps each player's part at its
   edge; in Ko-op the two bars stretch to meet in the middle. Checked on screenshots at 16:9 (fullscreen 1920x1080)
-  and at the maximized window's shape.
+  and at the maximized window's shape. 2026-12-10/11: the boss bar keeps its place apart from the player's; the
+  in-level Start screen (map, stats, moves) is stretched to fit with its corners in shape and its tabs at the left,
+  its frame pieces meeting at their edges. Still open: the Moves page's middle joints (`docs/MKSM.md`, 2026-12-10/11).
 - [ ] Direct3D 12 - not planned (Vulkan through paraLLEl-GS; a CPU fallback exists).
 
 ## 2. Frame rate
@@ -228,5 +233,13 @@ the host: `patches/0079`), removed when the section is done. The window title is
   layout (the game should start in Big Picture without the console window). The tool could also live as a script
   first (`tools/add_to_steam.py`, testable on synthetic VDF files on Linux).
 - [ ] **Launcher** (languages, mods, automatic updates) - new; last. Mods start with the texture packs; a
-  settings-recovery path ("Restore defaults" for the video settings) is worth having.
+  settings-recovery path ("Restore defaults" for the video settings) is worth having. The HD texture pack's download
+  lives here (the user, 2026-12-10), never in the game: the game only detects a pack already placed (section 1).
+  Scope asked for on 2026-12-10 (the user): check for updates (and install them), configure the graphics (aspect,
+  fullscreen, frame-rate limit, resolution and quality once done) and the other settings (`settings.ini`: sound,
+  language, PC text, Continue row, ...), manage the saves (list, back up, restore, delete, import from a PCSX2 card:
+  `tools/save_tool.py` and `tools/mc_import.py` already do the work), the HD pack (download, enable), and integrate
+  ermaccer's MKSMHook mod (credited in the README; `Packs/MKSMHook.elf` is the user's copy, never committed): find how
+  its features can run in the recompiled game (its hooks patch the PS2 game's code, so they would become overrides
+  or a loader of its patches), and turn it on or off from the launcher. Merges with the "Add to Steam" item above.
 - [ ] Movies - last (`MKSM_SKIP_MOVIES=0` plays them, not working yet).

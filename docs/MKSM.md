@@ -2294,3 +2294,44 @@ Verified in the game (quick build, English, screenshots every 1-2 s with `PS2X_S
   are set in memory just before it, never written to the card unless the game saves. `tools/save_tool.py` keeps its
   backups in `saves/backups/`: a `.bak` file beside the save made the game report "The save data may be corrupt" at
   boot.
+
+## 2026-12-10/11 - widescreen: boss bar, the in-level Start screen (map, stats, moves), a volume row
+
+- **Boss bar.** The boss's health bar is drawn by the same sprite list as the player's, so the list became wide when
+  it appeared and the player's bar moved. The lists are now grouped by screen band (`(list & 0x3FFFFFFF) | band <<
+  30`, the band from the sprite's middle against H/6 above and below the centre, H at `0x4F5010`). Checked in
+  Wasteland Map 13 (Sub-Zero; the bar shows after the first hit): the boss bar at the bottom in the middle, the
+  player's bar in place.
+- **The Start screen** (Start in a level: the Main page with the map and Character Stats, the Moves page). Only sprite
+  lists, text and no clip shapes. It is told by its lists: the map page draws through `0x669200` and `0x669110`, the
+  Moves page through `0x669068` and `0x669050`, and no other screen uses them (the HUD is `0x669380`, `0x668C00`,
+  `0x668C48`); `startScreenOpen()` is true for 100 ms after one of them is drawn. The user's design: the sections
+  stretched to fit, the tabs at the left. So, in the game's 640-wide frame:
+  - x goes through `startScreenX`: the frame's outer 43..84 and 556..598 (corners, side edges, side joints) keep their
+    4:3 shape at the outer edges (scale k), the rest is stretched to meet them;
+  - the tabs (the top row, bottom above GS y 1966) keep their shape from the frame's corner, and their pieces meet on
+    whole pixels (at 16:9 their joints fell a quarter in and both textures faded there: a gap);
+  - each piece of the frame is placed on a box (`startFrameBox`, x in 4:3 pixels, y in field lines), told by its box
+    as the game draws it. The game's own pieces overlap (darker shadows) or leave gaps (a pixel at the top-left
+    corner, where the light map showed as a white tick, at 4:3 too); the user's rule is a grid where every piece meets
+    the next at its edge. The corners keep the game's x and sit a quarter of a field line lower (chosen by eye against
+    the bars); the side edges and the bars end exactly where the corners and the side joints begin. The Moves page's
+    frame is the map page's half a field line lower with its left side a pixel to the right and its bars' ends a pixel
+    off: it takes the map page's boxes, and its panels move up half a line;
+  - the Moves page's middle joints (299.5..338.5) and the divider between them (300.5..339.5 as the game draws it, a
+    pixel to their right, a quarter line off both joints): the joints on the corners' and the middle bar's rows, the
+    divider in their column from one to the other, the column a pixel to the left (`kMovesMiddleLeft`, chosen by eye),
+    the bar halves ending at its edges;
+  - text: a string keeps its shape at the edge it shares with another string (the stats labels share their left
+    edge, the values their right edge), else by its side of the screen; a lone glyph (the Moves list's cursor) at its
+    right edge; the tabs' text with the tabs. Placed where the stretched screen puts that edge.
+  Checked on screenshots at 4:3 (untouched), 16:10, 16:9 and 21:9, both pages, and by the user at 16:9: the corners
+  approved ("perfect"); the map page approved. **Open (2026-12-11):** the Moves page's middle joints. With every
+  piece meeting at its edge, the middle bar's texture and the joint's own stub of bar differ in shading where they
+  meet, and the divider bends slightly where it enters the middle joint (captures in `mksm-audio-captures/startmenu-*`, outside the repository). The diagrams of the joins were drawn to
+  scale with a small script (pieces as rectangles, overlaps red) before each change, at the user's request.
+- **The pause menu (Select)** at 16:9: left as it is (the user).
+- **A volume row** in the native pages (`audio.volume`, 0 to 100 % in steps of 10, before Skip Movies, applied live
+  with raylib's master volume): built, **not yet checked on screen**.
+- The main menu shows a dark box behind "Single Player" while Continue is highlighted: likely the highlight left at
+  the row's old place since the Continue row was added (not the widescreen work); not looked into yet.

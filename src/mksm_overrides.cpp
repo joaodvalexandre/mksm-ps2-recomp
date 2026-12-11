@@ -394,6 +394,7 @@ namespace
         {"label_quit_game", "Quit Game"},
         {"quit_title", "Quit the game?"},
         {"delete_screen_title", "Delete Game"},
+        {"pc_volume", "Volume"},
     };
     constexpr uint32_t kTextFooterSelectId = 1480u;
     constexpr uint32_t kPortKey = 0xFFFFFFFFu; // the key of the appended strings (the disc's keys are hashes)
@@ -430,6 +431,7 @@ namespace
         kPortLabelQuitGame,
         kPortQuitTitle,
         kPortDeleteScreenTitle,
+        kPortPcVolume,
         kPortTextCount
     };
     static_assert(kPortTextCount == std::size(kPortStrings), "one id per port string");
@@ -2660,6 +2662,10 @@ namespace
             {"display.supersampling", kPortPcSupersampling, true,
              {{"1", nullptr, kGameText | kTextOff}, {"2", "2x", kNoText}, {"4", "4x", kNoText}, {"8", "8x", kNoText}, {"16", "16x", kNoText}}},
             {"display.progressive", kPortPcProgressive, true, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
+            {"audio.volume", kPortPcVolume, true,
+             {{"0", "0%", kNoText}, {"10", "10%", kNoText}, {"20", "20%", kNoText}, {"30", "30%", kNoText},
+              {"40", "40%", kNoText}, {"50", "50%", kNoText}, {"60", "60%", kNoText}, {"70", "70%", kNoText},
+              {"80", "80%", kNoText}, {"90", "90%", kNoText}, {"100", "100%", kNoText}}},
             {"game.skip_movies", kPortPcSkipMovies, true, {{"0", nullptr, kGameText | kTextOff}, {"1", nullptr, kGameText | kTextOn}}},
             {"game.language", kPortPcLanguage, false,
              {{"en", "English", kNoText}, {"fr", "Fran\xE7" "ais", kNoText}, {"it", "Italiano", kNoText},
@@ -2736,6 +2742,8 @@ namespace
             mksm_live::applyPicture();
         else if (key == "game.skip_movies")
             mksm_live::applySkipMovies(value);
+        else if (key == "audio.volume" && IsAudioDeviceReady())
+            SetMasterVolume((std::min)(100.0f, (std::max)(0.0f, static_cast<float>(std::atof(value.c_str())))) / 100.0f);
     }
 
     void pcOptionRowsTextLoaded(uint8_t *rdram)
@@ -4684,7 +4692,110 @@ namespace
     GuestHook g_spriteLayerHook{0x00266FD0u, 0x00267358u, 0x27BDFF60u, "the sprite layer drawing", nullptr, 0u};
     uint32_t g_spriteList = 0, g_wideLastList = 0;
     std::unordered_map<uint32_t, WideElement> g_wideLists;
-    void spriteListBefore(uint8_t *, R5900Context *ctx) { g_spriteList = getRegU32(ctx, 5) | 1u; }
+    // the in-level Start screen (map, stats, moves) draws its lists from these, and no other screen does
+    std::chrono::steady_clock::time_point g_startScreenSeen{};
+    bool startScreenOpen() { return std::chrono::steady_clock::now() - g_startScreenSeen < std::chrono::milliseconds(100); }
+    bool isStartScreenList(uint32_t list)
+    {
+        list &= ~1u;
+        return list == 0x00669200u || list == 0x00669110u || list == 0x00669068u || list == 0x00669050u;
+    }
+    // x' of the Start screen (a 640-wide frame): its frame's corners and side edges (43..84 and 556..598, both pages)
+    // keep their shape at the frame's outer edges, the sections between are stretched to meet them
+    float startScreenX(float k, float x)
+    {
+        constexpr float outerLeft = 43.0f, innerLeft = 84.0f, innerRight = 556.0f, outerRight = 598.0f;
+        const float left = outerLeft + (innerLeft - outerLeft) * k, right = outerRight - (outerRight - innerRight) * k;
+        if (x <= innerLeft)
+            return outerLeft + (x - outerLeft) * k;
+        if (x >= innerRight)
+            return outerRight - (outerRight - x) * k;
+        return left + (x - innerLeft) * (right - left) / (innerRight - innerLeft);
+    }
+    // the box of a piece of the Start screen's frame (x0, x1 in 4:3 pixels, y0, y1 in field lines), told by its box
+    // as the game draws it (the Moves page's is half a field line lower and its left side a pixel to the right): the
+    // corners a quarter of a field line lower (chosen by eye); the
+    // side edges and bars end where the corners and joints begin, without the overlaps (darker shadows) and the gaps
+    // (the map showing through) the game leaves; the Moves page takes the map page's boxes. False for another piece
+    constexpr float kMovesMiddleLeft = 298.5f; // the left edge of the Moves page's middle joints and divider, placed
+    bool startFrameBox(float left, float right, float top, float bottom, std::array<float, 4> &box)
+    {
+        const float w = right - left, h = bottom - top;
+        const bool atLeft = left < 100.0f, atRight = right > 540.0f;
+        if (w >= 37.0f && w <= 41.0f && h >= 18.0f && h <= 21.0f && (top < 1980.0f || top > 2120.0f) && (atLeft || atRight))
+            box = {atLeft ? 43.0f : 560.0f, atLeft ? 81.0f : 598.0f, top < 1980.0f ? 1958.75f : 2125.25f, top < 1980.0f ? 1977.75f : 2144.25f};
+        else if (w >= 37.0f && w <= 41.0f && h >= 18.0f && h <= 21.0f && top > 2050.0f && top < 2075.0f && (atLeft || atRight))
+            box = atLeft ? std::array<float, 4>{43.5f, 82.5f, 2066.25f, 2085.75f} : std::array<float, 4>{558.5f, 597.5f, 2065.75f, 2085.25f};
+        else if (left > 298.0f && left < 302.0f && right > 337.0f && right < 341.0f && h >= 18.0f)
+        {
+            // the Moves page's middle joints (299.5..338.5) and the divider between them (a pixel to their right): the
+            // joints on the rows of the corners and of the middle bar, centred alike, the divider in their column from
+            // one to the other, the column a pixel to the left (chosen by eye)
+            box = h > 30.0f ? std::array<float, 4>{kMovesMiddleLeft, kMovesMiddleLeft + 39.0f, 1978.0f, 2066.0f}
+                  : top < 2000.0f ? std::array<float, 4>{kMovesMiddleLeft, kMovesMiddleLeft + 39.0f, 1958.5f, 1978.0f}
+                                  : std::array<float, 4>{kMovesMiddleLeft, kMovesMiddleLeft + 39.0f, 2066.0f, 2085.5f};
+        }
+        else if (w >= 18.0f && w <= 21.0f && h >= 30.0f && (atLeft || atRight))
+        {
+            const bool upper = top < 2000.0f;
+            box = {atLeft ? 52.5f : 569.5f, atLeft ? 71.5f : 588.5f, upper ? 1977.75f : (atLeft ? 2085.75f : 2085.25f),
+                   upper ? (atLeft ? 2066.25f : 2065.75f) : 2125.25f};
+        }
+        else if (w >= 100.0f && (atLeft || atRight || std::fabs(left - 338.0f) < 2.0f || std::fabs(right - 300.0f) < 2.0f) &&
+                 ((std::fabs(h - 9.5f) < 0.3f && ((top > 1962.0f && top < 1965.0f) || (top > 2129.0f && top < 2132.0f))) ||
+                  (std::fabs(h - 19.5f) < 0.3f && top > 2065.0f && top < 2068.0f)))
+        {
+            // a bar (the top and bottom ones 9.5 field lines tall, the middle one 19.5, in their bands: not a room of
+            // the map), or a Moves page bar's half, ending at the middle joints' edges
+            const bool topBar = top < 1970.0f, bottomBar = top > 2120.0f;
+            const float outerLeft = topBar || bottomBar ? 81.0f : 82.5f, outerRight = topBar || bottomBar ? 560.0f : 558.5f;
+            box = {atLeft ? outerLeft : kMovesMiddleLeft + 39.0f, atRight ? outerRight : kMovesMiddleLeft, topBar ? 1963.25f : bottomBar ? 2130.25f : 2065.75f,
+                   topBar ? 1972.75f : bottomBar ? 2139.75f : 2085.25f};
+        }
+        else
+            return false;
+        return true;
+    }
+    constexpr float kStartTabLeft = 56.0f; // the left edge of the Start screen's first tab
+    // the anchor of a string of the Start screen (640 units): a tab's keeps the frame's corner; another keeps its shape
+    // at the edge it shares with another string (a column of labels or of right-aligned values), or at the side of the
+    // screen it is on, placed where the stretched screen puts that edge; a lone glyph (the cursor of a list) keeps its
+    // right edge, beside the text it points at
+    std::pair<float, float> startScreenTextAnchor(float k, float left, float right, float top, int32_t glyphs)
+    {
+        if (top < 70.0f && right <= 400.0f)
+            return {k, startScreenX(k, kStartTabLeft) - kStartTabLeft * k};
+        struct Text { float left, right, top; std::chrono::steady_clock::time_point seen; };
+        static std::vector<Text> texts;
+        const auto now = std::chrono::steady_clock::now();
+        std::erase_if(texts, [&](const Text &t) { return now - t.seen > std::chrono::milliseconds(300); });
+        bool sharesLeft = false, sharesRight = false, known = false;
+        for (Text &t : texts)
+        {
+            const bool sameLeft = std::fabs(t.left - left) <= 1.0f, sameRight = std::fabs(t.right - right) <= 1.0f;
+            if (sameLeft && sameRight && t.top == top)
+                t.seen = now, known = true;
+            else
+                sharesLeft |= sameLeft, sharesRight |= sameRight && !sameLeft;
+        }
+        if (!known && texts.size() < 256u)
+            texts.push_back({left, right, top, now});
+        const float mid = (left + right) * 0.5f;
+        const float at = glyphs == 1 ? right
+                         : sharesLeft ? left
+                         : sharesRight ? right
+                         : mid < 640.0f * 0.4f ? left
+                         : mid > 640.0f * 0.6f ? right
+                                               : mid;
+        return {k, startScreenX(k, at) - at * k};
+    }
+    void spriteListBefore(uint8_t *, R5900Context *ctx)
+    {
+        const uint32_t list = getRegU32(ctx, 5);
+        g_spriteList = list | 1u;
+        if (list == 0x00669200u || list == 0x00669110u || list == 0x00669068u || list == 0x00669050u)
+            g_startScreenSeen = std::chrono::steady_clock::now();
+    }
     // the pieces of a framed panel (0x192040(menu, sprite, x0, x1, ...), the pause menu's), allocated by 0x30F948 during
     // the call, take the anchor of the whole panel
     GuestHook g_panelHook{0x00192040u, 0x00193758u, 0x27BDFF10u, "the panel building", nullptr, 0u};
@@ -4743,7 +4854,10 @@ namespace
         }
         const WideRegion *region = isWidePortText(left, right, top, bottom) ? nullptr : wideRegionOf(left, right, top, bottom);
         // the font's vertices are in a 640-wide frame, also while loading (when the game's frame is 512 wide)
-        const std::pair<float, float> anchor = region ? region->anchor : wideAnchor(rdram, left, right, 640.0f);
+        const std::pair<float, float> anchor =
+            startScreenOpen() ? startScreenTextAnchor(wideAnchor(rdram, 0.0f, 1.0f).first, left, right, top, glyphs)
+            : region          ? region->anchor
+                              : wideAnchor(rdram, left, right, 640.0f);
         if (anchor.first == 1.0f)
             return;
         for (int32_t i = 0; i < glyphs * 4; ++i)
@@ -4786,7 +4900,39 @@ namespace
         }
         std::pair<float, float> anchor = wideAnchor(rdram, left, right);
         bool twoSided = false; // the two players' HUD of Ko-op: stretched to fit, see below
-        if (const auto panel = g_panelObjects.find(g_spriteObj); panel != g_panelObjects.end())
+        bool startFrame = false; // the Start screen's frame and sections, see startScreenX
+        // the Start screen's frame: a piece placed on its box (startFrameBox), the Moves page's other pieces moved
+        // onto the map page's (half a field line up)
+        std::array<float, 4> frameBox{}; // x0, x1 (4:3 pixels), y0, y1 (field lines)
+        bool hasFrameBox = false, startTab = false;
+        float movesDy = 0.0f, movesDyFoot = 0.0f; // the Moves page's pieces: their top's and their foot's move
+        float top = INFINITY, bottom = -INFINITY; // field lines (GS y)
+        for (int i = 0; i < 4; ++i)
+        {
+            const float y = static_cast<float>(static_cast<int32_t>(readU32(v, (3u * i + 2u) * 16u + 4u))) / 16.0f;
+            top = std::min(top, y), bottom = std::max(bottom, y);
+        }
+        if (isStartScreenList(g_spriteList))
+        {
+            // the Start screen's frame and panels are stretched to fit; its tabs (the top row) keep the frame's corner
+            const float k = wideAnchor(rdram, 0.0f, 1.0f).first;
+            const uint32_t list = g_spriteList & ~1u;
+            // each page draws its frame through two lists: the map page 0x669200 and 0x669110, the Moves page
+            // 0x669068 and 0x669050
+            const bool mapPage = list == 0x00669200u || list == 0x00669110u, movesPage = list == 0x00669068u || list == 0x00669050u;
+            if (k != 1.0f && (mapPage || movesPage) && bottom >= 2048.0f - 82.0f)
+            {
+                hasFrameBox = startFrameBox(left, right, top, bottom, frameBox);
+                // the Moves page's other pieces (its panels) move with its frame
+                if (!hasFrameBox && movesPage)
+                    movesDy = movesDyFoot = -0.5f;
+            }
+            if (bottom < 2048.0f - 82.0f)
+                anchor = {k, startScreenX(k, kStartTabLeft) - kStartTabLeft * k}, startTab = k != 1.0f;
+            else
+                startFrame = k != 1.0f;
+        }
+        else if (const auto panel = g_panelObjects.find(g_spriteObj); panel != g_panelObjects.end())
             anchor = wideAnchor(rdram, panel->second.first, panel->second.second);
         else if (right - left >= width * 0.95f)
         {
@@ -4800,7 +4946,16 @@ namespace
         }
         else if (g_spriteList != 0u)
         {
-            const std::pair<float, float> list = wideBox(g_wideLists, g_wideLastList, g_spriteList, left, right);
+            // a list's pieces are grouped by the band of the screen they lie in (top, middle, bottom third): the HUD at
+            // the top and a boss's bar at the bottom share a list, and each is anchored as a group of its own
+            const float height = static_cast<float>(static_cast<int32_t>(readU32(rdram, kScreenWidthAddress + 4u)));
+            float y = 0.0f;
+            for (int i = 0; i < 4; ++i)
+                y += static_cast<float>(static_cast<int32_t>(readU32(v, (3u * i + 2u) * 16u + 4u))) / 64.0f;
+            const float third = (height > 0.0f ? height : 448.0f) / 6.0f;
+            const uint32_t band = y - 2048.0f < -third ? 1u : y - 2048.0f > third ? 3u : 2u;
+            const uint32_t group = (g_spriteList & 0x3FFFFFFFu) | (band << 30);
+            const std::pair<float, float> list = wideBox(g_wideLists, g_wideLastList, group, left, right);
             // a list from one edge to the other: one player's HUD on each side. In Ko-op the two bars meet in the middle
             // (a piece crosses it): stretched to fit, each side's outer part (the orb and the name) keeps the 4:3 scale
             // at its edge, the bars stretch from there to the middle. In Versus they stay apart (the timer between):
@@ -4808,9 +4963,9 @@ namespace
             static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> crossed;
             const auto now = std::chrono::steady_clock::now();
             if (left < width * 0.5f - 2.0f && right > width * 0.5f + 2.0f)
-                crossed[g_spriteList] = now;
+                crossed[group] = now;
             const bool edgeToEdge = list.first <= width * 0.05f && list.second >= width * 0.95f;
-            const auto seen = crossed.find(g_spriteList);
+            const auto seen = crossed.find(group);
             twoSided = edgeToEdge && seen != crossed.end() && now - seen->second < std::chrono::milliseconds(250);
             if (edgeToEdge && !twoSided)
                 anchor = (left + right) * 0.5f < width * 0.5f ? wideAnchor(rdram, 0.0f, 1.0f)
@@ -4830,10 +4985,12 @@ namespace
         const float k = wideAnchor(rdram, 0.0f, 1.0f).first;
         if (twoSided && k != 1.0f)
             anchor = {k, 0.0f};
-        if (anchor.first == 1.0f)
+        if (anchor.first == 1.0f && !startFrame)
             return;
         const auto place = [&](float px) // x' in frame pixels (the frame is 512 wide while loading)
         {
+            if (startFrame)
+                return startScreenX(k, px);
             if (!twoSided)
                 return px * anchor.first + anchor.second;
             const float half = width * 0.5f, outer = width * 0.16f;
@@ -4844,8 +5001,24 @@ namespace
         for (int i = 0; i < 4; ++i)
         {
             uint8_t *word = v + (3u * i + 2u) * 16u;
-            const float px = static_cast<float>(static_cast<int32_t>(readU32(word, 0u))) / 16.0f - origin;
-            const float x = (place(px) + origin) * 16.0f;
+            float px = static_cast<float>(static_cast<int32_t>(readU32(word, 0u))) / 16.0f - origin;
+            const float py = static_cast<float>(static_cast<int32_t>(readU32(word, 4u))) / 16.0f;
+            float dy = py < (top + bottom) * 0.5f ? movesDy : movesDyFoot;
+            if (hasFrameBox)
+            {
+                // each vertex is at a corner of the piece's box: moved to the same corner of the new box
+                const bool atLeft = px < (left + right) * 0.5f, atTop = py < (top + bottom) * 0.5f;
+                px = atLeft ? frameBox[0] : frameBox[1];
+                dy = (atTop ? frameBox[2] : frameBox[3]) - py;
+            }
+            // a tab's pieces (its ends and middle) meet on whole pixels: on a fraction of a pixel (16:9 puts the tabs'
+            // joints a quarter in) both pieces' textures fade at the joint and a gap shows
+            const float x = ((startTab ? std::round(place(px)) : place(px)) + origin) * 16.0f;
+            if (dy != 0.0f)
+            {
+                const int32_t y = static_cast<int32_t>(readU32(word, 4u)) + static_cast<int32_t>(std::lround(dy * 16.0f));
+                std::memcpy(word + 4, &y, sizeof(y));
+            }
             const uint32_t fixed = static_cast<uint32_t>(std::lround(x));
             std::memcpy(word, &fixed, sizeof(fixed));
         }
