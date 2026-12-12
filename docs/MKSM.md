@@ -2579,3 +2579,11 @@ screen render nests); a label queues 9 font strings and takes 9 ring slots (the 
 queue's 127, a screen under 170 of the ring's 256 slots); Options flags are not reset when the screen is left from the
 top page by an unusual path. Candidates for the open flicker, all unconfirmed: a lost `After` of the screen render, and
 the font queue filling. Needs Windows: two diagnostics described in the note.
+## 2026-12-12 - Cloud: the patches against upstream `main` (task 26, research only)
+
+Note: `docs/research/2026-12-12-patches-upstream.md`. Measured (commands on Linux, no game): the pin `e563698` is an
+ancestor of upstream `main` (`a25c97a`), 25 commits ahead; 24 are small, one (`ccc1655`, #359) is 90 files and
++14473 lines and also does what our 0004, 0007, 0008, 0009, 0011, 0013-0015, 0021, 0025, 0030, 0045, 0072 do, and adds
+its own SPU2 and IPU. A merge of the whole patch stack with `main` conflicts in 32 files. Inferred, not built: which
+patches are superseded, and an offer order (small fixes first, the GS backend and SPU2 last). Nothing was run on
+Windows and no code changed.

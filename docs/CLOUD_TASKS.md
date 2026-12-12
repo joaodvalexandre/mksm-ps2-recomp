@@ -309,7 +309,7 @@ Tasks 18, 20, 21 and 22 above are still open.
    zip written by the test (Python's `zipfile` layout, stored and deflated entries: only the names are read). Also
    `tools/hd_pack.py` (standard library only): `stats <folder or zip>` (count per PSM, size, palette or not, names that
    do not parse), with tests on synthetic names. Never add a pack or a texture to the repository.
-26. [ ] **The patches and upstream (research).** For each file of `patches/` (`0001` to the last), say whether it
+26. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-patches-upstream`: `docs/research/2026-12-12-patches-upstream.md`, research only) The patches and upstream (research).** For each file of `patches/` (`0001` to the last), say whether it
    suits upstream PS2Recomp as it is, needs cleanup first (MKSM-only names, `MKSM_*` variables, game addresses, debug
    code), or is game-specific; group them (GS, VIF/VU, IOP and sound, threads and timing, host window and settings,
    tools) and propose the order in which to offer them, smallest and safest first. Then check how far upstream's
