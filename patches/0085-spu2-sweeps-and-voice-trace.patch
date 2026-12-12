@@ -53,7 +53,7 @@ index ca5f715..521442a 100644
          uint32_t m_heapCursor = HeapBase;
          uint32_t m_interruptStatus = 0;
 diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
-index 9f1a0c3..8722d51 100644
+index 9f1a0c3..9761a32 100644
 --- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
 +++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
 @@ -3,6 +3,8 @@
@@ -72,7 +72,7 @@ index 9f1a0c3..8722d51 100644
 +        // MKSM: a fixed volume as a level (0x7FFF = 1.0); a sweep register read as the old "applied at once" value
 +        int32_t levelOfFixed(uint16_t value) noexcept
 +        {
-+            return std::clamp(volumeOf(value) * 2, -0x7FFF, 0x7FFF);
++            return std::clamp(volumeOf(value) * 2, -0x8000, 0x7FFF); // SignExtend16(value << 1), as PCSX2
 +        }
 +
 +        bool envFlag(const char *name, bool fallback) noexcept
@@ -101,7 +101,7 @@ index 9f1a0c3..8722d51 100644
      }
  
      void IopSpu2::initCore(uint32_t core)
-@@ -122,8 +139,26 @@ namespace ps2x::iop::detail
+@@ -122,8 +139,24 @@ namespace ps2x::iop::detail
          const uint32_t voice = voiceOf(entry);
          switch (idOf(entry))
          {
@@ -112,7 +112,6 @@ index 9f1a0c3..8722d51 100644
 +            {
 +                Voice &v = c.voices[voice];
 +                v.volL = value;
-+                v.slideL.counter = 0u;
 +                if ((value & 0x8000u) == 0u || !m_sweeps)
 +                    v.slideL.level = levelOfFixed(value); // a sweep starts from where the volume is
 +            }
@@ -122,7 +121,6 @@ index 9f1a0c3..8722d51 100644
 +            {
 +                Voice &v = c.voices[voice];
 +                v.volR = value;
-+                v.slideR.counter = 0u;
 +                if ((value & 0x8000u) == 0u || !m_sweeps)
 +                    v.slideR.level = levelOfFixed(value);
 +            }
@@ -130,7 +128,7 @@ index 9f1a0c3..8722d51 100644
          case IdPitch: if (voice < VoicesPerCore) c.voices[voice].pitch = value; break;
          case IdAdsr1: if (voice < VoicesPerCore) c.voices[voice].adsr1 = value; break;
          case IdAdsr2: if (voice < VoicesPerCore) c.voices[voice].adsr2 = value; break;
-@@ -153,8 +188,8 @@ namespace ps2x::iop::detail
+@@ -153,8 +186,8 @@ namespace ps2x::iop::detail
          case IdAdsr1: return v.adsr1;
          case IdAdsr2: return v.adsr2;
          case IdEnvx: return static_cast<uint16_t>(v.envelope);
@@ -141,7 +139,7 @@ index 9f1a0c3..8722d51 100644
          case IdMmix: return c.mmix;
          case IdMvolL: return c.mvolL;
          case IdMvolR: return c.mvolR;
-@@ -470,7 +505,12 @@ namespace ps2x::iop::detail
+@@ -470,7 +503,12 @@ namespace ps2x::iop::detail
              if ((mask & (1u << index)) == 0u)
                  continue;
              Voice &v = c.voices[index];
@@ -154,7 +152,7 @@ index 9f1a0c3..8722d51 100644
              fresh.volL = v.volL;
              fresh.volR = v.volR;
              fresh.pitch = v.pitch;
-@@ -484,6 +524,8 @@ namespace ps2x::iop::detail
+@@ -484,6 +522,8 @@ namespace ps2x::iop::detail
              fresh.phase = Voice::Phase::Attack;
              v = fresh;
              c.endx &= ~(1u << index);
@@ -163,7 +161,16 @@ index 9f1a0c3..8722d51 100644
          }
      }
  
-@@ -623,6 +665,75 @@ namespace ps2x::iop::detail
+@@ -586,7 +626,7 @@ namespace ps2x::iop::detail
+         if (exponential && increase && v.envelope > 0x6000)
+             cycles *= 4u;
+         if (exponential && !increase)
+-            step = step * v.envelope / 0x8000;
++            step = (step * v.envelope) >> 15; // MKSM: rounds down (PCSX2): an exponential release ends
+ 
+         if (++v.envelopeCounter >= cycles)
+         {
+@@ -623,6 +663,75 @@ namespace ps2x::iop::detail
          }
      }
  
@@ -185,7 +192,7 @@ index 9f1a0c3..8722d51 100644
 +        if (exponential && !decrease && magnitude > 0x6000)
 +            cycles *= 4u;
 +        if (exponential && decrease)
-+            step = step * magnitude / 0x8000;
++            step = (step * magnitude) >> 15; // MKSM: rounds down, as PCSX2: the level reaches 0
 +        if (++slide.counter >= cycles)
 +        {
 +            slide.counter = 0u;
@@ -239,7 +246,7 @@ index 9f1a0c3..8722d51 100644
      int32_t IopSpu2::stepVoice(Core &c, uint32_t index)
      {
          Voice &v = c.voices[index];
-@@ -664,13 +775,52 @@ namespace ps2x::iop::detail
+@@ -664,13 +773,52 @@ namespace ps2x::iop::detail
              int32_t left = 0, right = 0;
              for (uint32_t index = 0; index < VoicesPerCore; ++index)
              {
@@ -458,7 +465,7 @@ index 0dfae61..3af141d 100644
          uint32_t m_traceInterruptLines = 0u;
          std::array<uint64_t, 64> m_traceCounts{};
 diff --git a/ps2xIOP/tests/iop_spu2_tests.cpp b/ps2xIOP/tests/iop_spu2_tests.cpp
-index d5571d6..669447a 100644
+index d5571d6..6865880 100644
 --- a/ps2xIOP/tests/iop_spu2_tests.cpp
 +++ b/ps2xIOP/tests/iop_spu2_tests.cpp
 @@ -5,6 +5,7 @@
@@ -469,7 +476,7 @@ index d5571d6..669447a 100644
  #include <vector>
  
  namespace
-@@ -381,6 +382,132 @@ namespace
+@@ -381,6 +382,157 @@ namespace
          spu.setAddr(nax, 0xA000u);
          require(spu.getAddr(nax) == 0xA002u, "a NAX set by the driver reads back inside that block");
      }
@@ -488,6 +495,8 @@ index d5571d6..669447a 100644
 +        {
 +            IopMemory memory;
 +            IopSpu2 spu(memory);
++            spu.setSweepsEnabled(true); // not the environment's PS2X_SPU2_SWEEP
++            spu.setWetAsDry(false);
 +            constantVoice(spu, 0u, 0xC000u);
 +            spu.setSwitch(voiceEntry(kVmixL, 0u, 0u), 1u);
 +            spu.setSwitch(voiceEntry(kVmixR, 0u, 0u), 1u);
@@ -509,6 +518,8 @@ index d5571d6..669447a 100644
 +        {
 +            IopMemory memory;
 +            IopSpu2 spu(memory);
++            spu.setSweepsEnabled(true); // not the environment's PS2X_SPU2_SWEEP
++            spu.setWetAsDry(false);
 +            constantVoice(spu, 0u, 0xC000u);
 +            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0u);
 +            spu.setSwitch(voiceEntry(kVmixL, 0u, 0u), 1u);
@@ -527,6 +538,8 @@ index d5571d6..669447a 100644
 +        {
 +            IopMemory memory;
 +            IopSpu2 spu(memory);
++            spu.setSweepsEnabled(true); // not the environment's PS2X_SPU2_SWEEP
++            spu.setWetAsDry(false);
 +            constantVoice(spu, 0u, 0xC000u);
 +            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0u);
 +            spu.setSwitch(voiceEntry(kVmixL, 0u, 0u), 1u);
@@ -535,10 +548,27 @@ index d5571d6..669447a 100644
 +            spu.advanceTo(30u * kFrame);
 +            require(lastFrame(spu, 0u) < 0, "a negative-phase sweep should invert the voice");
 +        }
++        // an exponential decrease (bit 14) rounds its step down, as PCSX2, so the level reaches 0 and does not stall
++        {
++            IopMemory memory;
++            IopSpu2 spu(memory);
++            spu.setSweepsEnabled(true);
++            spu.setWetAsDry(false);
++            constantVoice(spu, 0u, 0xC000u);
++            spu.setSwitch(voiceEntry(kVmixL, 0u, 0u), 1u);
++            spu.setSwitch(voiceEntry(kKon, 0u, 0u), 1u);
++            spu.advanceTo(10u * kFrame);
++            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0xE000u | (6u << 2u)); // sweep, exponential, decrease, shift 6 (about 840 frames)
++            spu.advanceTo(10u * kFrame + 4000u * kFrame);
++            require(spu.getParam(voiceEntry(0x06u, 0u, 0u)) == 0u, "an exponential decrease should end at 0");
++            require(lastFrame(spu, 0u) == 0, "and be silent");
++        }
 +        // the old behaviour is one switch away: the target applies at once (increase = full, decrease = silent)
 +        {
 +            IopMemory memory;
 +            IopSpu2 spu(memory);
++            spu.setSweepsEnabled(true); // not the environment's PS2X_SPU2_SWEEP
++            spu.setWetAsDry(false);
 +            spu.setSweepsEnabled(false);
 +            constantVoice(spu, 0u, 0xC000u);
 +            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0xA000u | (6u << 2u));
@@ -553,6 +583,8 @@ index d5571d6..669447a 100644
 +    {
 +        IopMemory memory;
 +        IopSpu2 spu(memory);
++        spu.setSweepsEnabled(true); // not the environment's PS2X_SPU2_SWEEP
++        spu.setWetAsDry(false);
 +        constantVoice(spu, 0u, 0xC000u);
 +        spu.setSwitch(voiceEntry(0x19u, 0u, 0u), 1u); // VMIXEL
 +        spu.setSwitch(voiceEntry(0x1Bu, 0u, 0u), 1u); // VMIXER
@@ -602,7 +634,7 @@ index d5571d6..669447a 100644
  }
  
  int main()
-@@ -396,6 +523,9 @@ int main()
+@@ -396,6 +548,9 @@ int main()
          {"the ADMA input copies a block one block ahead and keeps it", inputReadsAhead},
          {"a half completes when its last block is fetched", halfCompletesAtLastFetch},
          {"NAX reads back inside the block being played", naxInsidePlayedBlock},
