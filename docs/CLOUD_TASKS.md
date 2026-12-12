@@ -326,3 +326,18 @@ Tasks 18, 20, 21 and 22 above are still open.
    beside the save). If the parsing can live in a header without Windows (as `src/text_pack.h`), write it with a
    standalone test in `tools/tests/` that matches `save_tool.py` on synthetic files; no change to the launcher's
    window code (it needs Windows).
+28. [ ] **Enemy sound effects missing: the sound unit's side (research, then a diagnostic).** The owner reports that
+   some enemy and boss sound effects never play (Sub-Zero's ice ball), while the player's sounds, the music and the
+   menus do (`docs/MKSM.md`, "2026-12-12 - Open: enemy sound effects missing"). Compare the sound unit
+   (`ps2xIOP/src/emulator/core/iop_spu2.*` after the patches, 0040 and 0074) and the libsd answers (`imports/iop_libsd.*`,
+   0041) with PCSX2's SPU2 (`pcsx2/SPU2/`: voice volumes and sweeps, `V_Core`, the effects mix, noise, pitch
+   modulation) and with what LIBSD.IRX does for each ordinal, and list every case where a voice the hardware would
+   make audible stays silent here: volume registers in sweep mode (bit 15) or negative volumes, a voice sent only to
+   the effect (wet) bus while reverb is not modelled, NON and PMON, KON and KOFF in the same tick, the order of KON
+   against the voice's settings, the 48-voice limit, `sceSdProcBatch` and the other ordinals run as IOP code. For each,
+   a unit test in `ps2_iop_spu2_tests` that shows the difference with a synthetic voice. Fix the clear ones as a patch
+   (a missing feature behind no toggle if PCSX2 does the same; otherwise off by default). Add a diagnostic
+   `MKSM_TRACE_SPU2_VOICES=1` (off by default, `[mksm-spu2]`): each KON with the core and voice, the start address,
+   the raw volume registers, the pitch, ADSR1/2, the dry and wet mix bits, NON and PMON, and each voice that ends
+   without having been heard (zero output for its whole life), so that a Windows run in the Sub-Zero fight shows which
+   case it is. Write `docs/research/<date>-enemy-sfx.md` (certain from the code / inferred) and what to run on Windows.

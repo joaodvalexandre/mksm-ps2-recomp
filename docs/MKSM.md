@@ -2496,3 +2496,51 @@ on 2026-12-11, so the pinned commit `e563698` is the same). The fork's branch `w
 of `patches/`, one commit each, in name order (`MKSM patch NNNN: topic`); its 99 changed files were compared with the
 build's patched submodule and are identical. The build still applies `patches/` on the pinned commit: the branch is
 for sending the patches upstream and for reusing the runtime in other recomps, refreshed after a patch changes.
+
+## 2026-12-12 - HD textures, step 1: PCSX2 pack names (probe)
+
+Plan: `docs/research/2026-12-11-hd-textures.md` (eight steps; this is step 1, the probe). `patches/0084` adds
+`ps2xRuntime/include/runtime/gs/gs_texture_hash.h`: the name PCSX2 gives a texture in a replacement pack, from a copy
+of GS memory, written from PCSX2's own code (master `cf68d51`: `HashTextureLevel`, `HashCacheKey::Create`,
+`GSOffset::BNHelper`, `GSClut::Read32`, `WriteCLUT_T32_I8_CSM1`):
+
+- texture hash: XXH3-64 (xxHash v0.8.3, fetched by CMake, header only) over the texture's 256-byte GS blocks in
+  block-row order (PCSX2's block numbering: page width in pages of the format, so TBW/2 for T8 and T4), or for a texture
+  smaller than one block its texels unswizzled row by row (indices one byte each, CT32 four bytes);
+- palette hash: XXH3-64 over the 16 or 256 32-bit entries; CT32/CT24 palettes in CSM1 only (T8: the 16x16 picture with
+  bits 3 and 4 of the index swapped, CSA moving the 16-entry groups; T4: the 8x2 picture);
+- bits: PSM | TW << 6 | TH << 10; names `%llx-%llx-%08x` (palette) or `%llx-%08x`.
+- Not handled yet: regions (`-rWxH`, one file of the pack), mipmap chains, CT16 palettes, CT16/CT24 textures.
+
+Diagnostic `PS2X_HD_PROBE=<pack folder>` (GPU backend only, `[mksm-hd]`): every TEX0 the game writes (A+D, PACKED
+and REGLIST descriptors) is named from a read-back of GS memory (one read-back after each upload: slow, announce
+the run) and looked up in the pack's file names: `match`, `texture only` (the texture hash is in the pack but not
+with this palette: a palette mistake) or `no match`; counts every 10 s.
+
+Verified: the unit test "texture names are made as PCSX2's replacement packs name them" (texel addresses against the
+runtime's swizzle helpers, the block-order hash, the palette index swap, the name format). **Not run in the game
+yet**: next step, run the probe on the title screen, the character select and a level (the pad script of AGENTS.md
+with `MKSM_SKIP_MOVIES=1 MKSM_BOOT_MESSAGES=1`, the save backed up first) and read the share of full matches
+(pass: a few hundred in a level, none false).
+
+## 2026-12-12 - Open: enemy sound effects missing (to research)
+
+Reported by the owner: some sound effects of the enemies and bosses do not play, for example Sub-Zero's ice ball
+(the fight is Wasteland Map 13 in the debug Map Select, `MKSM_DEBUG_MENU=1`). The player's own sounds, the music and
+the menus play. Not measured yet. Candidates, from what the sound unit leaves out (`patches/0040`: no reverb, no
+noise, no pitch modulation, volume sweeps applied at once) and from how the game plays them:
+
+1. Volume sweeps: a voice whose volume register is in sweep mode (bit 15) may get a wrong level, silence included, if
+   "the target applied at once" is read from the sweep's settings. Positional (3D) sounds of enemies are the likely
+   users of sweeps or of negative (phase-inverted) volumes.
+2. The effect (reverb) bus: a sound sent only to the wet bus (VMIXEL/VMIXER on, VMIXL/VMIXR off) is silent without
+   reverb.
+3. Noise or pitch modulation voices (NON, PMON): an ice or wind effect may be noise-based.
+4. Voice allocation and timing: KON and KOFF of the same voice in one tick, more than 48 voices asked at once, the
+   driver's priorities; or the libsd ordinals that run LIBSD.IRX's own code (`sceSdProcBatch`, `sceSdNote2Pitch`).
+5. The sound bank of the enemy never loaded (a file or sector read that fails: run with `MKSM_ISO` set).
+
+Plan on Windows: the Sub-Zero fight with `MKSM_TRACE_LIBSD=1` and `MKSM_AUDIO_WAV=<file>`, the same moment in
+PCSX2 (`D:\Projects\Recomps\pcsx2-portable`) for comparison; a voice-level diagnostic (each KON: voice, start
+address, raw volume registers with the sweep bits, pitch, ADSR, the dry and wet mix bits, NON/PMON) tells 1 to 4
+apart. The runtime side is cloud task 28 (`docs/CLOUD_TASKS.md`).
