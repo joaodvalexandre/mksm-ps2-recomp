@@ -327,12 +327,12 @@ index 20e57f2..934238a 100644
              t.Equals(snap.ctx[0].test, (2ull << 17) | 0x10000ull, "the clear should restore draw0's TEST_1");
          });
  
--        // MKSM: field rendering is shown as the mean of the displayed field and the one before it. Shaolin Monks draws
+-        // MKSM: field rendering is shown as the mean of the displayed field and the one before it. MKSM draws
 -        // every other field half a line lower in its own vertices; shown one after the other, the picture moved a line
 -        // every frame.
 -        tc.Run("field rendering is presented as the blend of the last two fields", [](TestCase &t)
 +        // MKSM: field rendering is shown as the TV picture: the displayed field and the one before it woven at twice the
-+        // height, in the order that combs least, each row blended with its neighbours. Shaolin Monks draws every other
++        // height, in the order that combs least, each row blended with its neighbours. MKSM draws every other
 +        // field half a line lower in its own vertices; shown one after the other, the picture moved a line every frame.
 +        tc.Run("field rendering is woven into the full-height picture", [](TestCase &t)
          {

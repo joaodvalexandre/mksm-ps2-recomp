@@ -2544,3 +2544,13 @@ Plan on Windows: the Sub-Zero fight with `MKSM_TRACE_LIBSD=1` and `MKSM_AUDIO_WA
 PCSX2 (`D:\Projects\Recomps\pcsx2-portable`) for comparison; a voice-level diagnostic (each KON: voice, start
 address, raw volume registers with the sweep bits, pitch, ADSR, the dry and wet mix bits, NON/PMON) tells 1 to 4
 apart. The runtime side is cloud task 28 (`docs/CLOUD_TASKS.md`).
+
+## 2026-12-12 - cloud: the game's full title out of the patches
+
+Cloud task 18. In the added (and the matching removed or context) lines of `patches/0015`, `0016`, `0017`, `0019`,
+`0020`, `0021`, `0023`, `0024`, `0025`, `0027`, `0067`, `0071` and `0083` the game's full title and its short form
+were replaced by "MKSM" (comments, the window title test of `0023`, the Discord text and its tests of `0067`). Lines
+that `0019` removes from `0017`'s text and `0083` carries as context were changed together, so the chain still
+applies. Verified: all 83 patches apply in order on the pinned tree (`git apply --ignore-whitespace`) and a
+case-insensitive grep of the title over the patched submodule finds only upstream's `games_database.cpp`; the Linux
+test suites were run (see `docs/cloud-notes.md`). The PS2Recomp fork branch `wushi` still holds the old comments until it is refreshed from `patches/`.

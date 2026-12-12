@@ -223,7 +223,7 @@ Added on 2026-12-10. State: tasks 12 to 17 and the rename are merged and checked
 2026-12-10). The project is Wu Shi Recomp; the game is called MKSM everywhere (never its full title, no company
 names).
 
-18. [ ] **The game's full title out of the patches.** Some `patches/*.patch` still spell the game's full title in
+18. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-title-out-of-patches`) The game's full title out of the patches.** Some `patches/*.patch` still spell the game's full title in
    comments and in test strings (`0015`, `0016`, `0017`, `0019`, `0020`, `0021`, `0023` (the window title test),
    `0024`, `0025`, `0027`, `0067` (the Discord text and its tests), `0071`, `0083`); a case-insensitive `git grep` of the
    title's words over `patches/` lists them. Replace it with "MKSM" (or "the game") in the added lines only, so that each patch still

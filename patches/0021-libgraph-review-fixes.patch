@@ -67,7 +67,7 @@ index 95ef188..97dd0e4 100644
 -        // whose NLOOP is the image size in quadwords; it returns 6. The game also sends these packets in its own DMA
 -        // chains, so a private record in their place (whose DBP sceGsExecLoadImage scaled by 8) made garbage uploads.
 +        // whose NLOOP is the image size in quadwords; it returns 6. A game may send such a packet itself. Upstream kept
-+        // a private record in its place, whose DBP sceGsExecLoadImage scaled by 8: Shaolin Monks' CLUT uploads landed
++        // a private record in its place, whose DBP sceGsExecLoadImage scaled by 8: MKSM's CLUT uploads landed
 +        // outside GS memory. All eight arguments are registers (EE ABI): dbp, dbw, dpsm in $a1-$a3, x, y, w, h in
 +        // $t0-$t3 (decodeGsSetDefImageArgs turned to the stack when w and h were both zero).
          (void)runtime;

@@ -106,7 +106,7 @@ index e36a29f..3f277f9 100644
          });
  
 +        // MKSM: a private guest heap keeps the runtime's own allocations out of the heap SetupHeap names, which the game's
-+        // own malloc may manage (Shaolin Monks: SIF command and GS upload packets landed on its data).
++        // own malloc may manage (MKSM: SIF command and GS upload packets landed on its data).
 +        tc.Run("a private guest heap is left alone by SetupHeap", [](TestCase &t)
 +        {
 +            TestEnv env;

@@ -185,7 +185,7 @@ index 135d7bb..ebf03fb 100644
 +++ b/ps2xTest/src/ps2_gs_tests.cpp
 @@ -4577,6 +4577,39 @@ void register_ps2_gs_tests()
          // MKSM: field rendering is shown as the TV picture: the displayed field and the one before it woven at twice the
-         // height, in the order that combs least, each row blended with its neighbours. Shaolin Monks draws every other
+         // height, in the order that combs least, each row blended with its neighbours. MKSM draws every other
          // field half a line lower in its own vertices; shown one after the other, the picture moved a line every frame.
 +        // MKSM: a 2x field of paraLLEl-GS's field-aware scanout keeps its own rows (the even ones), which the weave
 +        // then interleaves as at 1x: the woven high-resolution picture (PS2X_GS_RESOLUTION=2).
