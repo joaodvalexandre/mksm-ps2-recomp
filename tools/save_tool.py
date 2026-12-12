@@ -100,11 +100,19 @@ def write_safely(path, data):
     """Backup, then write through a temporary file and rename."""
     backup = make_backup(path)
     tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        # never leave the temporary file beside the save: the game calls the save corrupt when another file is there
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     return backup
 
 

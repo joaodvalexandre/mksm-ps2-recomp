@@ -143,6 +143,22 @@ class SaveToolTest(unittest.TestCase):
         self.assertEqual(st.main(["backup", self.path]), 0)
         self.assertEqual(len(self.backups()), 2)
 
+    def test_failed_write_leaves_no_file_beside_the_save(self):
+        real_replace = st.os.replace
+
+        def locked(src, dst):
+            raise PermissionError("the save is open in another program")
+
+        st.os.replace = locked
+        try:
+            with self.assertRaises(PermissionError):
+                st.write_safely(self.path, b"x" * len(self.data))
+        finally:
+            st.os.replace = real_replace
+        self.assertEqual(sorted(os.listdir(self.dir.name)), ["BESLES-53524", "backups"])
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.data)
+
     def test_info_ok(self):
         self.assertEqual(st.main(["info", self.path]), 0)
 
