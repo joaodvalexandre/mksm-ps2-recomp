@@ -2634,3 +2634,27 @@ names) and palettes for CT16/CT16S (CSM1 and CSM2) and CT32/CT24 CSM2 (`paletteF
 (`ps2x_tests` 548 of 548, the IOP suites), the new test builds its expected values from the swizzle helpers and from
 PCSX2's formulas written out (the CLUT shuffle of `WriteCLUT_T16_I8_CSM1` is emulated in the test). Inferred, not run:
 that the names equal PCSX2's on real data. Which PCSX2 setting matters (hardware mipmapping) is in the research note.
+## 2026-12-12 - cloud: the texture pack index (task 25, `patches/0086`, `tools/hd_pack.py`)
+
+Branch `cloud/2026-12-12-pack-index`, from `hd-textures`. Step 3 of the HD texture plan: reading a PCSX2-format pack's
+file names into a map, without touching any pixel.
+
+- `ps2xRuntime/include/runtime/gs/gs_texture_pack_index.h` (standard C++ only): `parseReplacementName` (all six name
+  shapes of `ParseReplacementName`, `.png` and `.dds` in any case, hex in either case, paths with `/` or `\`),
+  `PackIndex` (map from `Key{texHash, clutHash, bits, regionW, regionH}` to the file; counts the files seen, the
+  ignored (not png/dds), the unparsed (kept as a list of the first 200 names) and the duplicates (the first file wins)),
+  `scanFolder` (recursive) and `scanZip` (reads only the end record and the central directory by seeks, zip64 and a
+  comment after the end record handled; nothing is extracted or inflated).
+- `tools/hd_pack.py stats <folder or zip>` (standard library only): counts per PSM, palette or not, regions, dds,
+  duplicates, names that do not parse; same parse rules as the C++.
+- Verified by tests: `ps2x_tests` 547 passed, 0 failed on Linux (the new case "a texture pack is indexed by the names
+  PCSX2 gives its replacement files": every shape, 15 names that must not parse, folder scan on a temporary tree,
+  synthetic zips with stored and deflated entries, a directory entry, a comment, zip64, damaged zips); the three IOP
+  suites pass; `tools/tests/test_hd_pack.py` (8 tests). The test zips are written by the test itself.
+- Inferred, not verified: the OLD region encoding (`r<hex64>`) is kept raw and also split as low 32 bits = width, high
+  32 bits = height; PCSX2's real split was not checked (no access to its source in this run). The owner's pack has no
+  such name (its one region file uses `r641x201`), so nothing depends on it yet. Duplicate names: PCSX2's choice
+  between two files for one key was not checked (the index keeps the first).
+- Needs Windows: nothing in the game uses the index yet; run `python tools/hd_pack.py stats Packs\replacements` (a folder
+  or the pack's zip) and compare with the research note's measurements (section 2: 1592 T8 + palette, 1293 T4 + palette
+  with 1 region, 1 CT32; no name should be listed as not parsing).
