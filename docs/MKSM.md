@@ -2544,3 +2544,14 @@ Plan on Windows: the Sub-Zero fight with `MKSM_TRACE_LIBSD=1` and `MKSM_AUDIO_WA
 PCSX2 (`D:\Projects\Recomps\pcsx2-portable`) for comparison; a voice-level diagnostic (each KON: voice, start
 address, raw volume registers with the sweep bits, pitch, ADSR, the dry and wet mix bits, NON/PMON) tells 1 to 4
 apart. The runtime side is cloud task 28 (`docs/CLOUD_TASKS.md`).
+
+## 2026-12-12 - cloud: review of the front-end menu code (task 22)
+
+Read-only review of `src/mksm_overrides.cpp` (`kShapeDraw` to `installFontLabels`), written up in
+`docs/research/2026-12-12-frontend-menu-review.md`. No source changed, nothing built or run. From the code: the
+nested guest calls are correct (context saved, the redraw's `pendingReturn` order is right); `GuestHook::pendingReturn`
+is a single slot, so a hooked function entered again from inside itself loses the outer `After` (inferred whether the
+screen render nests); a label queues 9 font strings and takes 9 ring slots (the main menu about 81 of the font
+queue's 127, a screen under 170 of the ring's 256 slots); Options flags are not reset when the screen is left from the
+top page by an unusual path. Candidates for the open flicker, all unconfirmed: a lost `After` of the screen render, and
+the font queue filling. Needs Windows: two diagnostics described in the note.

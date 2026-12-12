@@ -263,7 +263,7 @@ the PC Settings labels flicker (needs the game: not a cloud task), then the musi
    default of a missing key, `save()` through the temporary file. If it needs a small split (a header with the pure
    functions, not compiled on its own so the unity batches do not shift), do it byte for byte; otherwise write the
    findings to `docs/research/<date>-settings-review.md`.
-22. [ ] **Review of the front-end menu code (no game needed to read it).** In `src/mksm_overrides.cpp`, the section
+22. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-frontend-menu-review`: `docs/research/2026-12-12-frontend-menu-review.md`, no source changed) Review of the front-end menu code (no game needed to read it).** In `src/mksm_overrides.cpp`, the section
    from `kShapeDraw` to `installFontLabels` (the shape-draw hook, the font labels, the PC Settings row and page).
    Look for: guest calls made while another guest call is in progress (`callGameFunctionF` from inside a hook), state
    left set when the Options screen is left by another path (a level start, a memory card dialog), the label string
