@@ -9,11 +9,71 @@ as bytes, the UTF-8 decoder does not validate continuation bytes, a truncated le
 Standard library only. Pack contents are never stored in the repository.
 """
 import argparse
+import os
 import re
 import sys
 
 SECTIONS = {"[system]": "system", "[text]": "text", "[port]": "port"}
-PORT_KEYS = {"delete_title", "delete_label"}  # kPortStrings in the override module
+# The port's strings, in the order of kPortStrings in src/mksm_overrides.cpp: key -> English text. Kept here for when
+# the source is not beside the tool; tools/tests/test_text_pack.py checks that it equals the source's table.
+PORT_STRINGS = {
+    "delete_title": "Delete saved game?",
+    "delete_label": "* Delete",
+    "pc_aspect": "Aspect Ratio",
+    "pc_scaling": "Scaling",
+    "pc_deinterlace": "Deinterlace",
+    "pc_supersampling": "Super-sampling",
+    "pc_progressive": "Resolution",
+    "pc_skip_movies": "Skip Movies",
+    "pc_language": "Language",
+    "pc_fill_window": "Fill Window",
+    "pc_smooth": "Smooth",
+    "pc_sharp": "Sharp",
+    "pc_next_start": "%s (next start)",
+    "pc_framerate": "Frame Rate Limit",
+    "pc_monitor_rate": "Monitor",
+    "label_versus": "Versus Mode",
+    "label_controller": "Controller",
+    "label_audio": "Audio",
+    "label_gameplay": "Gameplay",
+    "label_mode": "Mode",
+    "label_match_time": "Vs Match Time",
+    "label_rounds": "Vs Rounds",
+    "label_concept_art": "Concept Art",
+    "label_character_select": "Character Select",
+    "label_level_select": "Level Select",
+    "label_pc_settings": "PC Settings",
+    "pc_save": "Save",
+    "pc_change": "Change",
+    "label_quit_game": "Quit Game",
+    "quit_title": "Quit the game?",
+    "delete_screen_title": "Delete Game",
+    "pc_volume": "Volume",
+}
+SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "mksm_overrides.cpp")
+
+
+def source_port_strings(path=SOURCE):
+    """kPortStrings of the override module as {key: text}, or None when the source is not there."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = re.search(r"kPortStrings\[\]\s*=\s*\{(.*?)\n    \};", text, re.S)
+    if not m:
+        return None
+    out = {}
+    for key, value in re.findall(r'\{"([^"]+)",\s*"((?:[^"\\]|\\.)*)"\}', m.group(1)):
+        out[key] = value.replace('\\"', '"').replace("\\\\", "\\")
+    return out
+
+
+def port_strings():
+    return source_port_strings() or PORT_STRINGS
+
+
+PORT_KEYS = set(port_strings())
 BASES = {"en", "fr", "it", "de", "es"}
 MAX_ID = 0xFFFF
 # Latin-1 characters the game's font lacks (docs/MKSM.md, "Text packs"): drawn as "A" or a gap.

@@ -2554,3 +2554,11 @@ that `0019` removes from `0017`'s text and `0083` carries as context were change
 applies. Verified: all 83 patches apply in order on the pinned tree (`git apply --ignore-whitespace`) and a
 case-insensitive grep of the title over the patched submodule finds only upstream's `games_database.cpp`; the Linux
 test suites were run (see `docs/cloud-notes.md`). The PS2Recomp fork branch `wushi` still holds the old comments until it is refreshed from `patches/`.
+## 2026-12-12 - Cloud: the text pack checker knows the port's strings (task 20)
+
+`tools/text_pack.py` knew two `[port]` keys; `kPortStrings` has 32. It now reads the keys from `kPortStrings` in
+`src/mksm_overrides.cpp` when the source is beside it and falls back to `PORT_STRINGS` (key and English text) kept in
+the tool. Verified: `python -m unittest discover -s tools/tests` (51 tests, all pass), including a test that the
+fallback list equals the source's table in content and order, that the new keys raise no warning and that an unknown
+key still does. `docs/TRANSLATING.md` lists the keys with their English text and says the menu labels are words a pack
+translates. Nothing to check in the game; the C++ is unchanged.

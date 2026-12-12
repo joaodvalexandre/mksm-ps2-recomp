@@ -67,6 +67,46 @@ delete_label = * Apagar
   quotes, dashes and `…` become `'`, `"`, `-` and `...`. Other characters become `?`, and the log says where.
 - `[port]` strings are the port's own additions, such as the Load Game footer, which is game string 1480 followed
   by `delete_label`.
+  The keys and their English text (the export writes them all; `tools/text_pack.py` reads the list from
+  `kPortStrings` in `src/mksm_overrides.cpp` when the source is beside it, and has a copy otherwise). The `label_*`
+  strings are the front end's menu labels, drawn as words in the game's font (the pictures stay when
+  `MKSM_FONT_LABELS=0`), so a pack translates them like any other text; `pc_*` are the PC rows and pages; `*` in
+  `delete_label` is the Square glyph:
+
+  | Key | English |
+  |---|---|
+| `delete_title` | Delete saved game? |
+| `delete_label` | * Delete |
+| `pc_aspect` | Aspect Ratio |
+| `pc_scaling` | Scaling |
+| `pc_deinterlace` | Deinterlace |
+| `pc_supersampling` | Super-sampling |
+| `pc_progressive` | Resolution |
+| `pc_skip_movies` | Skip Movies |
+| `pc_language` | Language |
+| `pc_fill_window` | Fill Window |
+| `pc_smooth` | Smooth |
+| `pc_sharp` | Sharp |
+| `pc_next_start` | %s (next start) |
+| `pc_framerate` | Frame Rate Limit |
+| `pc_monitor_rate` | Monitor |
+| `label_versus` | Versus Mode |
+| `label_controller` | Controller |
+| `label_audio` | Audio |
+| `label_gameplay` | Gameplay |
+| `label_mode` | Mode |
+| `label_match_time` | Vs Match Time |
+| `label_rounds` | Vs Rounds |
+| `label_concept_art` | Concept Art |
+| `label_character_select` | Character Select |
+| `label_level_select` | Level Select |
+| `label_pc_settings` | PC Settings |
+| `pc_save` | Save |
+| `pc_change` | Change |
+| `label_quit_game` | Quit Game |
+| `quit_title` | Quit the game? |
+| `delete_screen_title` | Delete Game |
+| `pc_volume` | Volume |
 
 ## Checking
 

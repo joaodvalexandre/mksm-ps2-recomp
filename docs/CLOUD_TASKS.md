@@ -250,7 +250,7 @@ the PC Settings labels flicker (needs the game: not a cloud task), then the musi
    (`src/win32_window.c`) and write what you find. (c) `scripts/build.ps1` passes `-DPS2X_APP_ICON=<repo>\assets\icon.ico`
    when the file exists. Mark in `docs/cloud-notes.md` what must be checked on Windows (the icon in Explorer, on the
    window and in the taskbar).
-20. [ ] **The text pack checker knows the port's strings.** `tools/text_pack.py` has `PORT_KEYS = {"delete_title",
+20. [x] **(done 2026-12-12, cloud) The text pack checker knows the port's strings.** `tools/text_pack.py` has `PORT_KEYS = {"delete_title",
    "delete_label"}`, but `kPortStrings` in `src/mksm_overrides.cpp` now has many more (the label words `label_*`, the
    PC rows `pc_*`, `pc_save`, `pc_change`...), so a pack that translates them fails `check`. Make the checker read the
    keys from `kPortStrings` when the source is beside it (fall back to a list kept in the tool), add a test that the
