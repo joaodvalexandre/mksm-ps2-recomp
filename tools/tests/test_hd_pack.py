@@ -28,8 +28,10 @@ class ParseNameTest(unittest.TestCase):
         self.assertIsNone(n["old_region"])
         n = hd_pack.parse_name("a-r16x8-00000000.png")
         self.assertEqual((n["region"], n["has_palette"]), ((16, 8), False))
-        n = hd_pack.parse_name("a-b-r0000000800000010-00000001.png")
-        self.assertEqual((n["old_region"], n["region"]), (0x800000010, (0x10, 8)))
+        n = hd_pack.parse_name("a-b-r0020000000400000-00000013.png")
+        self.assertEqual((n["old_region"], n["region"]), (0x20000000400000, (64, 32)))
+        n = hd_pack.parse_name("a-b-00005994.png")
+        self.assertEqual(n["bits"], 0x1994)
         n = hd_pack.parse_name("a-r10-00000001.png")
         self.assertEqual((n["old_region"], n["has_palette"]), (0x10, False))
 

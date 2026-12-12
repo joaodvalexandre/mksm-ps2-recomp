@@ -32,6 +32,12 @@ def _dec(s):
     return int(s) if s and len(s) <= 9 and s.isascii() and s.isdigit() else None
 
 
+def _s16(v):
+    """The low 16 bits of v as a signed number (PCSX2's SourceRegion fields)."""
+    v &= 0xFFFF
+    return v - 0x10000 if v & 0x8000 else v
+
+
 def parse_name(path):
     """The fields of a replacement texture name, or None. `path` may hold folders ('/' or '\\')."""
     name = path.replace("\\", "/").rsplit("/", 1)[-1]
@@ -47,6 +53,7 @@ def parse_name(path):
     tex, bits = _hex(tok[0], 16), _hex(tok[-1], 8)
     if tex is None or bits is None:
         return None
+    bits &= ~(1 << 14)  # PCSX2's RemoveUnusedBits: the old TCC bit
     mid = tok[1:-1]
     clut, region, old = None, None, None
     if mid and (not mid[0] or mid[0][0] != "r"):
@@ -69,7 +76,7 @@ def parse_name(path):
             if raw is None:
                 return None
             old = raw
-            region = (raw & 0xFFFFFFFF, raw >> 32)  # inferred: low 32 bits width, high 32 bits height
+            region = (_s16(raw >> 16) - _s16(raw), _s16(raw >> 48) - _s16(raw >> 32))  # PCSX2's SourceRegion fields
     return {"tex": tex, "clut": clut or 0, "has_palette": clut is not None, "bits": bits, "psm": bits & 0x3F,
             "tw": (bits >> 6) & 0xF, "th": (bits >> 10) & 0xF, "region": region, "old_region": old, "dds": ext == "dds"}
 

@@ -1,9 +1,9 @@
 diff --git a/ps2xRuntime/include/runtime/gs/gs_texture_pack_index.h b/ps2xRuntime/include/runtime/gs/gs_texture_pack_index.h
 new file mode 100644
-index 0000000..3b0a4bd
+index 0000000..b1111cb
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/gs/gs_texture_pack_index.h
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,499 @@
 +#ifndef PS2_GS_TEXTURE_PACK_INDEX_H
 +#define PS2_GS_TEXTURE_PACK_INDEX_H
 +
@@ -25,6 +25,7 @@ index 0000000..3b0a4bd
 +#include <algorithm>
 +#include <cstdint>
 +#include <cstring>
++#include <exception>
 +#include <filesystem>
 +#include <fstream>
 +#include <functional>
@@ -135,8 +136,9 @@ index 0000000..3b0a4bd
 +                return false;
 +            n.oldRegionEncoding = true;
 +            n.oldRegionRaw = raw;
-+            n.regionWidth = uint32_t(raw & 0xffffffffu);
-+            n.regionHeight = uint32_t(raw >> 32);
++            // PCSX2's SourceRegion: min x, max x, min y, max y, signed 16-bit each, low to high; GetWidth/GetHeight
++            n.regionWidth = uint32_t(int32_t(int16_t(uint16_t(raw >> 16))) - int32_t(int16_t(uint16_t(raw))));
++            n.regionHeight = uint32_t(int32_t(int16_t(uint16_t(raw >> 48))) - int32_t(int16_t(uint16_t(raw >> 32))));
 +            n.hasRegion = true;
 +            return true;
 +        }
@@ -178,7 +180,7 @@ index 0000000..3b0a4bd
 +        uint64_t v = 0;
 +        if (!detail::parseHex(tok.front(), 16, n.texHash) || !detail::parseHex(tok.back(), 8, v))
 +            return false;
-+        n.bits = uint32_t(v);
++        n.bits = uint32_t(v) & ~(1u << 14); // RemoveUnusedBits: bit 14 (the old TCC) is cleared after every parse
 +        // the middle tokens: [clut] [region] in this order
 +        size_t i = 1;
 +        const size_t end = tok.size() - 1;
@@ -302,7 +304,15 @@ index 0000000..3b0a4bd
 +                continue;
 +            Entry info;
 +            info.size = uint64_t(it->file_size(e2));
-+            std::string rel = it->path().lexically_relative(root).generic_string();
++            std::string rel;
++            try
++            {
++                rel = it->path().lexically_relative(root).generic_string();
++            }
++            catch (const std::exception &)
++            {
++                continue; // a name the narrow code page cannot hold (never a pack name: those are hex)
++            }
 +            index.addFile(rel, info);
 +        }
 +        return true;
@@ -494,10 +504,10 @@ index 0000000..3b0a4bd
 +
 +#endif
 diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
-index bf1c192..736a563 100644
+index f61db0b..2900577 100644
 --- a/ps2xTest/src/ps2_gs_tests.cpp
 +++ b/ps2xTest/src/ps2_gs_tests.cpp
-@@ -11,6 +11,7 @@
+@@ -12,6 +12,7 @@
  #include "runtime/gs/ps2_gs_psmt4.h"
  #include "runtime/gs/ps2_gs_psmt8.h"
  #include "runtime/gs/gs_texture_hash.h"
@@ -505,7 +515,7 @@ index bf1c192..736a563 100644
  #include "Stubs/Helpers/Support.h"
  #include "Stubs/GS.h"
  #include "ps2_host_aspect.h"
-@@ -18,6 +19,9 @@
+@@ -19,6 +20,9 @@
  #include "ps2_host_pacing.h"
  
  #include <algorithm>
@@ -515,8 +525,8 @@ index bf1c192..736a563 100644
  #include <atomic>
  #include <chrono>
  #include <cstdint>
-@@ -4631,6 +4635,215 @@ void register_ps2_gs_tests()
-                      std::string("1057799f073a653b-81654b014d87c68a-00002653"), "name with palette");
+@@ -5032,6 +5036,220 @@ void register_ps2_gs_tests()
+             t.Equals(entries[0], loaded[48], "group 0 reads the loaded group 3");
          });
  
 +        tc.Run("a texture pack is indexed by the names PCSX2 gives its replacement files", [](TestCase &t)
@@ -552,6 +562,11 @@ index bf1c192..736a563 100644
 +            t.IsTrue(n.oldRegionEncoding && n.hasRegion && n.hasPalette && n.oldRegionRaw == 0x0000000800000010ull, "old raw");
 +            t.IsTrue(parse("abc-r10-00000001.png", n), "old region without palette");
 +            t.IsTrue(n.oldRegionEncoding && !n.hasPalette && n.oldRegionRaw == 0x10, "old raw, no palette");
++            // its size, as PCSX2's SourceRegion: min x, max x, min y, max y in 16-bit fields from the low end
++            t.IsTrue(parse("abc-def-r0020000000400000-00000013.png", n), "old region 64x32");
++            t.IsTrue(n.regionWidth == 64 && n.regionHeight == 32, "old region size from the max/min fields");
++            // bit 14 (the old TCC) is dropped, as PCSX2's RemoveUnusedBits
++            t.IsTrue(parse("abc-def-00005994.png", n) && n.bits == 0x1994u, "bit 14 cleared");
 +
 +            // upper-case extension and hex digits are accepted
 +            t.IsTrue(parse("ABC-DEF-0000ABCD.PNG", n) && n.texHash == 0xabc && n.bits == 0xabcd, "upper case");

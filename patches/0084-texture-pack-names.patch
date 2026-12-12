@@ -1,5 +1,5 @@
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index f65abf2..faebbe8 100644
+index 97e3f55..21d4e85 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
 @@ -543,6 +543,20 @@ target_include_directories(ps2_runtime PUBLIC
@@ -25,10 +25,10 @@ index f65abf2..faebbe8 100644
      PRIVATE
 diff --git a/ps2xRuntime/include/runtime/gs/gs_texture_hash.h b/ps2xRuntime/include/runtime/gs/gs_texture_hash.h
 new file mode 100644
-index 0000000..3554882
+index 0000000..0075f7b
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/gs/gs_texture_hash.h
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,546 @@
 +#ifndef PS2_GS_TEXTURE_HASH_H
 +#define PS2_GS_TEXTURE_HASH_H
 +
@@ -142,6 +142,9 @@ index 0000000..3554882
 +        // SourceRegion::Create: the region PCSX2 gives a texture from the CLAMP register (WMS/WMT 2 is "region clamp", 3
 +        // "region repeat"). For a mipmap level PCSX2 passes CLAMP with MINU/MAXU/MINV/MAXV already shifted right by the
 +        // level of the first one used.
++        // Only the CLAMP side of PCSX2's regions. PCSX2's CreateSource also cuts a plainly clamped texture down to a
++        // recent upload (the last 10 draws, same DBP/DBW/DPSM) and the draw's page-aligned UV range: such a texture is
++        // named <hash>-r<W>x<H>-<bits> there and is not modelled here (it needs the upload list and the draw's UVs).
 +        static Region fromClamp(const Tex0 &t, uint64_t clamp)
 +        {
 +            const uint32_t wms = clamp & 3, wmt = (clamp >> 2) & 3;
@@ -343,21 +346,26 @@ index 0000000..3554882
 +        const int32_t right = (rect[2] + bsx - 1) & ~(bsx - 1), bottom = (rect[3] + bsy - 1) & ~(bsy - 1);
 +        if (tw < bsx || th < bsy || formatMask(t.psm) != 0xFFFFFFFFu || region.maxx > 0 || region.miny > 0)
 +        {
-+            // The texels, row by row (PCSX2 skips the block padding, which can hold anything).
++            // The texels, row by row (PCSX2 skips the block padding, which can hold anything). PCSX2 expands the
++            // block-aligned row and starts each hashed row (rect.left - block_rect.left) BYTES in, not texels: for
++            // the 4-byte formats a region whose left edge is not block-aligned starts inside a texel. Same here.
 +            const bool palette = isPalette(t.psm);
-+            std::vector<uint8_t> row(size_t(tw) * (palette ? 1 : 4));
++            const size_t bpt = palette ? 1 : 4;
++            const size_t offset = size_t(rect[0] - left), length = size_t(tw) * bpt;
++            std::vector<uint8_t> row(std::max(size_t(right - left) * bpt, offset + length), 0);
 +            for (int32_t y = 0; y < th; ++y)
 +            {
-+                for (int32_t x = 0; x < tw; ++x)
++                for (int32_t x = left; x < right; ++x)
 +                {
-+                    const uint32_t v = readTexel(vram, l, t, texa, uint32_t(rect[0] + x), uint32_t(rect[1] + y));
++                    const uint32_t v = readTexel(vram, l, t, texa, uint32_t(x), uint32_t(rect[1] + y));
++                    const size_t at = size_t(x - left) * bpt;
 +                    if (palette)
-+                        row[size_t(x)] = uint8_t(v);
++                        row[at] = uint8_t(v);
 +                    else
 +                        for (int b = 0; b < 4; ++b)
-+                            row[size_t(x) * 4 + size_t(b)] = uint8_t(v >> (8 * b));
++                            row[at + size_t(b)] = uint8_t(v >> (8 * b));
 +                }
-+                XXH3_64bits_update(&state, row.data(), row.size());
++                XXH3_64bits_update(&state, row.data() + offset, length);
 +            }
 +        }
 +        else
@@ -568,7 +576,7 @@ index 0000000..3554882
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
-index 41990b3..58a0d97 100644
+index 3aeb5f8..02b18d6 100644
 --- a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 +++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
 @@ -1,6 +1,7 @@
@@ -783,7 +791,7 @@ index 41990b3..58a0d97 100644
  
          void Submit(const GSPrimitiveBatch &) override
 diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
-index ebf03fb..4418506 100644
+index be9a4b3..f61db0b 100644
 --- a/ps2xTest/src/ps2_gs_tests.cpp
 +++ b/ps2xTest/src/ps2_gs_tests.cpp
 @@ -7,9 +7,11 @@
@@ -798,7 +806,7 @@ index ebf03fb..4418506 100644
  #include "Stubs/Helpers/Support.h"
  #include "Stubs/GS.h"
  #include "ps2_host_aspect.h"
-@@ -4579,6 +4581,444 @@ void register_ps2_gs_tests()
+@@ -4579,6 +4581,457 @@ void register_ps2_gs_tests()
          // field half a line lower in its own vertices; shown one after the other, the picture moved a line every frame.
          // MKSM: a 2x field of paraLLEl-GS's field-aware scanout keeps its own rows (the even ones), which the weave
          // then interleaves as at 1x: the woven high-resolution picture (PS2X_GS_RESOLUTION=2).
@@ -1062,6 +1070,19 @@ index ebf03fb..4418506 100644
 +                for (uint32_t x = 8; x < 24; ++x)
 +                    put32(texels, word(GSPSMCT32::addrPSMCT32(1024, 1, x, y)));
 +            t.Equals(textureHash(vram.data(), big, Texa(), box), XXH3_64bits(texels.data(), texels.size()), "region hash");
++            // a left edge inside a block (x 4..20, CT32 blocks are 8 wide): PCSX2 starts each row 4 BYTES into the
++            // row expanded from x 0, so the 64 bytes hashed are texels 1 to 16, not 4 to 19
++            Region skew;
++            skew.minx = 4;
++            skew.maxx = 20;
++            skew.miny = 4;
++            skew.maxy = 12;
++            texels.clear();
++            for (uint32_t y = 4; y < 12; ++y)
++                for (uint32_t x = 1; x < 17; ++x)
++                    put32(texels, word(GSPSMCT32::addrPSMCT32(1024, 1, x, y)));
++            t.Equals(textureHash(vram.data(), big, Texa(), skew), XXH3_64bits(texels.data(), texels.size()),
++                     "an unaligned region hashes from PCSX2's byte offset");
 +            // a region in y only, from row 0: PCSX2 still hashes whole blocks, the rows of blocks the region touches
 +            Region top;
 +            top.maxy = 12;
