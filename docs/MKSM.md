@@ -2522,3 +2522,25 @@ runtime's swizzle helpers, the block-order hash, the palette index swap, the nam
 yet**: next step, run the probe on the title screen, the character select and a level (the pad script of AGENTS.md
 with `MKSM_SKIP_MOVIES=1 MKSM_BOOT_MESSAGES=1`, the save backed up first) and read the share of full matches
 (pass: a few hundred in a level, none false).
+
+## 2026-12-12 - Open: enemy sound effects missing (to research)
+
+Reported by the owner: some sound effects of the enemies and bosses do not play, for example Sub-Zero's ice ball
+(the fight is Wasteland Map 13 in the debug Map Select, `MKSM_DEBUG_MENU=1`). The player's own sounds, the music and
+the menus play. Not measured yet. Candidates, from what the sound unit leaves out (`patches/0040`: no reverb, no
+noise, no pitch modulation, volume sweeps applied at once) and from how the game plays them:
+
+1. Volume sweeps: a voice whose volume register is in sweep mode (bit 15) may get a wrong level, silence included, if
+   "the target applied at once" is read from the sweep's settings. Positional (3D) sounds of enemies are the likely
+   users of sweeps or of negative (phase-inverted) volumes.
+2. The effect (reverb) bus: a sound sent only to the wet bus (VMIXEL/VMIXER on, VMIXL/VMIXR off) is silent without
+   reverb.
+3. Noise or pitch modulation voices (NON, PMON): an ice or wind effect may be noise-based.
+4. Voice allocation and timing: KON and KOFF of the same voice in one tick, more than 48 voices asked at once, the
+   driver's priorities; or the libsd ordinals that run LIBSD.IRX's own code (`sceSdProcBatch`, `sceSdNote2Pitch`).
+5. The sound bank of the enemy never loaded (a file or sector read that fails: run with `MKSM_ISO` set).
+
+Plan on Windows: the Sub-Zero fight with `MKSM_TRACE_LIBSD=1` and `MKSM_AUDIO_WAV=<file>`, the same moment in
+PCSX2 (`D:\Projects\Recomps\pcsx2-portable`) for comparison; a voice-level diagnostic (each KON: voice, start
+address, raw volume registers with the sweep bits, pitch, ADSR, the dry and wet mix bits, NON/PMON) tells 1 to 4
+apart. The runtime side is cloud task 28 (`docs/CLOUD_TASKS.md`).
