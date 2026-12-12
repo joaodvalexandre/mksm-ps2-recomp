@@ -2544,3 +2544,11 @@ Plan on Windows: the Sub-Zero fight with `MKSM_TRACE_LIBSD=1` and `MKSM_AUDIO_WA
 PCSX2 (`D:\Projects\Recomps\pcsx2-portable`) for comparison; a voice-level diagnostic (each KON: voice, start
 address, raw volume registers with the sweep bits, pitch, ADSR, the dry and wet mix bits, NON/PMON) tells 1 to 4
 apart. The runtime side is cloud task 28 (`docs/CLOUD_TASKS.md`).
+
+## 2026-12-12 (cloud): settings file tests
+
+Branch `cloud/2026-12-12-settings-tests`. `tools/tests/settings_ini_test.cpp` tests `src/settings_ini.h` (parser,
+writer, table) with plain g++: 105 checks pass on Linux. No source change. `docs/research/2026-12-12-settings-review.md`
+lists the behavior pinned down and four findings (two writers overwrite each other, a UTF-16 file is read silently
+as empty, the environment is applied once at start, no fsync before the rename). `z_settings.cpp`'s `save()` was
+read, not run (Windows APIs). Nothing here needs the game.

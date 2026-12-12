@@ -256,7 +256,7 @@ the PC Settings labels flicker (needs the game: not a cloud task), then the musi
    keys from `kPortStrings` when the source is beside it (fall back to a list kept in the tool), add a test that the
    tool's list equals the source's, and update `docs/TRANSLATING.md` (the `[port]` keys, with the English text of
    each, and that the menu labels are now words a pack translates).
-21. [ ] **Tests for the settings file.** `src/z_settings.cpp` (`src/settings_file.h`) reads and writes
+21. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-settings-tests`: `tools/tests/settings_ini_test.cpp`, `docs/research/2026-12-12-settings-review.md`) Tests for the settings file.** `src/z_settings.cpp` (`src/settings_file.h`) reads and writes
    `settings.ini`. If its parsing and writing can be built without Windows or the runtime, add a standalone test in
    `tools/tests/` (plain C++17, one compiler line, as `text_pack_test.cpp`): unknown keys and sections, comments and
    blank lines kept or dropped (say which, and do not change the behavior), CRLF, a BOM, values with spaces, the
