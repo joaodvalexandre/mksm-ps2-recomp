@@ -142,7 +142,7 @@ index 2474eff..0c35ff8 100644
              t.Equals(mem.readIORegister(kFromSpr + 0x20u), 0u, "QWC should be consumed");
          });
  
-+        // MKSM: Shaolin Monks builds its text packets in the scratchpad and sends them with sceDmaSend(gif, offset |
++        // MKSM: MKSM builds its text packets in the scratchpad and sends them with sceDmaSend(gif, offset |
 +        // 0x80000000). Bit 31 of a DMA address selects the scratchpad; the runtime read main memory at the offset (an
 +        // empty chain at address 0) and no text was drawn.
 +        tc.Run("DMA addresses with the SPR bit read the scratchpad", [](TestCase &t)

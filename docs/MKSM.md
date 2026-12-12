@@ -2544,3 +2544,71 @@ Plan on Windows: the Sub-Zero fight with `MKSM_TRACE_LIBSD=1` and `MKSM_AUDIO_WA
 PCSX2 (`D:\Projects\Recomps\pcsx2-portable`) for comparison; a voice-level diagnostic (each KON: voice, start
 address, raw volume registers with the sweep bits, pitch, ADSR, the dry and wet mix bits, NON/PMON) tells 1 to 4
 apart. The runtime side is cloud task 28 (`docs/CLOUD_TASKS.md`).
+
+## 2026-12-12 - cloud: the game's full title out of the patches
+
+Cloud task 18. In the added (and the matching removed or context) lines of `patches/0015`, `0016`, `0017`, `0019`,
+`0020`, `0021`, `0023`, `0024`, `0025`, `0027`, `0067`, `0071` and `0083` the game's full title and its short form
+were replaced by "MKSM" (comments, the window title test of `0023`, the Discord text and its tests of `0067`). Lines
+that `0019` removes from `0017`'s text and `0083` carries as context were changed together, so the chain still
+applies. Verified: all 83 patches apply in order on the pinned tree (`git apply --ignore-whitespace`) and a
+case-insensitive grep of the title over the patched submodule finds only upstream's `games_database.cpp`; the Linux
+test suites were run (see `docs/cloud-notes.md`). The PS2Recomp fork branch `wushi` still holds the old comments until it is refreshed from `patches/`.
+## 2026-12-12 - Cloud: the text pack checker knows the port's strings (task 20)
+
+`tools/text_pack.py` knew two `[port]` keys; `kPortStrings` has 32. It now reads the keys from `kPortStrings` in
+`src/mksm_overrides.cpp` when the source is beside it and falls back to `PORT_STRINGS` (key and English text) kept in
+the tool. Verified: `python -m unittest discover -s tools/tests` (51 tests, all pass), including a test that the
+fallback list equals the source's table in content and order, that the new keys raise no warning and that an unknown
+key still does. `docs/TRANSLATING.md` lists the keys with their English text and says the menu labels are words a pack
+translates. Nothing to check in the game; the C++ is unchanged.
+## 2026-12-12 (cloud): settings file tests
+
+Branch `cloud/2026-12-12-settings-tests`. `tools/tests/settings_ini_test.cpp` tests `src/settings_ini.h` (parser,
+writer, table) with plain g++: 105 checks pass on Linux. No source change. `docs/research/2026-12-12-settings-review.md`
+lists the behavior pinned down and four findings (two writers overwrite each other, a UTF-16 file is read silently
+as empty, the environment is applied once at start, no fsync before the rename). `z_settings.cpp`'s `save()` was
+read, not run (Windows APIs). Nothing here needs the game.
+## 2026-12-12 - cloud: review of the front-end menu code (task 22)
+
+Read-only review of `src/mksm_overrides.cpp` (`kShapeDraw` to `installFontLabels`), written up in
+`docs/research/2026-12-12-frontend-menu-review.md`. No source changed, nothing built or run. From the code: the
+nested guest calls are correct (context saved, the redraw's `pendingReturn` order is right); `GuestHook::pendingReturn`
+is a single slot, so a hooked function entered again from inside itself loses the outer `After` (inferred whether the
+screen render nests); a label queues 9 font strings and takes 9 ring slots (the main menu about 81 of the font
+queue's 127, a screen under 170 of the ring's 256 slots); Options flags are not reset when the screen is left from the
+top page by an unusual path. Candidates for the open flicker, all unconfirmed: a lost `After` of the screen render, and
+the font queue filling. Needs Windows: two diagnostics described in the note.
+## 2026-12-12 - Cloud: the patches against upstream `main` (task 26, research only)
+
+Note: `docs/research/2026-12-12-patches-upstream.md`. Measured (commands on Linux, no game): the pin `e563698` is an
+ancestor of upstream `main` (`a25c97a`), 25 commits ahead; 24 are small, one (`ccc1655`, #359) is 90 files and
++14473 lines and also does what our 0004, 0007, 0008, 0009, 0011, 0013-0015, 0021, 0025, 0030, 0045, 0072 do, and adds
+its own SPU2 and IPU. A merge of the whole patch stack with `main` conflicts in 32 files. Inferred, not built: which
+patches are superseded, and an offer order (small fixes first, the GS backend and SPU2 last). Nothing was run on
+Windows and no code changed.
+## 2026-12-12 (cloud) - save manager design, copy of a saved game
+
+- Task 27: `docs/research/2026-12-12-save-manager.md` (the save's parts as the loader copies them: header 0x04-0x43,
+  options 0x44-0x6A3, world data 0x6A4-0x1327, nine slots, 4 trailing bytes; what the page shows; what each write
+  must keep safe). Where the unlocks live is **not known**: inferred to be the world data or the header table; a
+  Windows probe is `save_tool.py diff a.sav b.sav` around one unlock.
+- Added `saves::copySlot` (launcher) and `save_tool.py` `copy-slot`, `parts`, `diff`. Verified on Linux with synthetic
+  files only: `launcher_tests.cpp` built with g++ from `launcher/src/*.cpp` without the Windows files (154 checks, 0
+  failed), `python3 -I -m unittest discover -s tools/tests` (53 tests, 1 skipped). Not tried on a real save or in
+  the game; the launcher window code is unchanged.
+## 2026-12-12 - Cloud: enemy sound effects, the sound unit's side (task 28)
+
+Branch `cloud/2026-12-12-enemy-sfx`, `patches/0085`, research in `docs/research/2026-12-12-enemy-sfx.md`. Read from the
+code and tested on Linux with synthetic voices; nothing was heard or run in the game.
+
+- Found in the code: the libsd ordinals without a native form (`sceSdProcBatch`, `sceSdProcBatchEx`, ...) run LIBSD.IRX's
+  own code, which writes SPU2 registers that no native sound core reads: whatever a driver sets through them is lost.
+  Volume sweeps were applied at once (a decreasing sweep = silent from the first frame). Effect-bus-only voices are
+  silent (no reverb). NON and PMON are stored, never applied.
+- Changed: voice volume sweeps now slide (psx-spx rules; `PS2X_SPU2_SWEEP=0` keeps the old behaviour); `VOLXL/VOLXR` read
+  the level. New diagnostics, off by default: `MKSM_TRACE_SPU2_VOICES=1` (`[mksm-spu2]`: each KON with its registers and
+  mix bits, each voice that ends unheard, the count of SPU2 register writes made by IOP code) and
+  `PS2X_SPU2_WET_AS_DRY=1` (effect-bus-only voices mixed dry).
+- Verified: `ps2_iop_spu2_tests` 13/13 (3 new), IOP emulator and import suites, `ps2x_tests` 545/545 on Linux.
+- Not verified (needs Windows): that any of this is the cause of the missing sounds. What to run: see the research note.

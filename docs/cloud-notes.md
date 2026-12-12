@@ -1,128 +1,135 @@
-# Cloud notes - 2026-12-09, task 12 (save tool)
+# Cloud notes - 2026-12-12, task 18 (the game's title out of the patches)
 
-Branch `cloud/2026-12-09-save-tool`, from `origin/vu1-native`.
-
-## Done (verified by tests on Linux: 12 unit tests, `python3 -I -m unittest discover -s tools/tests`)
-- `tools/save_tool.py`: info, verify, fix-crc, delete <n>, backup; backup before every write; size and slot checks.
-- Row added to `AGENTS.md`; task 12 ticked; `docs/MKSM.md` section added.
-
-## Inferred / not verified
-- Word +0xDC as Progress percent is a guess. Player, Level and Time column offsets are unknown.
-- Not run on a real save (none available here).
-
-## How to verify on Windows
-1. Copy `game\mc0\BESLES-53524\BESLES-53524` somewhere; `python tools\save_tool.py info <copy>`: expect `crc ... (ok)`,
-   the used slots, and compare the "word +0xDC" value with the Progress column of the Load Game screen.
-2. `python tools\save_tool.py delete <copy> 1`, then `verify <copy>` prints `ok`; load it in the game: row 1 is Empty.
-3. `python -m unittest discover -s tools\tests` prints `OK`.
-
-## Left
-- Decode the Player/Level/Time offsets (compare `info` output with the screen) and fix the +0xDC guess.
-
-# Cloud notes - 2026-12-09, task 15 (text pack checker)
-
-Branch `cloud/2026-12-09-text-pack-checker`, from `origin/vu1-native`. Tasks 12, 13, 14 were done earlier today on
-unmerged branches (`cloud/2026-12-09-save-tool`, `-resume-wrap`, `-second-monitor-sound`), so this run took 15.
-
-## Done (verified by tests on Linux)
-- `tools/text_pack.py` with `check` and `diff`; `tools/tests/test_text_pack.py`, 27 tests, all pass
-  (`python3 -I -m unittest discover -s tools/tests`). `AGENTS.md` layout table and `docs/TRANSLATING.md` ("Checking")
-  updated, task 15 ticked. No C++ and no patch changed.
-- Inferred only: that the Python decoder equals the C++ one on every input (read side by side, edge cases tested
-  against my reading of the C++, not against the C++ itself).
-
-## Verify on Windows
-With a pack and an export: `python tools\text_pack.py check Packs\lang\<code>.txt --base <export>`; the count line
-(`N system, N text, N port strings`) should equal the game's `[mksm] text pack <code>: <n> strings` log line, and a
-clean pack should print `0 error(s)`. Compare any `error:` line with the `[mksm-text]` lines of `logs\run_err.log`.
-
-## Left
-- Task 16 (text pack review, possibly `src/text_pack.h`) and 17 (release support; a note commit exists on the base,
-  task not ticked). 12-14 wait for a merge.
-
-# Cloud notes - 2026-12-09, task 14 (second-monitor sound, research)
-
-Branch `cloud/2026-12-09-second-monitor-sound`, from `origin/vu1-native`. Tasks 12 (`cloud/2026-12-09-save-tool`) and
-13 (`cloud/2026-12-09-resume-wrap`, patch 0075) were done earlier today on unmerged branches, so this run took 14.
-
-## Done (read from the code; nothing run)
-- `docs/research/2026-12-09-second-monitor-sound.md`: what is certain, six candidates ranked, a four-run test table.
-- Task 14 ticked, `docs/MKSM.md` section added. No code, no patch, so no tests were needed or run.
-
-## Verify on Windows
-Run the intro four times with `MKSM_TRACE_AUDIO=1 MKSM_AUDIO_WAV=logs\mix.wav` (movies on): A `MKSM_VOLUME=10` primary
-monitor; B `MKSM_MONITOR=2` no volume; C both (the failing case); D `MKSM_MONITOR=2` with Windows' default output on the
-primary's device. Look at the `[mksm-audio]` line (`mixed=` 240000 per 5 s is full rate; `drained by the device` or
-`host clock`), the `spu2:` holds, the window title FPS, and whether `mix.wav` has music. How to read each outcome is in
-the note's last table.
-
-## Left
-- The runs above. If the frame rate on monitor 2 is low, the next step is the EE's feed to the movie/menu streams.
-- Tasks 15, 16, 17 are still open; 12 and 13 wait for a merge.
-
-# Cloud notes - 2026-12-09, task 17 (release support, research)
-
-Branch `cloud/2026-12-09-release-support`, from `origin/vu1-native`. Tasks 12-16 were done earlier today on unmerged
-branches (`cloud/2026-12-09-save-tool`, `-resume-wrap`, `-second-monitor-sound`, `-text-pack-checker`,
-`-text-pack-review`), so this run took 17, the only open one.
-
-## Done (read from the code and public web pages; nothing built or run, no tests needed: only docs changed)
-- `docs/research/2026-12-10-release-support.md`: PAL-specific items by feature, a per-release table design, and the list
-  of releases with a confidence for each. Task 17 ticked, `docs/MKSM.md` section added.
-
-## Inferred / unverified
-- The US ELF name `SLUS_210.87`; that the Greatest Hits and Australian discs are the same build as the standard ones;
-  that the US build does not set the PAL flag. No Japanese release was found, but Redump, MobyGames and GameFAQs
-  could not be read from here.
-
-## Verify on Windows
-1. Hash each disc's ELF you can get (PAL, US, Greatest Hits): `certutil -hashfile SLUS_210.87 SHA256`; equal hashes
-   mean the reprint needs nothing.
-2. Check Redump (`redump.org/disc/3191` and the US entries) for serials, disc versions and dates.
-3. Compare the debug-menu addresses in the note (`0x4C6FD8`/`0x1AAE80` US vs `0x4C72C8`/`0x1AB150` PAL) against a US ELF
-   with `tools/ee_disasm.py`.
-
-## Left
-- Nothing else open in `docs/CLOUD_TASKS.md`; 12-16 wait for a merge. Next real step: the address table with PAL as its
-  only entry (needs a Windows build).
-
-# Cloud notes - 2026-12-09, task 13 (resume entries, `patches/0075`)
-
-Branch `cloud/2026-12-09-resume-wrap`, from `origin/vu1-native`. Task 12 (save tool) was already done on the
-unmerged branch `cloud/2026-12-09-save-tool` (see its notes), so this run took task 13.
-
-## Done (verified by tests on Linux: ps2x_tests 538/538, the three IOP suites pass)
-- `PS2Recomp::replaceFunctionWithResumes(start, end, wrapper, &original)` (runtime patch `0075`, marked `// MKSM:`),
-  with a scheduler test that suspends a wrapped function and checks the resume goes through the wrapper.
-- The patch applies after patches 0001-0074 with `git apply --ignore-whitespace`.
-
-## Not done / needs Windows
-- `src/mksm_overrides.cpp` still uses its own `installGuestHook`. To switch (needs a build and a run with the game):
-  replace its loop with `hook.address`/`end` -> `runtime.replaceFunctionWithResumes(hook.address, hook.end,
-  wrapper, &hook.original) > 0`, keeping the `firstWord` check. Behavior should be identical.
-- Verify: `scripts\build.cmd -Tests` then the ps2x_tests output contains "replaceFunctionWithResumes wraps a
-  suspended function's resume entry too ... [Passed]"; after the switch, Square on the Load Game screen still opens
-  "Delete saved game?" and deletes (log "saved game N deleted").
-- Not covered: a second wrapper over an already wrapped function (stacks, since the owner is then the first wrapper).
-
-# Cloud notes - 2026-12-09, task 16 (text pack review)
-
-Branch `cloud/2026-12-09-text-pack-review`, from `origin/vu1-native`. Earlier today's branches (save tool,
-resume-wrap, second-monitor-sound, text-pack-checker: tasks 12-15) are still unmerged; this run took 16.
+Branch `cloud/2026-12-12-title-out-of-patches`, from `origin/vu1-native`.
 
 ## Done
-- `src/text_pack.h`: the text pack parser moved out of `src/mksm_overrides.cpp` unchanged (verified by reading a diff
-  of the bodies). `tools/tests/text_pack_test.cpp`: 51 checks pass on Linux. Task 16 ticked, review in
-  `docs/research/2026-12-09-text-pack-review.md` (8 findings, none fixed: they are pinned as QUIRK tests).
-- Verified by test: parsing, escapes, UTF-8 to Latin-1, round trip, BOM/CRLF, error messages. Inferred only: that
-  `mksm_overrides.cpp` still compiles (cannot build it here).
+- 13 patches reworded (title -> "MKSM"); text only, no code change except string literals in tests (`0023`, `0067`).
+- All patches apply in order on the pinned tree; no title left in the patched sources (upstream's games database aside).
+- Linux tests (`scripts/linux-tests.sh`): all suites pass, ps2x_tests 545 passed, 0 failed.
 
-## Verify on Windows
-1. `scripts\build.cmd` must compile (the header is picked up with the other `src` files: `.cpp` and `.h`).
-2. Run with `MKSM_LANGUAGE=<code>`: `logs\run_err.log` shows `[mksm] text pack <code>: N strings over the ... text`
-   as before. `MKSM_TEXT_EXPORT=<file>` must give a file byte-identical to one exported before this change.
-3. On Linux: `g++ -std=c++17 -I src tools/tests/text_pack_test.cpp -o /tmp/t && /tmp/t` -> `51 checks, 0 failures`.
+## Left / for Windows
+- Refresh the fork's branch `wushi` from `patches/` (its commits still carry the old comments).
+- On Windows: `scripts\build.cmd -Tests` should pass as before. Discord text stays "Playing MKSM".
+
+## Board
+Nothing changes: no measurement, no behaviour change.
+# Cloud notes - 2026-12-12, task 20 (the text pack checker knows the port's strings)
+
+Branch `cloud/2026-12-12-pack-checker-port-keys`, from `origin/vu1-native`. Task 18 was already done on branch
+`cloud/2026-12-12-title-out-of-patches` (not merged, its box is still open in this branch's `CLOUD_TASKS.md`: tick it
+when merging), so this run took task 20.
+
+## Done
+- `tools/text_pack.py`: `[port]` keys read from `kPortStrings` (source beside the tool), fallback `PORT_STRINGS`.
+- Test that the fallback equals the source table; docs/TRANSLATING.md has the key table.
+- Verified by tests: `python -m unittest discover -s tools/tests` -> 51 tests OK (1 skipped, as before).
+
+## Left / for Windows
+- Nothing needs the game. After adding a port string to `kPortStrings`, update `PORT_STRINGS` (the test fails until then).
+- Check: `python tools\text_pack.py check Packs\lang\pt-PT.txt` shows no "unknown [port] key" for `label_*` / `pc_*`.
+
+## Board
+Nothing changes: a tool change, no measurement.
+# Cloud notes - 2026-12-12, task 21 (tests for the settings file)
+
+Branch `cloud/2026-12-12-settings-tests`, from `origin/vu1-native`.
+
+## Done
+- `tools/tests/settings_ini_test.cpp`: 105 checks of `src/settings_ini.h`, no source changed.
+- `docs/research/2026-12-12-settings-review.md`: pinned behavior and four findings (not fixed).
 
 ## Left
-- Optional small fixes from the review (findings 1-5, 6): warn on unknown port keys, duplicates, `\x00`, invalid
-  UTF-8, UTF-16 files. Task 17 (release support research) still open; 12-15 wait for a merge.
+- `save()` / `load()` in `z_settings.cpp` use Windows APIs: not run here. Findings 1 and 2 are decisions for the owner.
+- Tasks 18 and 20 have their own cloud branches (unmerged on `vu1-native`; their boxes are still `[ ]` there).
+
+## Verify on Windows / anywhere
+`g++ -std=c++17 -I src tools/tests/settings_ini_test.cpp -o /tmp/t && /tmp/t` prints `105 checks, 0 failures`.
+
+## Board
+Nothing changes: no measurement, no behaviour change.
+# Cloud notes - 2026-12-12, task 22 (review of the front-end menu code)
+
+Branch `cloud/2026-12-12-frontend-menu-review`, from `origin/vu1-native`. Tasks 18, 20 and 21 have their own cloud
+branches (unmerged; their boxes are `[ ]` on `vu1-native`), so this run took 22.
+
+## Done
+- `docs/research/2026-12-12-frontend-menu-review.md`: certain vs inferred findings; no source change.
+
+## Left / for Windows
+- Add the two diagnostics of the note (hook re-entry log in `hookedCall`; per-second count of `kFontDraw` calls) and run
+  `MKSM_TRACE_LABELS=1` on the main menu and the Options PC Settings page. Look for `entered again` lines and for a
+  draw count near 127.
+- Verified by tests: nothing (documentation only; no test applies).
+
+## Board
+Nothing changes: no measurement. The flicker stays "open" with two new candidates (not verified).
+# Cloud notes - 2026-12-12, task 26 (the patches and upstream)
+
+Branch `cloud/2026-12-12-patches-upstream`, from `origin/vu1-native`. Tasks 18, 20, 21, 22, 23 have their own cloud
+branches (unmerged; boxes still `[ ]` on `vu1-native`); 24 and 25 need 23's branch, so this run took 26.
+
+## Done
+- `docs/research/2026-12-12-patches-upstream.md`: groups, verdicts (suits upstream / needs cleanup / game-specific /
+  probably superseded), offer order, and how far upstream `main` moved. No code changed.
+- Verified by commands: all 77 patches apply on the pin; the stack merged with `main` conflicts in 32 files; the
+  pin is an ancestor of `main` (25 commits, one of them `ccc1655` with 90 files).
+
+## Inferred (not built)
+- Which patches `ccc1655` supersedes (read from its message and greps of `main`); that upstream's SPU2 competes with
+  ours (0040-0045, 0074).
+
+## Left / for Windows
+- Before moving the pin: compare behaviour of the "superseded" patches against `main`'s version, in the game. Nothing
+  to run now.
+
+## Board
+No change: no measurement. Optional line for the owner: "upstream main is 25 commits ahead of the pin; one of them
+(boot hangs, 90 files) overlaps ~15 of our patches and adds its own SPU2" (from the research note; not a game result).
+# Cloud notes - 2026-12-12, task 27 (the launcher's save manager)
+
+Branch `cloud/2026-12-12-save-manager`, from `origin/vu1-native`.
+
+## Done (verified by tests on Linux, synthetic files only)
+- `docs/research/2026-12-12-save-manager.md`: the save's parts, the page's design, what each action keeps safe.
+- `saves::copySlot` in `launcher/src/saves.*` (copy a saved game within a save or into another save, CRC rewritten,
+  backup only when it writes) and its checks in `launcher/tests/launcher_tests.cpp`.
+- `tools/save_tool.py`: `copy-slot`, `parts`, `diff`; tests in `tools/tests/test_save_tool.py`.
+- Linux build of the launcher tests (no Windows needed): `g++ -std=c++17 -I launcher/src -I src
+  launcher/tests/launcher_tests.cpp launcher/src/{iso9660,launcher_core,saves,steam_shortcuts,updates}.cpp` -> 154
+  checks, 0 failed.
+
+## Left
+- The Saves page's buttons (copy, export/import one saved game, parts lines): Windows, ImGui.
+- Where the unlocks are kept: unknown (world data 0x6A4-0x1327 or the header table, inferred). Needs the game.
+- A guard that disables writes while the game runs; the Time column's offset.
+
+## Verify on Windows
+- `scripts\build.cmd -LauncherOnly` (runs `launcher_tests`): expect all checks pass, including the new copy ones.
+- The probe: `python tools\save_tool.py diff a.sav b.sav` on a save before and after one unlock; the output names
+  the changed part ("world", "header", "slot n +0x..").
+
+## Board
+Nothing changes: no measurement. (No artifact tools in this run.) Optional line: "save manager: design written,
+copy of a saved game added; unlocks' location not yet found".
+# Cloud notes - 2026-12-12, task 28 (enemy sound effects, the sound unit's side)
+
+Branch `cloud/2026-12-12-enemy-sfx`, from `origin/vu1-native`. Tasks 18 to 27 have their own cloud branches (unmerged), so
+this run took 28. Patch number 0085 (0084 is on `hd-textures`).
+
+## Done
+- `patches/0085-spu2-sweeps-and-voice-trace.patch`: real volume sweeps (`PS2X_SPU2_SWEEP=0` keeps the old at-once rule),
+  `MKSM_TRACE_SPU2_VOICES=1`, `PS2X_SPU2_WET_AS_DRY=1`, a count of SPU2 register writes made by IOP code. Tests: `ps2_iop_spu2_tests`
+  13/13, all other suites pass (545 `ps2x_tests`).
+- `docs/research/2026-12-12-enemy-sfx.md`: candidates ranked, certain vs inferred.
+
+## Left / for Windows
+- The sweep change alters every sound that uses a sweep (the player's too): listen to the music, the menu and the player's
+  sounds for a changed level or fade; `PS2X_SPU2_SWEEP=0` is the old behaviour.
+- Run `MKSM_TRACE_SPU2_VOICES=1 MKSM_TRACE_LIBSD=1 scripts\run.cmd` in the Sub-Zero fight (Wasteland Map 13, `MKSM_DEBUG_MENU=1`).
+  Look for: `writes to the SPU2 registers by IOP code` (sceSdProcBatch: lost sound, the likely cause), `UNHEARD ... wet only yes`
+  (then try `PS2X_SPU2_WET_AS_DRY=1`), `KON ... (sweep)` with `UNHEARD ... volume now 0x0000`, or `bank not loaded?`.
+- Not implemented (cannot be checked without LIBSD.IRX): a native `sceSdProcBatch`, reverb, noise, pitch modulation.
+
+## Board
+Artifact tools were not used by this run. Lines for the board: "Sound: enemy effects missing" stays open; next step becomes
+"run MKSM_TRACE_SPU2_VOICES in the Sub-Zero fight (patch 0085)". Nothing measured or verified in the game.

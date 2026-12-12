@@ -237,6 +237,38 @@ namespace saves
         return true;
     }
 
+    bool copySlot(const std::filesystem::path &from, int fromSlot, const std::filesystem::path &to, int toSlot,
+                  const std::filesystem::path &backupFolder, std::string &error)
+    {
+        std::vector<uint8_t> source, target;
+        if (!readBytes(from, source) || source.size() != kFileSize || !readBytes(to, target) || target.size() != kFileSize)
+        {
+            error = "a save file is missing or not of the right size";
+            return false;
+        }
+        if (fromSlot < 1 || fromSlot > static_cast<int>(kSlotCount) || toSlot < 1 || toSlot > static_cast<int>(kSlotCount))
+        {
+            error = "no such saved game";
+            return false;
+        }
+        const uint8_t *record = source.data() + kSlotsOffset + static_cast<uint32_t>(fromSlot - 1) * kSlotSize;
+        if (le32(record + kUsedOffset) != 1u)
+        {
+            error = "that saved game is empty";
+            return false;
+        }
+        if (backup(to, backupFolder, error).empty())
+            return false;
+        std::memcpy(target.data() + kSlotsOffset + static_cast<uint32_t>(toSlot - 1) * kSlotSize, record, kSlotSize);
+        put32(target.data(), crc(target.data() + 4, target.size() - 4u));
+        if (!writeBytes(to, target))
+        {
+            error = "the save file could not be written (is the game running?)";
+            return false;
+        }
+        return true;
+    }
+
     namespace
     {
         float leFloat(const uint8_t *p)

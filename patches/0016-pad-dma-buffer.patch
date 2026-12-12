@@ -29,7 +29,7 @@ index b50a4cf..43b34bb 100644
  
 +        // MKSM: the IOP's pad driver keeps the buffer given to scePadPortOpen up to date: two 128-byte halves (libpad's
 +        // scePadGetDmaStr takes the one with the newer frame count), each starting with the 32 bytes scePadRead returns.
-+        // Mortal Kombat: Shaolin Monks reads its buttons and sticks straight from it (bytes 2-7, at 0x212808); left at
++        // MKSM reads its buttons and sticks straight from it (bytes 2-7, at 0x212808); left at
 +        // zero, every button looked held and no press ever registered.
 +        uint32_t dmaAddr = 0u;
 +        {
@@ -71,7 +71,7 @@ index 07f9b7a..c017bf5 100644
          });
  
 +        // MKSM: the IOP's pad driver keeps the buffer given to scePadPortOpen up to date (two 128-byte halves, each
-+        // starting with the 32 bytes scePadRead returns). Mortal Kombat: Shaolin Monks reads its buttons from there;
++        // starting with the 32 bytes scePadRead returns). MKSM reads its buttons from there;
 +        // with the buffer left at zero every button looked held and no press registered.
 +        tc.Run("scePadRead keeps the port's DMA buffer up to date", [](TestCase &t)
 +               {

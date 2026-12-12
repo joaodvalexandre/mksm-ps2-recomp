@@ -275,6 +275,34 @@ namespace
         CHECK(saves::characterName(save.slots[1].player) == "Kung Lao");
 
         std::string error;
+        // copy a saved game: within the save, and into another save (which keeps everything else of its own)
+        {
+            const std::filesystem::path other = scratch / "other-save";
+            std::vector<uint8_t> blank = makeSave();
+            const size_t two = saves::kSlotsOffset + saves::kSlotSize;
+            std::memset(blank.data() + two, 0, saves::kSlotSize);
+            put32(blank, two + 0xD8, 0xFFFFFFFFu);
+            put32(blank, 0x48, 0x3F000000u); // a setting of its own
+            put32(blank, 0, saves::crc(blank.data() + 4, blank.size() - 4));
+            writeAll(other, blank);
+            const size_t backupsBefore = saves::listBackups(backups).size();
+            CHECK(saves::copySlot(file, 2, other, 7, backups, error));
+            const std::string copied = readAll(other);
+            const size_t seven = saves::kSlotsOffset + 6 * saves::kSlotSize;
+            CHECK(copied.compare(seven, saves::kSlotSize, readAll(file), two, saves::kSlotSize) == 0);
+            CHECK(saves::read(other).crcOk && saves::read(other).slots[6].used && saves::read(other).usedCount() == 1);
+            CHECK(copied.compare(0x44, seven - 0x44, std::string(reinterpret_cast<const char *>(blank.data()), blank.size()), 0x44,
+                                 seven - 0x44) == 0); // the part before the slot is as it was
+            CHECK(saves::listBackups(backups).size() == backupsBefore + 1);
+            CHECK(!saves::copySlot(file, 1, other, 3, backups, error) && error == "that saved game is empty");
+            CHECK(!saves::copySlot(file, 2, other, 10, backups, error) && !saves::copySlot(file, 0, other, 1, backups, error));
+            CHECK(!saves::copySlot(file, 2, scratch / "missing", 1, backups, error));
+            CHECK(saves::listBackups(backups).size() == backupsBefore + 1); // refusals made no backup
+            CHECK(saves::copySlot(file, 2, file, 5, backups, error) && saves::read(file).slots[4].used);
+            std::filesystem::remove(other);
+            std::filesystem::remove_all(backups);
+            writeAll(file, makeSave());
+        }
         CHECK(!saves::deleteSlot(file, 1, backups, error)); // empty
         CHECK(saves::listBackups(backups).empty());
         CHECK(saves::deleteSlot(file, 2, backups, error));

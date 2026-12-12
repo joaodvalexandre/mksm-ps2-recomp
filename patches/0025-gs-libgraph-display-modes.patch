@@ -264,7 +264,7 @@ index f2ebdb2..3d9241f 100644
 +        // MKSM: libgraph's display modes. sceGsResetGraph sets SMODE1 for the video mode (a GS emulation that models the CRTC,
 +        // paraLLEl-GS, reads the mode from it) and the display registers directly; sceGsSetDefDBuff fills DISPLAY in output
 +        // clocks and raster lines as libgraph does; the CPU backend shows half of DH's lines per field in interlaced frame
-+        // mode, so Shaolin Monks' 640x256 PAL fields are still presented at their own height.
++        // mode, so MKSM's 640x256 PAL fields are still presented at their own height.
 +        tc.Run("libgraph's PAL display modes: SMODE1, DISPLAY in clocks and lines, a field's height", [](TestCase &t)
 +        {
 +            PS2Runtime runtime;

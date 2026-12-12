@@ -223,7 +223,7 @@ Added on 2026-12-10. State: tasks 12 to 17 and the rename are merged and checked
 2026-12-10). The project is Wu Shi Recomp; the game is called MKSM everywhere (never its full title, no company
 names).
 
-18. [ ] **The game's full title out of the patches.** Some `patches/*.patch` still spell the game's full title in
+18. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-title-out-of-patches`) The game's full title out of the patches.** Some `patches/*.patch` still spell the game's full title in
    comments and in test strings (`0015`, `0016`, `0017`, `0019`, `0020`, `0021`, `0023` (the window title test),
    `0024`, `0025`, `0027`, `0067` (the Discord text and its tests), `0071`, `0083`); a case-insensitive `git grep` of the
    title's words over `patches/` lists them. Replace it with "MKSM" (or "the game") in the added lines only, so that each patch still
@@ -250,20 +250,20 @@ the PC Settings labels flicker (needs the game: not a cloud task), then the musi
    (`src/win32_window.c`) and write what you find. (c) `scripts/build.ps1` passes `-DPS2X_APP_ICON=<repo>\assets\icon.ico`
    when the file exists. Mark in `docs/cloud-notes.md` what must be checked on Windows (the icon in Explorer, on the
    window and in the taskbar).
-20. [ ] **The text pack checker knows the port's strings.** `tools/text_pack.py` has `PORT_KEYS = {"delete_title",
+20. [x] **(done 2026-12-12, cloud) The text pack checker knows the port's strings.** `tools/text_pack.py` has `PORT_KEYS = {"delete_title",
    "delete_label"}`, but `kPortStrings` in `src/mksm_overrides.cpp` now has many more (the label words `label_*`, the
    PC rows `pc_*`, `pc_save`, `pc_change`...), so a pack that translates them fails `check`. Make the checker read the
    keys from `kPortStrings` when the source is beside it (fall back to a list kept in the tool), add a test that the
    tool's list equals the source's, and update `docs/TRANSLATING.md` (the `[port]` keys, with the English text of
    each, and that the menu labels are now words a pack translates).
-21. [ ] **Tests for the settings file.** `src/z_settings.cpp` (`src/settings_file.h`) reads and writes
+21. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-settings-tests`: `tools/tests/settings_ini_test.cpp`, `docs/research/2026-12-12-settings-review.md`) Tests for the settings file.** `src/z_settings.cpp` (`src/settings_file.h`) reads and writes
    `settings.ini`. If its parsing and writing can be built without Windows or the runtime, add a standalone test in
    `tools/tests/` (plain C++17, one compiler line, as `text_pack_test.cpp`): unknown keys and sections, comments and
    blank lines kept or dropped (say which, and do not change the behavior), CRLF, a BOM, values with spaces, the
    default of a missing key, `save()` through the temporary file. If it needs a small split (a header with the pure
    functions, not compiled on its own so the unity batches do not shift), do it byte for byte; otherwise write the
    findings to `docs/research/<date>-settings-review.md`.
-22. [ ] **Review of the front-end menu code (no game needed to read it).** In `src/mksm_overrides.cpp`, the section
+22. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-frontend-menu-review`: `docs/research/2026-12-12-frontend-menu-review.md`, no source changed) Review of the front-end menu code (no game needed to read it).** In `src/mksm_overrides.cpp`, the section
    from `kShapeDraw` to `installFontLabels` (the shape-draw hook, the font labels, the PC Settings row and page).
    Look for: guest calls made while another guest call is in progress (`callGameFunctionF` from inside a hook), state
    left set when the Options screen is left by another path (a level start, a memory card dialog), the label string
@@ -309,13 +309,13 @@ Tasks 18, 20, 21 and 22 above are still open.
    zip written by the test (Python's `zipfile` layout, stored and deflated entries: only the names are read). Also
    `tools/hd_pack.py` (standard library only): `stats <folder or zip>` (count per PSM, size, palette or not, names that
    do not parse), with tests on synthetic names. Never add a pack or a texture to the repository.
-26. [ ] **The patches and upstream (research).** For each file of `patches/` (`0001` to the last), say whether it
+26. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-patches-upstream`: `docs/research/2026-12-12-patches-upstream.md`, research only) The patches and upstream (research).** For each file of `patches/` (`0001` to the last), say whether it
    suits upstream PS2Recomp as it is, needs cleanup first (MKSM-only names, `MKSM_*` variables, game addresses, debug
    code), or is game-specific; group them (GS, VIF/VU, IOP and sound, threads and timing, host window and settings,
    tools) and propose the order in which to offer them, smallest and safest first. Then check how far upstream's
    `main` (`ran-j/PS2Recomp`) has moved past the pinned `e563698`: which patches still apply on `main` as they are, which
    conflict and where (do not resolve them). Write `docs/research/<date>-patches-upstream.md`. Code changes: none.
-27. [ ] **The launcher's save manager (design, `docs/QOL.md` section 7).** The owner wants a page in the launcher to
+27. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-save-manager`: `docs/research/2026-12-12-save-manager.md`, `saves::copySlot`, `save_tool.py` `copy-slot`/`parts`/`diff`; the unlocks' place still unknown, a Windows probe is written) The launcher's save manager (design, `docs/QOL.md` section 7).** The owner wants a page in the launcher to
    manage the game's saves: the game keeps the saved games and also a second set of data (the options, the unlocks).
    From `tools/save_tool.py` and its notes (the save file `BESLES-53524`: header, options, the 0xC84-byte block, nine
    saved games), `launcher/src/` (the current saves page: backup and open folder) and `docs/MKSM.md`, write
@@ -326,7 +326,7 @@ Tasks 18, 20, 21 and 22 above are still open.
    beside the save). If the parsing can live in a header without Windows (as `src/text_pack.h`), write it with a
    standalone test in `tools/tests/` that matches `save_tool.py` on synthetic files; no change to the launcher's
    window code (it needs Windows).
-28. [ ] **Enemy sound effects missing: the sound unit's side (research, then a diagnostic).** The owner reports that
+28. [x] **(cloud run 2026-12-12, branch `cloud/2026-12-12-enemy-sfx`, `patches/0085`, `docs/research/2026-12-12-enemy-sfx.md`; needs a Windows run) Enemy sound effects missing: the sound unit's side (research, then a diagnostic).** The owner reports that
    some enemy and boss sound effects never play (Sub-Zero's ice ball), while the player's sounds, the music and the
    menus do (`docs/MKSM.md`, "2026-12-12 - Open: enemy sound effects missing"). Compare the sound unit
    (`ps2xIOP/src/emulator/core/iop_spu2.*` after the patches, 0040 and 0074) and the libsd answers (`imports/iop_libsd.*`,

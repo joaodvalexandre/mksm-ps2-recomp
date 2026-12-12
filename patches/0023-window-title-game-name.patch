@@ -44,8 +44,8 @@ index 93ca5d5..2c86f5d 100644
 +        tc.Run("the window title starts with the game's name when one is set", [](TestCase &t)
 +        {
 +            t.IsTrue(ps2_frame_counter::titleName().empty(), "no name is set by default");
-+            t.Equals(ps2_frame_counter::windowTitle("Mortal Kombat: Shaolin Monks", 1234u, 20.0),
-+                     std::string("Mortal Kombat: Shaolin Monks | frame 1234 | 20.0 fps"),
++            t.Equals(ps2_frame_counter::windowTitle("MKSM", 1234u, 20.0),
++                     std::string("MKSM | frame 1234 | 20.0 fps"),
 +                     "the title should show the name, the displayed frames and the frame rate");
 +        });
 +
