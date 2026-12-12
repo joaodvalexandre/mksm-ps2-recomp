@@ -8,8 +8,10 @@ the game. The rules in `AGENTS.md` apply; this file adds the cloud-specific ones
 ## Rules for a cloud run
 
 - Start from the latest `origin/vu1-native`; create a new branch `cloud/<YYYY-MM-DD>-<short-topic>` (add `-2`, `-3`
-  if the name exists) and do all the work there. Never commit to or merge into `vu1-native`, `master`,
-  `pal-restart`, `sound` or `archive/*`. Push only the new branch.
+  if the name exists) and do all the work there (a task may name another base branch, such as `hd-textures`: then
+  start from that one). Never commit to or merge into `vu1-native`, `hd-textures`, `master`, `pal-restart`, `sound`
+  or `archive/*`, and never push to the PS2Recomp fork (`joaodvalexandre/PS2Recomp`): its branch `wushi` is made on
+  Windows from `patches/`. Push only the new branch.
 - One task per run: the first task below that is not done and not blocked (or a task an earlier run left half done,
   per `docs/cloud-notes.md` on the latest `cloud/*` branch).
 - A change to PS2Recomp is a patch in `patches/` (next free number, `NNNN-topic.patch`), as small as possible,
@@ -223,7 +225,7 @@ names).
 
 18. [ ] **The game's full title out of the patches.** Some `patches/*.patch` still spell the game's full title in
    comments and in test strings (`0015`, `0016`, `0017`, `0019`, `0020`, `0021`, `0023` (the window title test),
-   `0024`, `0025`, `0027`, `0067` (the Discord text and its tests), `0071`); a case-insensitive `git grep` of the
+   `0024`, `0025`, `0027`, `0067` (the Discord text and its tests), `0071`, `0083`); a case-insensitive `git grep` of the
    title's words over `patches/` lists them. Replace it with "MKSM" (or "the game") in the added lines only, so that each patch still
    applies on the pinned tree and on the patches before it; for `0067` keep the runtime text the override module
    sets (`src/z_discord_presence.cpp` already says "Playing MKSM"). Regenerate each changed patch the way AGENTS.md
@@ -269,3 +271,58 @@ the PC Settings labels flicker (needs the game: not a cloud task), then the musi
    many font draws one frame queues (each label is nine draws). Write `docs/research/<date>-frontend-menu-review.md`
    (certain from the code / inferred) and fix only what is clearly wrong and cannot change what is drawn; mark the
    rest for a Windows run. This feeds the open flicker on Windows.
+
+Added on 2026-12-12. State: v0.1.0 and v0.1.1 are released (the launcher `WuShiLauncher.exe` and its package
+`WuShiRecomp-files.wspak`, `tools/make_release.py`); the update from v0.1.0 to v0.1.1 was checked by the owner. No new
+release until a big update. The PS2Recomp submodule now comes from the fork `joaodvalexandre/PS2Recomp` (same pinned
+commit; its branch `wushi` holds `patches/` as one commit each). Naming: the game is MKSM everywhere; the full title
+only in the repository description, the README's first paragraph and the topics (search engines). On Windows, in
+work: **HD textures** (`docs/QOL.md` section 1, plan in `docs/research/2026-12-11-hd-textures.md`), step 1 written as
+`patches/0084-texture-pack-names.patch` on the branch `hd-textures` (not on `vu1-native`): `gs_texture_hash.h` (PCSX2's
+texture names), the `PS2X_HD_PROBE` diagnostic and xxHash v0.8.3 through FetchContent; **it was never compiled**.
+Tasks 18, 20, 21 and 22 above are still open.
+
+23. [ ] **Build and test patch 0084 on Linux (base branch `hd-textures`).** Start from `origin/hd-textures`. Run
+   `scripts/linux-tests.sh` (it applies every patch in order, 0084 included; the runtime's CMake now fetches xxHash
+   from GitHub: if the cloud cannot reach it, clone it beside the others and pass `-DFETCHCONTENT_SOURCE_DIR_XXHASH`,
+   as the script does for raylib), build, fix what does not compile (in the patch, the smallest change) and run every
+   test; "texture names are made as PCSX2's replacement packs name them" must pass. Then review
+   `gs_texture_hash.h` against PCSX2's own source (master, `pcsx2/GS/Renderers/HW/GSTextureCache.cpp`:
+   `HashTextureLevel`, `HashCacheKey::Create`; `GSLocalMemory.h`: `GSOffset::BNHelper`; `GSClut.cpp`: `Write`,
+   `Read32`, `WriteCLUT_T32_I8_CSM1`, `ReadCLUT_T32_I8`): the block order, the TBW of T8/T4 (`m_bwPg`), the
+   smaller-than-a-block path, the T8 palette index swap and CSA, the name format. List every difference you find; fix
+   the clear ones with a test. The proof (names that match the owner's pack) needs the game: leave it for Windows.
+24. [ ] **The rest of PCSX2's texture names (base branch `hd-textures`, after 23).** In `gs_texture_hash.h`, each with
+   a test built from PCSX2's code (never a game texture): (a) CT16 and CT16S palettes in CSM1 (`GSClut::Expand16` with
+   TEXA, the CT16 CLUT layout) and CSM2 palettes (`WriteCLUT32_CSM2`, `WriteCLUT16_CSM2`: CBP with TEXCLUT's CBW,
+   COU, COV); (b) CT16, CT16S and CT24 textures (the TEXA bits 15-31 of the name, the expanded path for formats with
+   unused bits, `psm.fmsk`); (c) mipmap chains (PCSX2 appends the levels' hashes when mipmapping is used: when, and
+   with which TEX1/MIPTBP); (d) region names `-rWxH` (`SourceRegion`, the CLAMP region modes). Say for each which
+   PCSX2 setting changes the result (for example its mipmapping option), as the owner's pack was dumped with unknown
+   settings.
+25. [ ] **The pack index (base branch `hd-textures`, after 23; step 3 of the plan).** A header beside
+   `gs_texture_hash.h` that reads a replacement pack: the file names of a folder, recursively, and of a `.zip` (read
+   the zip's central directory with standard C++ only, no extraction), parsed with every name shape of PCSX2's
+   `GSTextureReplacements::ParseReplacementName` (the research note, section 1.1: palette and no palette, regions in
+   both encodings, `.png` and `.dds`, upper-case extensions; names that do not parse are counted, not fatal), into a
+   map from the name's fields to the file (and, for a zip, its entry). Tests with synthetic folders and a synthetic
+   zip written by the test (Python's `zipfile` layout, stored and deflated entries: only the names are read). Also
+   `tools/hd_pack.py` (standard library only): `stats <folder or zip>` (count per PSM, size, palette or not, names that
+   do not parse), with tests on synthetic names. Never add a pack or a texture to the repository.
+26. [ ] **The patches and upstream (research).** For each file of `patches/` (`0001` to the last), say whether it
+   suits upstream PS2Recomp as it is, needs cleanup first (MKSM-only names, `MKSM_*` variables, game addresses, debug
+   code), or is game-specific; group them (GS, VIF/VU, IOP and sound, threads and timing, host window and settings,
+   tools) and propose the order in which to offer them, smallest and safest first. Then check how far upstream's
+   `main` (`ran-j/PS2Recomp`) has moved past the pinned `e563698`: which patches still apply on `main` as they are, which
+   conflict and where (do not resolve them). Write `docs/research/<date>-patches-upstream.md`. Code changes: none.
+27. [ ] **The launcher's save manager (design, `docs/QOL.md` section 7).** The owner wants a page in the launcher to
+   manage the game's saves: the game keeps the saved games and also a second set of data (the options, the unlocks).
+   From `tools/save_tool.py` and its notes (the save file `BESLES-53524`: header, options, the 0xC84-byte block, nine
+   saved games), `launcher/src/` (the current saves page: backup and open folder) and `docs/MKSM.md`, write
+   `docs/research/<date>-save-manager.md`: what the save holds and where (certain from the code / inferred), what the
+   page would show (each saved game: character, level, progress, time; the options and unlocks), the actions (back up,
+   restore, delete one saved game, reset the unlocks or the options separately, import from a PCSX2 card through
+   `tools/mc_import.py`'s logic) and what each one must keep safe (the CRC, a backup before every write, never a file
+   beside the save). If the parsing can live in a header without Windows (as `src/text_pack.h`), write it with a
+   standalone test in `tools/tests/` that matches `save_tool.py` on synthetic files; no change to the launcher's
+   window code (it needs Windows).
