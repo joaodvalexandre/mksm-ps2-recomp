@@ -1,0 +1,628 @@
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 97e3f55..21d4e85 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -543,6 +543,20 @@ target_include_directories(ps2_runtime PUBLIC
+     ${CMAKE_CURRENT_SOURCE_DIR}/src/lib/Kernel
+ )
+ 
++# MKSM: XXH3, the hash PCSX2 names its texture replacement packs with (gs_texture_hash.h); header only.
++include(FetchContent)
++FetchContent_Declare(
++    xxhash
++    GIT_REPOSITORY "https://github.com/Cyan4973/xxHash.git"
++    GIT_TAG "v0.8.3"
++    GIT_SHALLOW TRUE
++)
++FetchContent_GetProperties(xxhash)
++if(NOT xxhash_POPULATED)
++    FetchContent_Populate(xxhash)
++endif()
++target_include_directories(ps2_runtime PUBLIC "${xxhash_SOURCE_DIR}")
++
+ target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
+ target_link_libraries(ps2EntryRunner
+     PRIVATE
+diff --git a/ps2xRuntime/include/runtime/gs/gs_texture_hash.h b/ps2xRuntime/include/runtime/gs/gs_texture_hash.h
+new file mode 100644
+index 0000000..f338089
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/gs/gs_texture_hash.h
+@@ -0,0 +1,194 @@
++#ifndef PS2_GS_TEXTURE_HASH_H
++#define PS2_GS_TEXTURE_HASH_H
++
++// MKSM: the names PCSX2 gives a GS texture in a texture replacement pack (GSTextureReplacements), computed from a copy
++// of GS memory: <texture hash>-<palette hash>-<bits> for palette textures, <texture hash>-<bits> for the others.
++// The texture hash is XXH3-64 over GS memory as PCSX2's HashTextureLevel reads it (GSTextureCache.cpp): the raw
++// 256-byte blocks of the texture in block-row order, or for a texture smaller than one block its texels unswizzled
++// (palette indices one byte each, CT32 colours four bytes). The palette hash is XXH3-64 over the 16 or 256 32-bit
++// entries of the loaded palette (GSClut::Read32), the bits are PSM, TW and TH (TEXA is only kept for the 16 and
++// 24-bit colour formats, which are not handled here). Handled: textures CT32, T8 and T4; palettes CT32 and CT24 in
++// CSM1. Regions (the -rWxH names), mipmap chains and the other formats are not.
++
++#include "runtime/gs/ps2_gs_psmct32.h"
++#include "runtime/gs/ps2_gs_psmt4.h"
++#include "runtime/gs/ps2_gs_psmt8.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <string>
++#include <vector>
++
++#define XXH_INLINE_ALL
++#include <xxhash.h>
++
++namespace GSTextureHash
++{
++    inline constexpr uint32_t kVramSize = 4u * 1024u * 1024u;
++    inline constexpr uint32_t kBlocks = kVramSize / 256u;
++
++    inline constexpr uint32_t PSM_CT32 = 0x00, PSM_CT24 = 0x01, PSM_T8 = 0x13, PSM_T4 = 0x14;
++
++    struct Tex0
++    {
++        uint32_t tbp0, tbw, psm, tw, th, cbp, cpsm, csm, csa, cld;
++        static Tex0 decode(uint64_t v)
++        {
++            return {uint32_t(v & 0x3fff), uint32_t((v >> 14) & 0x3f), uint32_t((v >> 20) & 0x3f),
++                    uint32_t((v >> 26) & 0xf), uint32_t((v >> 30) & 0xf), uint32_t((v >> 37) & 0x3fff),
++                    uint32_t((v >> 51) & 0xf), uint32_t((v >> 55) & 1), uint32_t((v >> 56) & 0x1f),
++                    uint32_t((v >> 61) & 7)};
++        }
++    };
++
++    // The block layout of a format, as PCSX2's GSSwizzleInfo: page and block sizes (log2, in texels) and the order of
++    // the 32 blocks of a page.
++    struct Layout
++    {
++        uint32_t pageShiftX, pageShiftY, blockShiftX, blockShiftY;
++        const uint8_t *blockTable; // [rows][columns], blocks
++        uint32_t columns, rows;
++    };
++
++    inline bool layoutOf(uint32_t psm, Layout &out)
++    {
++        switch (psm)
++        {
++        case PSM_CT32:
++        case PSM_CT24:
++            out = {6, 5, 3, 3, &GSPSMCT32::blockTable32[0][0], 8, 4};
++            return true;
++        case PSM_T8:
++            out = {7, 6, 4, 4, &GSPSMT8::blockTable8[0][0], 8, 4};
++            return true;
++        case PSM_T4:
++            out = {7, 7, 5, 4, &GSPSMT4::blockTable4[0][0], 4, 8};
++            return true;
++        }
++        return false;
++    }
++
++    // PCSX2's GSOffset::BNHelper(off, x, y).value(): the block holding texel (x, y). The buffer width counts pages of
++    // the format (TBW is in 64-texel units; for T8 and T4, whose pages are 128 wide, half of it).
++    inline uint32_t blockNumber(const Layout &l, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y)
++    {
++        const uint32_t bwPages = bw >> (l.pageShiftX - 6);
++        const uint32_t base = bp + ((y >> l.pageShiftY) * bwPages + (x >> l.pageShiftX)) * 32u;
++        const uint32_t bx = (x >> l.blockShiftX) & (l.columns - 1), by = (y >> l.blockShiftY) & (l.rows - 1);
++        return (base + l.blockTable[by * l.columns + bx]) % kBlocks;
++    }
++
++    // The byte offset of texel (x, y) of a CT32 buffer; for T8 the byte; for T4 the byte of its nibble (odd texels of
++    // the nibble order in the high half).
++    inline uint32_t addressCT32(const Layout &l, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y)
++    {
++        return blockNumber(l, bp, bw, x, y) * 256u + uint32_t(GSPSMCT32::columnTable32[y & 7][x & 7]) * 4u;
++    }
++
++    inline uint8_t readIndex(const uint8_t *vram, const Layout &l, const Tex0 &t, uint32_t x, uint32_t y)
++    {
++        const uint32_t block = blockNumber(l, t.tbp0, t.tbw, x, y) * 256u;
++        if (t.psm == PSM_T8)
++            return vram[block + GSPSMT8::columnTable8[y & 15][x & 15]];
++        const uint32_t nibble = GSPSMT4::columnTable4[y & 15][x & 31];
++        const uint8_t byte = vram[block + nibble / 2];
++        return (nibble & 1) ? uint8_t(byte >> 4) : uint8_t(byte & 15);
++    }
++
++    inline bool isPalette(uint32_t psm) { return psm == PSM_T8 || psm == PSM_T4; }
++    inline bool handled(uint32_t psm) { return psm == PSM_CT32 || isPalette(psm); }
++
++    // The texture hash of the whole texture (no region, base level only).
++    inline uint64_t textureHash(const uint8_t *vram, const Tex0 &t)
++    {
++        Layout l{};
++        if (!handled(t.psm) || !layoutOf(t.psm, l))
++            return 0;
++        const uint32_t tw = 1u << t.tw, th = 1u << t.th;
++        const uint32_t bsx = 1u << l.blockShiftX, bsy = 1u << l.blockShiftY;
++        XXH3_state_t state;
++        XXH3_64bits_reset(&state);
++        if (tw < bsx || th < bsy)
++        {
++            // Smaller than a block: the texels, row by row (PCSX2 skips the padding, which can hold anything).
++            std::vector<uint8_t> row(size_t(tw) * (isPalette(t.psm) ? 1 : 4));
++            for (uint32_t y = 0; y < th; ++y)
++            {
++                for (uint32_t x = 0; x < tw; ++x)
++                {
++                    if (isPalette(t.psm))
++                        row[x] = readIndex(vram, l, t, x, y);
++                    else
++                        std::copy_n(vram + addressCT32(l, t.tbp0, t.tbw, x, y), 4, row.data() + x * 4);
++                }
++                XXH3_64bits_update(&state, row.data(), row.size());
++            }
++        }
++        else
++        {
++            const uint32_t right = tw >> l.blockShiftX, bottom = th >> l.blockShiftY;
++            for (uint32_t by = 0; by < bottom; ++by)
++                for (uint32_t bx = 0; bx < right; ++bx)
++                    XXH3_64bits_update(&state, vram + blockNumber(l, t.tbp0, t.tbw, bx << l.blockShiftX,
++                                                                  by << l.blockShiftY) * 256u, 256);
++        }
++        return XXH3_64bits_digest(&state);
++    }
++
++    // The palette as GSClut::Read32 makes it for a CT32/CT24 palette in CSM1, loaded from `clut` (the TEX0 that loaded
++    // it: CBP) and read with the texture's TEX0 (PSM, CSA). T8: 256 entries stored as a 16x16 CT32 picture with bits 3
++    // and 4 of the index swapped; a CSA above 0 moves the 16-entry groups, the last group repeating. T4: 16 entries, an
++    // 8x2 picture. Returns false for the other palette formats.
++    inline bool palette(const uint8_t *vram, const Tex0 &clut, const Tex0 &t, std::vector<uint32_t> &out)
++    {
++        if ((clut.cpsm != PSM_CT32 && clut.cpsm != PSM_CT24) || clut.csm != 0 || !isPalette(t.psm))
++            return false;
++        Layout l{};
++        layoutOf(PSM_CT32, l);
++        auto entry = [&](uint32_t x, uint32_t y) {
++            const uint8_t *p = vram + addressCT32(l, clut.cbp, 1, x, y);
++            return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
++        };
++        if (t.psm == PSM_T4)
++        {
++            out.resize(16);
++            for (uint32_t i = 0; i < 16; ++i)
++                out[i] = entry(i & 7, i >> 3);
++            return true;
++        }
++        out.resize(256);
++        const uint32_t csa = t.csa & 15;
++        for (uint32_t j = 0; j < 256; ++j)
++        {
++            const uint32_t i = std::min(j / 16 + csa, 15u) * 16 + (j & 15);
++            const uint32_t p = (i & 0xE7u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
++            out[j] = entry(p & 15, p >> 4);
++        }
++        return true;
++    }
++
++    inline uint64_t paletteHash(const std::vector<uint32_t> &entries)
++    {
++        return XXH3_64bits(entries.data(), entries.size() * sizeof(uint32_t));
++    }
++
++    inline uint32_t bits(const Tex0 &t)
++    {
++        return t.psm | (t.tw << 6) | (t.th << 10);
++    }
++
++    // The file name without its extension, as PCSX2's GetTextureFilename writes it.
++    inline std::string name(uint64_t texture, uint64_t clut, uint32_t textureBits, bool withPalette)
++    {
++        char text[64];
++        if (withPalette)
++            std::snprintf(text, sizeof text, "%llx-%llx-%08x", (unsigned long long)texture, (unsigned long long)clut,
++                          textureBits);
++        else
++            std::snprintf(text, sizeof text, "%llx-%08x", (unsigned long long)texture, textureBits);
++        return text;
++    }
++}
++
++#endif
+diff --git a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+index 3aeb5f8..02b18d6 100644
+--- a/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_parallel_backend.cpp
+@@ -1,6 +1,7 @@
+ #include "runtime/gs/gs_parallel_backend.h"
+ #include "runtime/gs/gs_frontend.h"
+ #include "runtime/gs/ps2_gs_memory.h"
++#include "runtime/gs/gs_texture_hash.h"
+ #include "runtime/ps2_memory.h"
+ #include "ps2_log.h"
+ #include "context.hpp"
+@@ -16,6 +17,10 @@
+ #include <mutex>
+ #include <stdexcept>
+ #include <cstdio>
++#include <chrono>
++#include <filesystem>
++#include <unordered_map>
++#include <unordered_set>
+ 
+ #ifdef _WIN32
+ #ifndef NOMINMAX
+@@ -219,6 +224,122 @@ namespace
+         }
+     };
+ 
++    // MKSM: diagnostic (PS2X_HD_PROBE=<folder of a PCSX2 replacement pack>): names every texture the game selects
++    // (TEX0) as PCSX2 would (gs_texture_hash.h) and counts how many of them the pack has, to prove the hashing before
++    // any texture is replaced. Reads GS memory back after each upload (slow). Tagged [mksm-hd].
++    struct TextureProbe
++    {
++        bool enabled = false;
++        std::unordered_set<std::string> names;     // the pack's names, without extension
++        std::unordered_set<std::string> textures;  // their texture hash field
++        std::vector<uint8_t> vram;
++        bool vramDirty = true;
++        uint64_t generation = 0;
++        uint64_t clutSource = 0;                   // the last TEX0 that loaded a palette (CLD)
++        std::vector<uint64_t> pending;
++        std::unordered_set<uint64_t> seenKeys;
++        std::unordered_set<std::string> seenNames;
++        uint64_t full = 0, textureOnly = 0, none = 0, unhandled = 0, unhandledPalette = 0;
++        std::chrono::steady_clock::time_point lastReport = std::chrono::steady_clock::now();
++
++        void open()
++        {
++            const char *folder = std::getenv("PS2X_HD_PROBE");
++            if (!folder || !*folder)
++                return;
++            std::error_code ec;
++            for (auto it = std::filesystem::recursive_directory_iterator(folder, ec);
++                 !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
++            {
++                if (!it->is_regular_file())
++                    continue;
++                const std::string stem = it->path().stem().string();
++                names.insert(stem);
++                textures.insert(stem.substr(0, stem.find('-')));
++            }
++            enabled = true;
++            std::printf("[mksm-hd] probe: %zu names in %s\n", names.size(), folder);
++        }
++
++        void tex0(uint64_t value)
++        {
++            if ((value >> 61) & 7) // CLD: this TEX0 loads the palette
++                clutSource = value;
++            pending.push_back(value);
++        }
++
++        template <typename Gs>
++        void process(Gs &gs)
++        {
++            if (pending.empty())
++                return;
++            for (uint64_t value : pending)
++            {
++                using namespace GSTextureHash;
++                const Tex0 t = Tex0::decode(value);
++                const Tex0 clut = Tex0::decode(((value >> 61) & 7) ? value : clutSource);
++                if (vramDirty)
++                {
++                    const auto *mapped = static_cast<const uint8_t *>(gs.map_vram_read(0, kVramSize));
++                    vram.assign(mapped, mapped + kVramSize);
++                    vramDirty = false;
++                    ++generation;
++                }
++                const uint64_t keyParts[3] = {value & ~(7ull << 61), isPalette(t.psm) ? clutSource & 0x00FFFFE000000000ull : 0,
++                                              generation};
++                if (!seenKeys.insert(XXH3_64bits(keyParts, sizeof keyParts)).second)
++                    continue;
++                if (!handled(t.psm))
++                {
++                    ++unhandled;
++                    continue;
++                }
++                uint64_t clutHash = 0;
++                if (isPalette(t.psm))
++                {
++                    std::vector<uint32_t> entries;
++                    if (!palette(vram.data(), clut, t, entries))
++                    {
++                        ++unhandledPalette;
++                        continue;
++                    }
++                    clutHash = paletteHash(entries);
++                }
++                const uint64_t textureHashValue = textureHash(vram.data(), t);
++                const std::string n = name(textureHashValue, clutHash, bits(t), isPalette(t.psm));
++                if (!seenNames.insert(n).second)
++                    continue;
++                char textureField[24];
++                std::snprintf(textureField, sizeof textureField, "%llx", (unsigned long long)textureHashValue);
++                if (names.count(n))
++                {
++                    if (++full <= 20)
++                        std::printf("[mksm-hd] match %s (tbp %u tbw %u psm %02x)\n", n.c_str(), t.tbp0, t.tbw, t.psm);
++                }
++                else if (textures.count(textureField))
++                {
++                    if (++textureOnly <= 20)
++                        std::printf("[mksm-hd] texture only %s (cbp %u cpsm %u csm %u csa %u)\n", n.c_str(), clut.cbp,
++                                    clut.cpsm, clut.csm, t.csa);
++                }
++                else if (++none <= 10)
++                    std::printf("[mksm-hd] no match %s (tbp %u tbw %u psm %02x %ux%u)\n", n.c_str(), t.tbp0, t.tbw,
++                                t.psm, 1u << t.tw, 1u << t.th);
++            }
++            pending.clear();
++            const auto now = std::chrono::steady_clock::now();
++            if (now - lastReport >= std::chrono::seconds(10))
++            {
++                lastReport = now;
++                std::printf("[mksm-hd] names %zu: full %llu, texture only %llu, none %llu; not handled %llu textures, "
++                            "%llu palettes\n", seenNames.size(), (unsigned long long)full,
++                            (unsigned long long)textureOnly, (unsigned long long)none, (unsigned long long)unhandled,
++                            (unsigned long long)unhandledPalette);
++                std::fflush(stdout);
++            }
++        }
++    };
++
+     class ParallelBackend final : public GSRasterBackend, private ParallelGS::SignalInterface
+     {
+         // All GSInterface/Device entry points are serialized, including presentation.
+@@ -256,6 +377,7 @@ namespace
+         std::array<uint8_t, 16> fifoTail{};
+         size_t fifoOffset = 16;
+         mutable uint64_t readbacks = 0;
++        TextureProbe probe; // MKSM: diagnostic (PS2X_HD_PROBE)
+ 
+         void observeRegister(uint8_t addr, uint64_t value)
+         {
+@@ -280,11 +402,19 @@ namespace
+ 
+             if (addr == GS_REG_HWREG)
+                 observeImage(8);
++            if (probe.enabled)
++            {
++                if (addr == 0x06 || addr == 0x07) // TEX0_1, TEX0_2
++                    probe.tex0(value);
++                if (addr == GS_REG_TRXDIR)
++                    probe.vramDirty = true;
++            }
+         }
+         void observeImage(size_t bytes)
+         {
+             if (transfer.direction != 0)
+                 return;
++            probe.vramDirty = true;
+             uploadedBytes = std::min(transferBytes, uploadedBytes + bytes);
+             transfer.copiedPixels = std::min<size_t>(transfer.totalPixels, uploadedBytes * 8 / bitsPerPixel(unsigned(bitblt >> 56)));
+             auto width = uint32_t(trxreg & 0xfff);
+@@ -324,6 +454,14 @@ namespace
+                     if (state.tag.FLG == 0 && ((descriptors >> (state.reg * 4)) & 15) == 14)
+                         observeRegister(uint8_t(word(data + offset + 8) & 127), word(data + offset));
+                     unsigned count = state.tag.FLG == 0 ? 1 : 2;
++                    for (unsigned half = 0; probe.enabled && half < count; ++half)
++                    {
++                        // MKSM: TEX0 given by a PACKED or REGLIST descriptor (diagnostic, PS2X_HD_PROBE)
++                        const unsigned r = (state.reg + half) % nreg;
++                        const unsigned desc = unsigned(descriptors >> (r * 4)) & 15;
++                        if ((desc == 6 || desc == 7) && (state.tag.FLG == 1 || half == 0))
++                            probe.tex0(word(data + offset + half * 8));
++                    }
+                     while (count-- && state.loop < state.tag.NLOOP)
+                         if (++state.reg == nreg)
+                         {
+@@ -393,6 +531,7 @@ namespace
+             debug.disable_sampler_feedback = true;
+             gs.set_debug_mode(debug);
+             gs.set_signal_interface(this);
++            probe.open();
+         }
+ 
+         ~ParallelBackend() override
+@@ -442,6 +581,8 @@ namespace
+                 return;
+             observeGIF(path, data, size);
+             gs.gif_transfer(path, data, size);
++            if (probe.enabled)
++                probe.process(gs);
+         }
+ 
+         void WriteRegisterRaw(uint8_t addr, uint64_t value) override
+@@ -470,6 +611,8 @@ namespace
+                 return;
+             }
+             gs.write_register(static_cast<ParallelGS::RegisterAddr>(addr), value);
++            if (probe.enabled)
++                probe.process(gs);
+         }
+ 
+         void Submit(const GSPrimitiveBatch &) override
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+index be9a4b3..bf1c192 100644
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -10,6 +10,7 @@
+ #include "runtime/gs/ps2_gs_psmct32.h"
+ #include "runtime/gs/ps2_gs_psmt4.h"
+ #include "runtime/gs/ps2_gs_psmt8.h"
++#include "runtime/gs/gs_texture_hash.h"
+ #include "Stubs/Helpers/Support.h"
+ #include "Stubs/GS.h"
+ #include "ps2_host_aspect.h"
+@@ -4579,6 +4580,57 @@ void register_ps2_gs_tests()
+         // field half a line lower in its own vertices; shown one after the other, the picture moved a line every frame.
+         // MKSM: a 2x field of paraLLEl-GS's field-aware scanout keeps its own rows (the even ones), which the weave
+         // then interleaves as at 1x: the woven high-resolution picture (PS2X_GS_RESOLUTION=2).
++        tc.Run("texture names are made as PCSX2's replacement packs name them", [](TestCase &t)
++        {
++            using namespace GSTextureHash;
++            std::vector<uint8_t> vram(kVramSize);
++            for (size_t i = 0; i < vram.size(); ++i)
++                vram[i] = uint8_t((i * 2654435761u) >> 13);
++
++            // The block order and the texel addresses agree with the runtime's swizzle helpers.
++            Layout l32{}, l8{}, l4{};
++            t.IsTrue(layoutOf(PSM_CT32, l32) && layoutOf(PSM_T8, l8) && layoutOf(PSM_T4, l4), "layouts");
++            for (uint32_t y = 0; y < 96; y += 3)
++                for (uint32_t x = 0; x < 200; x += 5)
++                {
++                    t.Equals(addressCT32(l32, 64, 4, x, y), GSPSMCT32::addrPSMCT32(64, 4, x, y), "CT32 address");
++                    const Tex0 t8{96, 4, PSM_T8, 8, 7, 0, 0, 0, 0, 0};
++                    t.Equals(uint32_t(readIndex(vram.data(), l8, t8, x, y)),
++                             uint32_t(vram[GSPSMT8::addrPSMT8(96, 4, x, y)]), "T8 index");
++                    const Tex0 t4{128, 4, PSM_T4, 8, 8, 0, 0, 0, 0, 0};
++                    const uint32_t nibble = GSPSMT4::addrPSMT4(128, 4, x, y);
++                    t.Equals(uint32_t(readIndex(vram.data(), l4, t4, x, y)),
++                             uint32_t((vram[nibble / 2] >> ((nibble & 1) * 4)) & 15), "T4 index");
++                }
++
++            // A T8 texture of whole blocks hashes its 256-byte blocks in block-row order.
++            const Tex0 tex = Tex0::decode((uint64_t(PSM_T8) << 20) | (uint64_t(2) << 14) | 32 |
++                                          (uint64_t(6) << 26) | (uint64_t(6) << 30));
++            std::vector<uint8_t> blocks;
++            for (uint32_t by = 0; by < 4; ++by)
++                for (uint32_t bx = 0; bx < 4; ++bx)
++                {
++                    const uint32_t at = GSPSMT8::addrPSMT8(32, 2, bx * 16, by * 16) & ~255u;
++                    blocks.insert(blocks.end(), vram.begin() + at, vram.begin() + at + 256);
++                }
++            t.Equals(textureHash(vram.data(), tex), XXH3_64bits(blocks.data(), blocks.size()), "T8 block hash");
++
++            // A T8 palette in CSM1: entry i is stored at the picture position with bits 3 and 4 swapped.
++            const Tex0 clut = Tex0::decode(uint64_t(PSM_T8) << 20 | uint64_t(500) << 37 | uint64_t(1) << 61);
++            for (uint32_t p = 0; p < 256; ++p)
++                std::memcpy(vram.data() + GSPSMCT32::addrPSMCT32(500, 1, p & 15, p >> 4), &p, 4);
++            std::vector<uint32_t> entries;
++            t.IsTrue(palette(vram.data(), clut, clut, entries) && entries.size() == 256, "T8 palette");
++            t.Equals(entries[8], 16u, "entry 8 is stored at 16");
++            t.Equals(entries[16], 8u, "entry 16 is stored at 8");
++            t.Equals(entries[0x4A], 0x52u, "entry 0x4A is stored at 0x52");
++
++            t.Equals(name(0x09f11a50d23392b3ull, 0, 0x2a80, false), std::string("9f11a50d23392b3-00002a80"),
++                     "name without palette");
++            t.Equals(name(0x1057799f073a653bull, 0x81654b014d87c68aull, 0x2653, true),
++                     std::string("1057799f073a653b-81654b014d87c68a-00002653"), "name with palette");
++        });
++
+         tc.Run("a 2x field keeps its own rows and the fields are woven as at 1x", [](TestCase &t)
+         {
+             const auto field = [](std::initializer_list<uint8_t> rows)
+@@ -4714,8 +4766,8 @@ void register_ps2_gs_tests()
+         // MKSM: the window is paced by raylib's timer unless a game override paces it to the game's vertical blank.
+         tc.Run("the window keeps its own pacing unless an override paces it to the game", [](TestCase &t)
+         {
+-            t.IsFalse(ps2HostPaceToGame().load(), "the timer by default");
+-            t.Equals(ps2HostFrameCap().load(), 60, "raylib's 60 Hz cap by default");
++            t.IsFalse(ps2HostPaceToGame().load(), "the timer by default");
++            t.Equals(ps2HostFrameCap().load(), 60, "raylib's 60 Hz cap by default");
+             t.IsFalse(ps2HostVsync().load(), "no vertical sync by default");
+             t.IsTrue(kPs2HostPaceTimeout > 0.0 && kPs2HostPaceTimeout < 0.1, "a stalled game never freezes the window for long");
+         });
+@@ -5537,56 +5589,56 @@ void register_ps2_gs_tests()
+                      "the packets should run in order");
+         });
+ 
+-        tc.Run("picture settings reach the raster backend, also through the threaded GS backend", [](TestCase &t)
+-        {
+-            // MKSM: a settings menu changes super-sampling and the progressive scanout while the game runs
+-            struct PictureBackend final : GSRasterBackend
+-            {
+-                uint32_t samples = 0u;
+-                bool progressive = false;
+-                int calls = 0;
+-                void Initialize(uint8_t *, uint32_t) override {}
+-                void Reset() override {}
+-                void Submit(const GSPrimitiveBatch &) override {}
+-                void LoadClut(const GSTex0Reg &, const GSTexClutReg &) override {}
+-                void BeginTransfer(const GSTransferCommand &) override {}
+-                void UploadImage(const uint8_t *, uint32_t) override {}
+-                void Flush() override {}
+-                void TextureFlush() override {}
+-                void Sync(GSSyncReason) override {}
+-                PresentationFrame Present(const GSPresentationRequest &) override { return {}; }
+-                bool ClearFramebuffer(const GSContext &, uint32_t) override { return true; }
+-                uint32_t ConsumeLocalToHostBytes(uint8_t *, uint32_t) override { return 0u; }
+-                uint32_t ReadVram(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) const override { return 0u; }
+-                void WriteVram(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) override {}
+-                void SnapshotVram(std::vector<uint8_t> &out) const override { out.assign(4u * 1024u * 1024u, 0u); }
+-                GSTransferSnapshot GetTransferSnapshot() const override { return {}; }
+-                void SetPictureSettings(uint32_t s, bool p) override
+-                {
+-                    samples = s;
+-                    progressive = p;
+-                    ++calls;
+-                }
+-            };
+-            std::vector<uint8_t> vram(4u * 1024u * 1024u, 0u);
+-            GSRegisters priv{};
+-            GS gs;
+-            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &priv);
+-            auto backend = std::make_unique<PictureBackend>();
+-            PictureBackend &direct = *backend;
+-            gs.setRasterBackend(std::move(backend));
+-            gs.setPictureSettings(4u, true);
+-            t.IsTrue(direct.calls == 1 && direct.samples == 4u && direct.progressive,
+-                     "the GS should hand the settings to its backend");
+-
+-            auto inner = std::make_unique<PictureBackend>();
+-            PictureBackend &wrapped = *inner;
+-            auto threaded = CreateThreadedGSBackend(std::move(inner), 4096u);
+-            threaded->SetPictureSettings(16u, false);
+-            t.IsTrue(wrapped.calls == 1 && wrapped.samples == 16u && !wrapped.progressive,
+-                     "the threaded GS backend should hand them to the backend it wraps");
+-        });
+-
++        tc.Run("picture settings reach the raster backend, also through the threaded GS backend", [](TestCase &t)
++        {
++            // MKSM: a settings menu changes super-sampling and the progressive scanout while the game runs
++            struct PictureBackend final : GSRasterBackend
++            {
++                uint32_t samples = 0u;
++                bool progressive = false;
++                int calls = 0;
++                void Initialize(uint8_t *, uint32_t) override {}
++                void Reset() override {}
++                void Submit(const GSPrimitiveBatch &) override {}
++                void LoadClut(const GSTex0Reg &, const GSTexClutReg &) override {}
++                void BeginTransfer(const GSTransferCommand &) override {}
++                void UploadImage(const uint8_t *, uint32_t) override {}
++                void Flush() override {}
++                void TextureFlush() override {}
++                void Sync(GSSyncReason) override {}
++                PresentationFrame Present(const GSPresentationRequest &) override { return {}; }
++                bool ClearFramebuffer(const GSContext &, uint32_t) override { return true; }
++                uint32_t ConsumeLocalToHostBytes(uint8_t *, uint32_t) override { return 0u; }
++                uint32_t ReadVram(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) const override { return 0u; }
++                void WriteVram(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) override {}
++                void SnapshotVram(std::vector<uint8_t> &out) const override { out.assign(4u * 1024u * 1024u, 0u); }
++                GSTransferSnapshot GetTransferSnapshot() const override { return {}; }
++                void SetPictureSettings(uint32_t s, bool p) override
++                {
++                    samples = s;
++                    progressive = p;
++                    ++calls;
++                }
++            };
++            std::vector<uint8_t> vram(4u * 1024u * 1024u, 0u);
++            GSRegisters priv{};
++            GS gs;
++            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &priv);
++            auto backend = std::make_unique<PictureBackend>();
++            PictureBackend &direct = *backend;
++            gs.setRasterBackend(std::move(backend));
++            gs.setPictureSettings(4u, true);
++            t.IsTrue(direct.calls == 1 && direct.samples == 4u && direct.progressive,
++                     "the GS should hand the settings to its backend");
++
++            auto inner = std::make_unique<PictureBackend>();
++            PictureBackend &wrapped = *inner;
++            auto threaded = CreateThreadedGSBackend(std::move(inner), 4096u);
++            threaded->SetPictureSettings(16u, false);
++            t.IsTrue(wrapped.calls == 1 && wrapped.samples == 16u && !wrapped.progressive,
++                     "the threaded GS backend should hand them to the backend it wraps");
++        });
++
+         tc.Run("the threaded GS backend runs a packet too large for its ring itself, after the ones before it",
+                [](TestCase &t)
+         {

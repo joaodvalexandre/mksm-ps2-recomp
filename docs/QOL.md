@@ -34,7 +34,7 @@ keeps the choices; the environment variables stay as overrides for testing.
   is fixed).
 - [ ] **Quality** - part. Super-sampling (`PS2X_GS_SSAA` 1/2/4/8/16), the window filter (`MKSM_FILTER`); the weave
   is always on (the user, 2026-12-11). Anisotropic filtering: new (paraLLEl-GS samples like the GS; would need a change there).
-- [ ] **HD textures on/off** - new. PCSX2-format replacement packs (`Packs/replacements`, never committed): hash the
+- [ ] **HD textures on/off** - part (2026-12-12: step 1 of 8, the PCSX2 name probe, `patches/0084`, built and unit-tested, not yet run in the game; `docs/MKSM.md`). PCSX2-format replacement packs (`Packs/replacements`, never committed): hash the
   textures as PCSX2 does and substitute at upload in the GS backend. Decided 2026-12-10 (the user): a toggle Classic /
   HD, not HD only; the game detects a pack placed in the project (the pack's zip, or its folder) and only then enables
   the toggle (HD by default when found; greyed out, Classic, without one). Downloading a pack is offered by the launcher
@@ -217,10 +217,8 @@ the host: `patches/0079`), removed when the section is done. The window title is
 - [ ] **Discord Rich Presence** - new, in two steps. Talks to the local Discord client over its IPC pipe (no network
   of its own, nothing happens when Discord is not running), from a host thread, never from the game thread. Needs a
   Discord application (its ID, name and icon come from the Discord developer portal).
-  - [ ] **First, simple:** "Playing MKSM" with the game's icon and the time played, set once
-    at start.
-  - [ ] **Later, detailed:** the area and room being played (the room manager at 0x5E32C0 holds the current map; the
-    room table at 0x4E1260 has its name, as Map Select shows it), the fighter, the mode (Story, Ko-op, Versus,
+  - [ ] **First, simple:** "Playing Mortal Kombat: Shaolin Monks" with the game's icon and the time played, set once at start.
+  - [ ] **Later, detailed:** the area and room being played (the room manager at 0x5E32C0 holds the current map; the room table at 0x4E1260 has its name, as Map Select shows it), the fighter, the mode (Story, Ko-op, Versus,
     Survival); updated a few times a minute at most; a switch in the settings menu.
 - [x] ~~**Launcher with "Add to Steam"**~~ (added 2026-12-09, the user's request) - done (2026-12-11): the launcher's
   Steam page adds "Mortal Kombat: Shaolin Monks" to the signed-in account with pictures made from the HD pack,

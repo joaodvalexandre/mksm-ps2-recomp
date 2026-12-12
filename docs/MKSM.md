@@ -2496,3 +2496,29 @@ on 2026-12-11, so the pinned commit `e563698` is the same). The fork's branch `w
 of `patches/`, one commit each, in name order (`MKSM patch NNNN: topic`); its 99 changed files were compared with the
 build's patched submodule and are identical. The build still applies `patches/` on the pinned commit: the branch is
 for sending the patches upstream and for reusing the runtime in other recomps, refreshed after a patch changes.
+
+## 2026-12-12 - HD textures, step 1: PCSX2 pack names (probe)
+
+Plan: `docs/research/2026-12-11-hd-textures.md` (eight steps; this is step 1, the probe). `patches/0084` adds
+`ps2xRuntime/include/runtime/gs/gs_texture_hash.h`: the name PCSX2 gives a texture in a replacement pack, from a copy
+of GS memory, written from PCSX2's own code (master `cf68d51`: `HashTextureLevel`, `HashCacheKey::Create`,
+`GSOffset::BNHelper`, `GSClut::Read32`, `WriteCLUT_T32_I8_CSM1`):
+
+- texture hash: XXH3-64 (xxHash v0.8.3, fetched by CMake, header only) over the texture's 256-byte GS blocks in
+  block-row order (PCSX2's block numbering: page width in pages of the format, so TBW/2 for T8 and T4), or for a texture
+  smaller than one block its texels unswizzled row by row (indices one byte each, CT32 four bytes);
+- palette hash: XXH3-64 over the 16 or 256 32-bit entries; CT32/CT24 palettes in CSM1 only (T8: the 16x16 picture with
+  bits 3 and 4 of the index swapped, CSA moving the 16-entry groups; T4: the 8x2 picture);
+- bits: PSM | TW << 6 | TH << 10; names `%llx-%llx-%08x` (palette) or `%llx-%08x`.
+- Not handled yet: regions (`-rWxH`, one file of the pack), mipmap chains, CT16 palettes, CT16/CT24 textures.
+
+Diagnostic `PS2X_HD_PROBE=<pack folder>` (GPU backend only, `[mksm-hd]`): every TEX0 the game writes (A+D, PACKED
+and REGLIST descriptors) is named from a read-back of GS memory (one read-back after each upload: slow, announce
+the run) and looked up in the pack's file names: `match`, `texture only` (the texture hash is in the pack but not
+with this palette: a palette mistake) or `no match`; counts every 10 s.
+
+Verified: the unit test "texture names are made as PCSX2's replacement packs name them" (texel addresses against the
+runtime's swizzle helpers, the block-order hash, the palette index swap, the name format). **Not run in the game
+yet**: next step, run the probe on the title screen, the character select and a level (the pad script of AGENTS.md
+with `MKSM_SKIP_MOVIES=1 MKSM_BOOT_MESSAGES=1`, the save backed up first) and read the share of full matches
+(pass: a few hundred in a level, none false).
