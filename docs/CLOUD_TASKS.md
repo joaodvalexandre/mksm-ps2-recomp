@@ -315,7 +315,7 @@ Tasks 18, 20, 21 and 22 above are still open.
    tools) and propose the order in which to offer them, smallest and safest first. Then check how far upstream's
    `main` (`ran-j/PS2Recomp`) has moved past the pinned `e563698`: which patches still apply on `main` as they are, which
    conflict and where (do not resolve them). Write `docs/research/<date>-patches-upstream.md`. Code changes: none.
-27. [ ] **The launcher's save manager (design, `docs/QOL.md` section 7).** The owner wants a page in the launcher to
+27. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-save-manager`: `docs/research/2026-12-12-save-manager.md`, `saves::copySlot`, `save_tool.py` `copy-slot`/`parts`/`diff`; the unlocks' place still unknown, a Windows probe is written) The launcher's save manager (design, `docs/QOL.md` section 7).** The owner wants a page in the launcher to
    manage the game's saves: the game keeps the saved games and also a second set of data (the options, the unlocks).
    From `tools/save_tool.py` and its notes (the save file `BESLES-53524`: header, options, the 0xC84-byte block, nine
    saved games), `launcher/src/` (the current saves page: backup and open folder) and `docs/MKSM.md`, write

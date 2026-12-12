@@ -146,6 +146,56 @@ class SaveToolTest(unittest.TestCase):
     def test_info_ok(self):
         self.assertEqual(st.main(["info", self.path]), 0)
 
+    def test_copy_slot_within_one_save(self):
+        self.assertEqual(st.main(["copy-slot", self.path, "2", self.path, "5"]), 0)
+        with open(self.path, "rb") as f:
+            new = bytearray(f.read())
+        a, b = st.slot_range(1), st.slot_range(4)
+        self.assertEqual(new[a[0]:a[1]], new[b[0]:b[1]])
+        self.assertTrue(st.slot_used(new, 4))
+        self.assertEqual(st.stored_crc(new), st.crc_of(bytes(new[4:])))
+        self.assertEqual(st.main(["verify", self.path]), 0)
+        self.assertEqual(len(self.backups()), 1)
+
+    def test_copy_slot_between_saves_keeps_the_rest(self):
+        other = os.path.join(self.dir.name, "other")
+        blank = make_save(used=())
+        with open(other, "wb") as f:
+            f.write(blank)
+        self.assertEqual(st.main(["copy-slot", self.path, "1", other, "9"]), 0)
+        with open(other, "rb") as f:
+            new = bytearray(f.read())
+        self.assertTrue(st.slot_used(new, 8))
+        d0, d1 = st.slot_range(8)
+        self.assertEqual(new[:d0][4:], blank[:d0][4:])
+        self.assertEqual(new[d1:], blank[d1:])
+        self.assertEqual(st.main(["verify", other]), 0)
+
+    def test_copy_slot_refuses_an_unused_source(self):
+        self.assertEqual(st.main(["copy-slot", self.path, "4", self.path, "5"]), 1)
+        self.assertEqual(st.main(["copy-slot", self.path, "1", self.path, "10"]), 1)
+        self.assertEqual(self.backups(), [])
+
+    def test_parts_cover_the_file(self):
+        self.assertEqual(st.PARTS[0][1], 0)
+        self.assertEqual(st.PARTS[-1][2], st.FILE_SIZE)
+        for (_, _, end), (_, start, _) in zip(st.PARTS, st.PARTS[1:]):
+            self.assertEqual(end, start)
+        self.assertEqual(st.main(["parts", self.path]), 0)
+
+    def test_diff_names_the_part(self):
+        other = os.path.join(self.dir.name, "other")
+        changed = bytearray(self.data)
+        changed[0x48] ^= 0xFF
+        changed[0x700] ^= 0xFF
+        changed[st.SLOTS_OFFSET + st.SLOT_SIZE + 0x10] ^= 1
+        with open(other, "wb") as f:
+            f.write(changed)
+        self.assertEqual(st.part_of(0x48), "options")
+        self.assertEqual(st.part_of(0x700), "world")
+        self.assertEqual(st.part_of(st.SLOTS_OFFSET + st.SLOT_SIZE + 0x10), "slot 2 +0x10")
+        self.assertEqual(st.main(["diff", self.path, other]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
