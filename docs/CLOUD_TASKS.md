@@ -292,7 +292,7 @@ Tasks 18, 20, 21 and 22 above are still open.
    `Read32`, `WriteCLUT_T32_I8_CSM1`, `ReadCLUT_T32_I8`): the block order, the TBW of T8/T4 (`m_bwPg`), the
    smaller-than-a-block path, the T8 palette index swap and CSA, the name format. List every difference you find; fix
    the clear ones with a test. The proof (names that match the owner's pack) needs the game: leave it for Windows.
-24. [ ] **The rest of PCSX2's texture names (base branch `hd-textures`, after 23).** In `gs_texture_hash.h`, each with
+24. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-texture-names-2`, built on task 23's branch: `docs/research/2026-12-12-texture-names-more.md`, patch 0084 extended, tests pass on Linux; unproven on the game) The rest of PCSX2's texture names (base branch `hd-textures`, after 23).** In `gs_texture_hash.h`, each with
    a test built from PCSX2's code (never a game texture): (a) CT16 and CT16S palettes in CSM1 (`GSClut::Expand16` with
    TEXA, the CT16 CLUT layout) and CSM2 palettes (`WriteCLUT32_CSM2`, `WriteCLUT16_CSM2`: CBP with TEXCLUT's CBW,
    COU, COV); (b) CT16, CT16S and CT24 textures (the TEXA bits 15-31 of the name, the expanded path for formats with

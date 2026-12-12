@@ -1,25 +1,24 @@
-# Cloud notes - 2026-12-12, task 23 (patch 0084 on Linux, review of the texture names)
+# Cloud notes - 2026-12-12, task 24 (the rest of PCSX2's texture names)
 
-Branch `cloud/2026-12-12-patch-0084-linux`, from `origin/hd-textures`.
+Branch `cloud/2026-12-12-texture-names-2`, from task 23's branch `cloud/2026-12-12-patch-0084-linux` (task 24 needs it;
+it is not in `hd-textures` yet: merge that branch first).
 
 ## Done (verified by tests on Linux)
-- `scripts/linux-tests.sh` builds with patch 0084 (xxHash fetched by CMake works in the cloud): no compile error,
-  `ps2x_tests` 547 passed, 0 failed, the three IOP suites pass.
-- `patches/0084-texture-pack-names.patch` regenerated (tree with 0001-0083 applied + 0084 + one new test).
-- `docs/research/2026-12-12-texture-names-review.md`: gs_texture_hash.h against PCSX2 master. Nothing clearly wrong;
-  differences listed (regions, mipmaps, other formats, palette read at hash time, CSM2/CT16 palettes).
+- `patches/0084-texture-pack-names.patch` regenerated: `gs_texture_hash.h` now has CT24/CT16/CT16S textures with TEXA,
+  regions, mipmap chains, 16-bit and CSM2 palettes (`paletteFull`), names with `-rWxH` and `-mipN`. Applies from the pinned
+  tree after 0001-0083; `scripts/linux-tests.sh`: `ps2x_tests` 548 passed, 0 failed; IOP suites pass.
+- `docs/research/2026-12-12-texture-names-more.md`: each case against PCSX2's code, and the settings that change names.
 
 ## Left
-- Task 24 (the other names), 25 (pack index) follow on this branch's work. The fork's branch `wushi` needs 0084
-  refreshed from `patches/` (the test hunk changed).
-- Inferred, not run: the T8 CLUT group order equals PCSX2's SIMD tables.
+- Task 25 (pack index) is next. The probe in `gs_parallel_backend.cpp` still uses only the CT32/T8/T4 CSM1 path: it should
+  pass TEXA, CLAMP, MIPTBP and TEXCLUT from the draw to use the new functions.
+- Refresh the fork's branch `wushi` from `patches/` (0084 changed).
+- Not modelled: T8H/T4HL/T4HH, Z formats, stale CLUT slots, the swizzled T4 path.
 
 ## Verify on Windows
-- `scripts\build.cmd -Tests`: the new test "texture hashes: CT32 and T4 blocks, ..." and "texture names are made as
-  PCSX2's replacement packs name them" pass.
-- The names against the owner's pack: `PS2X_HD_PROBE` (see `docs/research/2026-12-11-hd-textures.md`): a few hundred
-  full matches in a level, none false.
+- `scripts\build.cmd -Tests`: "texture names: CT24 and CT16 textures, regions, mipmap chains, 16-bit and CSM2 palettes"
+  passes. Names against the owner's pack: `PS2X_HD_PROBE`, not yet wired to the new functions.
 
 ## Board
-Nothing changes: no measurement; the names are still unproven on the game. (No artifact tools in this run: the
-board's HD-textures line stays "not verified".)
+No artifact tools in this run. Nothing to change: no measurement, names still unproven on the game (HD-textures line
+stays "not verified"; optionally add "names for CT16/CT24, regions, mips written and tested on Linux").
