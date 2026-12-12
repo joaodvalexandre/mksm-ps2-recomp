@@ -7,7 +7,8 @@ Layout (docs/MKSM.md, "Save data layout"; 198,876 bytes, little endian):
   0x1328  9 saved games of 0x5430 bytes
 Saved game: word +0x84 is 1 when used; an empty one is all zeros with 0xFFFFFFFF at +0xD8.
 
-Commands: info, verify, fix-crc, delete <n> (1-based), backup. Standard library only.
+Commands: info, verify, fix-crc, delete <n> (1-based), copy-slot <src file> <n> <dst file> <m>, parts, diff <a> <b>,
+backup. Standard library only.
 Every command that writes first copies the file to saves/backups/<name>.bak-<timestamp> in the repository (never
 next to the save: the game takes any other file in the save's folder for a damaged save and offers to create new save
 data), then writes through a temporary file renamed over the original.
@@ -199,6 +200,88 @@ def cmd_delete(args):
     return 0
 
 
+# The save's parts, by the loader 0x1A6BC0 (docs/research/2026-12-12-save-manager.md): file range, where the game keeps it.
+PARTS = (
+    ("crc", 0x0000, 0x0004),
+    ("header", 0x0004, 0x0044),       # 0x40 bytes, a 512-bit table at RAM 0x5E8580
+    ("options", 0x0044, 0x06A4),      # 0x660 bytes at RAM 0x5C3F80: sound volumes, output, brightness, camera
+    ("world", 0x06A4, SLOTS_OFFSET),  # 0xC84 bytes at RAM 0x5C9010: the unlock lists are built from it
+    ("slots", SLOTS_OFFSET, SLOTS_OFFSET + SLOT_COUNT * SLOT_SIZE),
+    ("tail", SLOTS_OFFSET + SLOT_COUNT * SLOT_SIZE, FILE_SIZE),
+)
+
+
+def part_summary(data, start, end):
+    chunk = bytes(data[start:end])
+    return len(chunk), sum(1 for b in chunk if b), "%08X" % (zlib.crc32(chunk) & 0xFFFFFFFF)
+
+
+def cmd_parts(args):
+    data = read_file(args.file)
+    if not check_size(data):
+        print("refusing: size %d, expected %d" % (len(data), FILE_SIZE))
+        return 1
+    for name, start, end in PARTS:
+        size, nonzero, digest = part_summary(data, start, end)
+        print("%-8s 0x%05X-0x%05X  %6d bytes  %6d not zero  crc32 %s" % (name, start, end, size, nonzero, digest))
+    return 0
+
+
+def part_of(offset):
+    for name, start, end in PARTS:
+        if start <= offset < end:
+            if name == "slots":
+                return "slot %d +0x%X" % ((offset - SLOTS_OFFSET) // SLOT_SIZE + 1, (offset - SLOTS_OFFSET) % SLOT_SIZE)
+            return name
+    return "?"
+
+
+def cmd_diff(args):
+    """The byte ranges that differ between two saves, by part: finds where an unlock or a setting is kept (save, unlock,
+    save again, diff). The CRC is left out."""
+    a, b = read_file(args.a), read_file(args.b)
+    if not (check_size(a) and check_size(b)):
+        print("refusing: both files must be %d bytes" % FILE_SIZE)
+        return 1
+    ranges = []
+    for i in range(4, FILE_SIZE):
+        if a[i] != b[i]:
+            if ranges and ranges[-1][1] == i:
+                ranges[-1][1] = i + 1
+            else:
+                ranges.append([i, i + 1])
+    for start, end in ranges:
+        print("0x%05X-0x%05X (%d bytes) %s: %s -> %s" % (start, end, end - start, part_of(start),
+                                                        bytes(a[start:end][:16]).hex(), bytes(b[start:end][:16]).hex()))
+    print("%d range(s) differ" % len(ranges))
+    return 0
+
+
+def copy_slot(src, src_slot, dst, dst_slot):
+    """Copies saved game src_slot of one save buffer over dst_slot of another (1-based); the slot is self-contained."""
+    s0, s1 = slot_range(src_slot - 1)
+    d0, _ = slot_range(dst_slot - 1)
+    dst[d0:d0 + SLOT_SIZE] = src[s0:s1]
+    set_crc(dst)
+
+
+def cmd_copy_slot(args):
+    src, dst = read_file(args.src), read_file(args.dst)
+    for data in (src, dst):
+        if not check_size(data):
+            print("refusing: size %d, expected %d" % (len(data), FILE_SIZE))
+            return 1
+    if not (1 <= args.src_slot <= SLOT_COUNT and 1 <= args.dst_slot <= SLOT_COUNT):
+        print("slots must be 1..%d" % SLOT_COUNT)
+        return 1
+    if not slot_used(src, args.src_slot - 1):
+        print("slot %d of the source is not in use, nothing written" % args.src_slot)
+        return 1
+    copy_slot(src, args.src_slot, dst, args.dst_slot)
+    print("slot %d copied over slot %d; backup: %s" % (args.src_slot, args.dst_slot, write_safely(args.dst, bytes(dst))))
+    return 0
+
+
 def cmd_backup(args):
     print("backup: %s" % make_backup(args.file))
     return 0
@@ -211,6 +294,19 @@ def main(argv=None):
         s = sub.add_parser(name)
         s.add_argument("file")
         s.set_defaults(fn=fn)
+    s = sub.add_parser("parts")
+    s.add_argument("file")
+    s.set_defaults(fn=cmd_parts)
+    s = sub.add_parser("diff")
+    s.add_argument("a")
+    s.add_argument("b")
+    s.set_defaults(fn=cmd_diff)
+    s = sub.add_parser("copy-slot")
+    s.add_argument("src")
+    s.add_argument("src_slot", type=int)
+    s.add_argument("dst")
+    s.add_argument("dst_slot", type=int)
+    s.set_defaults(fn=cmd_copy_slot)
     s = sub.add_parser("delete")
     s.add_argument("file")
     s.add_argument("slot", type=int)

@@ -63,6 +63,12 @@ namespace saves
     // Empties a saved game (1 to 9) and writes the CRC again, after a backup.
     bool deleteSlot(const std::filesystem::path &file, int slot, const std::filesystem::path &backupFolder, std::string &error);
 
+    // Copies saved game `fromSlot` (1 to 9) of `from` over saved game `toSlot` of `to` (the same file or another save; a
+    // saved game is self-contained, also a Ko-op one) and writes the CRC again, after a backup of `to`. The caller asks
+    // before overwriting a used slot. Refuses an empty source or files of the wrong size.
+    bool copySlot(const std::filesystem::path &from, int fromSlot, const std::filesystem::path &to, int toSlot,
+                  const std::filesystem::path &backupFolder, std::string &error);
+
     // The game's sound settings, in its options block at the start of the save file (0x44 to 0x6A3, copied to and
     // from RAM 0x5C3F80; docs/research/2026-12-11-sound-options-and-language.md). The game applies them at boot.
     constexpr uint32_t kMusicOffset = 0x48u;   // float, 0 to 1

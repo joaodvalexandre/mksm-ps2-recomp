@@ -2587,3 +2587,13 @@ ancestor of upstream `main` (`a25c97a`), 25 commits ahead; 24 are small, one (`c
 its own SPU2 and IPU. A merge of the whole patch stack with `main` conflicts in 32 files. Inferred, not built: which
 patches are superseded, and an offer order (small fixes first, the GS backend and SPU2 last). Nothing was run on
 Windows and no code changed.
+## 2026-12-12 (cloud) - save manager design, copy of a saved game
+
+- Task 27: `docs/research/2026-12-12-save-manager.md` (the save's parts as the loader copies them: header 0x04-0x43,
+  options 0x44-0x6A3, world data 0x6A4-0x1327, nine slots, 4 trailing bytes; what the page shows; what each write
+  must keep safe). Where the unlocks live is **not known**: inferred to be the world data or the header table; a
+  Windows probe is `save_tool.py diff a.sav b.sav` around one unlock.
+- Added `saves::copySlot` (launcher) and `save_tool.py` `copy-slot`, `parts`, `diff`. Verified on Linux with synthetic
+  files only: `launcher_tests.cpp` built with g++ from `launcher/src/*.cpp` without the Windows files (154 checks, 0
+  failed), `python3 -I -m unittest discover -s tools/tests` (53 tests, 1 skipped). Not tried on a real save or in
+  the game; the launcher window code is unchanged.
