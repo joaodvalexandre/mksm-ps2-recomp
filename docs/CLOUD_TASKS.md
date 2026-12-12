@@ -300,7 +300,7 @@ Tasks 18, 20, 21 and 22 above are still open.
    with which TEX1/MIPTBP); (d) region names `-rWxH` (`SourceRegion`, the CLAMP region modes). Say for each which
    PCSX2 setting changes the result (for example its mipmapping option), as the owner's pack was dumped with unknown
    settings.
-25. [ ] **The pack index (base branch `hd-textures`, after 23; step 3 of the plan).** A header beside
+25. [x] **(cloud run 2026-12-12, branch `cloud/2026-12-12-pack-index`: `gs_texture_pack_index.h`, `patches/0086`, `tools/hd_pack.py`) The pack index (base branch `hd-textures`, after 23; step 3 of the plan).** A header beside
    `gs_texture_hash.h` that reads a replacement pack: the file names of a folder, recursively, and of a `.zip` (read
    the zip's central directory with standard C++ only, no extraction), parsed with every name shape of PCSX2's
    `GSTextureReplacements::ParseReplacementName` (the research note, section 1.1: palette and no palette, regions in
