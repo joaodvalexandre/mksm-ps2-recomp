@@ -1,0 +1,614 @@
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
+index 78cb405..4f386ab 100644
+--- a/ps2xIOP/src/emulator/core/iop_memory.cpp
++++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
+@@ -226,6 +226,12 @@ namespace ps2x::iop::detail
+ 
+     void IopMemory::writeHardware32(uint32_t address, uint32_t value)
+     {
++        if (address >= Spu2Base && address < Spu2End) // MKSM: see spu2RegisterWrites()
++        {
++            ++m_spu2RegisterWrites;
++            if (m_spu2WriteLog.size() < 32u)
++                m_spu2WriteLog.emplace_back(address, value);
++        }
+         switch (address)
+         {
+         case 0x1F801070u:
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.h b/ps2xIOP/src/emulator/core/iop_memory.h
+index ca5f715..521442a 100644
+--- a/ps2xIOP/src/emulator/core/iop_memory.h
++++ b/ps2xIOP/src/emulator/core/iop_memory.h
+@@ -7,6 +7,7 @@
+ #include <span>
+ #include <string>
+ #include <unordered_map>
++#include <utility>
+ #include <vector>
+ 
+ namespace ps2x::iop::detail
+@@ -111,6 +112,15 @@ namespace ps2x::iop::detail
+         void setInterruptMask(uint32_t value) noexcept { m_interruptMask = value; }
+         void setInterruptControl(uint32_t value) noexcept { m_interruptControl = value & 1u; }
+ 
++        // MKSM: writes the IOP's code made to the SPU2's registers (0x1F900000..): the native libsd never makes any, so
++        // a count above zero means a driver or a LIBSD.IRX export that has no native form (sceSdProcBatch) ran past
++        // the sound core. The first 32 are kept (physical address, value).
++        [[nodiscard]] uint64_t spu2RegisterWrites() const noexcept { return m_spu2RegisterWrites; }
++        [[nodiscard]] const std::vector<std::pair<uint32_t, uint32_t>> &spu2RegisterWriteLog() const noexcept
++        {
++            return m_spu2WriteLog;
++        }
++
+         [[nodiscard]] std::optional<DmaStart> takeDmaStart() noexcept;
+         [[nodiscard]] bool dmaStartPending() const noexcept { return m_dmaStart.has_value(); } // MKSM
+         [[nodiscard]] std::span<const uint8_t> ram() const noexcept { return m_ram; }
+@@ -132,6 +142,8 @@ namespace ps2x::iop::detail
+         std::vector<uint8_t> m_owned;
+         std::vector<uint8_t> m_scratch;
+         std::unordered_map<uint32_t, uint32_t> m_hardware;
++        uint64_t m_spu2RegisterWrites = 0;                      // MKSM
++        std::vector<std::pair<uint32_t, uint32_t>> m_spu2WriteLog; // MKSM
+         std::vector<Allocation> m_allocations;
+         uint32_t m_heapCursor = HeapBase;
+         uint32_t m_interruptStatus = 0;
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+index 9f1a0c3..8722d51 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
++++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+@@ -3,6 +3,8 @@
+ #include "iop_memory.h"
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
+ 
+ // MKSM: native SPU2 core (see iop_spu2.h). The DSP (ADPCM, ADSR, pitch, mixing) follows psx-spx and PCSX2's SPU2.
+ namespace ps2x::iop::detail
+@@ -77,6 +79,18 @@ namespace ps2x::iop::detail
+             return (value & 0x2000u) != 0u ? 0 : 0x3FFF;
+         }
+ 
++        // MKSM: a fixed volume as a level (0x7FFF = 1.0); a sweep register read as the old "applied at once" value
++        int32_t levelOfFixed(uint16_t value) noexcept
++        {
++            return std::clamp(volumeOf(value) * 2, -0x7FFF, 0x7FFF);
++        }
++
++        bool envFlag(const char *name, bool fallback) noexcept
++        {
++            const char *text = std::getenv(name);
++            return text && *text ? *text != '0' : fallback;
++        }
++
+         uint32_t idOf(uint32_t entry) noexcept { return (entry >> 8u) & 0xFFu; }
+         uint32_t coreOf(uint32_t entry) noexcept { return entry & 1u; }
+         uint32_t voiceOf(uint32_t entry) noexcept { return (entry >> 1u) & 0x1Fu; }
+@@ -92,6 +106,8 @@ namespace ps2x::iop::detail
+ 
+     IopSpu2::IopSpu2(const IopMemory &memory) : m_memory(memory), m_ram(RamHalfwords)
+     {
++        m_sweeps = envFlag("PS2X_SPU2_SWEEP", true);
++        m_wetAsDry = envFlag("PS2X_SPU2_WET_AS_DRY", false);
+         m_output.reserve(2u * 4096u);
+         reset();
+     }
+@@ -106,6 +122,7 @@ namespace ps2x::iop::detail
+         m_framesProduced = 0;
+         m_blocksFetched = 0;
+         m_repeatedBlocks = 0;
++        m_traceLines = 0;
+     }
+ 
+     void IopSpu2::initCore(uint32_t core)
+@@ -122,8 +139,26 @@ namespace ps2x::iop::detail
+         const uint32_t voice = voiceOf(entry);
+         switch (idOf(entry))
+         {
+-        case IdVolL: if (voice < VoicesPerCore) c.voices[voice].volL = value; break;
+-        case IdVolR: if (voice < VoicesPerCore) c.voices[voice].volR = value; break;
++        case IdVolL:
++            if (voice < VoicesPerCore)
++            {
++                Voice &v = c.voices[voice];
++                v.volL = value;
++                v.slideL.counter = 0u;
++                if ((value & 0x8000u) == 0u || !m_sweeps)
++                    v.slideL.level = levelOfFixed(value); // a sweep starts from where the volume is
++            }
++            break;
++        case IdVolR:
++            if (voice < VoicesPerCore)
++            {
++                Voice &v = c.voices[voice];
++                v.volR = value;
++                v.slideR.counter = 0u;
++                if ((value & 0x8000u) == 0u || !m_sweeps)
++                    v.slideR.level = levelOfFixed(value);
++            }
++            break;
+         case IdPitch: if (voice < VoicesPerCore) c.voices[voice].pitch = value; break;
+         case IdAdsr1: if (voice < VoicesPerCore) c.voices[voice].adsr1 = value; break;
+         case IdAdsr2: if (voice < VoicesPerCore) c.voices[voice].adsr2 = value; break;
+@@ -153,8 +188,8 @@ namespace ps2x::iop::detail
+         case IdAdsr1: return v.adsr1;
+         case IdAdsr2: return v.adsr2;
+         case IdEnvx: return static_cast<uint16_t>(v.envelope);
+-        case IdVolXL: return static_cast<uint16_t>(volumeOf(v.volL) << 1);
+-        case IdVolXR: return static_cast<uint16_t>(volumeOf(v.volR) << 1);
++        case IdVolXL: return static_cast<uint16_t>(v.slideL.level);
++        case IdVolXR: return static_cast<uint16_t>(v.slideR.level);
+         case IdMmix: return c.mmix;
+         case IdMvolL: return c.mvolL;
+         case IdMvolR: return c.mvolR;
+@@ -470,7 +505,12 @@ namespace ps2x::iop::detail
+             if ((mask & (1u << index)) == 0u)
+                 continue;
+             Voice &v = c.voices[index];
++            const uint32_t coreIndex = static_cast<uint32_t>(&c - m_cores.data());
++            if (m_trace && v.active && !v.heard)
++                traceUnheard(coreIndex, index, v, "key-on again before it was heard");
+             Voice fresh{};
++            fresh.slideL = v.slideL;
++            fresh.slideR = v.slideR;
+             fresh.volL = v.volL;
+             fresh.volR = v.volR;
+             fresh.pitch = v.pitch;
+@@ -484,6 +524,8 @@ namespace ps2x::iop::detail
+             fresh.phase = Voice::Phase::Attack;
+             v = fresh;
+             c.endx &= ~(1u << index);
++            if (m_trace)
++                traceKeyOn(coreIndex, index, c, v);
+         }
+     }
+ 
+@@ -623,6 +665,75 @@ namespace ps2x::iop::detail
+         }
+     }
+ 
++    // MKSM: one frame of a volume sweep (psx-spx, "SPU Volume Registers"): the register's bit 14 is exponential, bit 13
++    // decrease, bit 12 negative phase, bits 0-6 the rate (shift in bits 2-6, step in bits 0-1), as the ADSR's rates; the
++    // magnitude moves toward 0x7FFF (increase) or 0 (decrease) and the phase gives its sign.
++    void IopSpu2::stepSlide(Voice::Slide &slide, uint16_t reg) noexcept
++    {
++        const uint32_t rate = reg & 0x7Fu;
++        const bool exponential = (reg & 0x4000u) != 0u;
++        const bool decrease = (reg & 0x2000u) != 0u;
++        const bool negative = (reg & 0x1000u) != 0u;
++        const int32_t shiftValue = static_cast<int32_t>(rate >> 2u);
++        const int32_t stepValue = static_cast<int32_t>(rate & 3u);
++        int32_t step = decrease ? -8 + stepValue : 7 - stepValue;
++        uint32_t cycles = 1u << static_cast<uint32_t>(std::max(0, shiftValue - 11));
++        step <<= std::max(0, 11 - shiftValue);
++        int32_t magnitude = std::abs(slide.level);
++        if (exponential && !decrease && magnitude > 0x6000)
++            cycles *= 4u;
++        if (exponential && decrease)
++            step = step * magnitude / 0x8000;
++        if (++slide.counter >= cycles)
++        {
++            slide.counter = 0u;
++            magnitude = std::clamp(magnitude + step, 0, 0x7FFF);
++        }
++        slide.level = negative ? -magnitude : magnitude;
++    }
++
++    int32_t IopSpu2::volumeNow(const Voice::Slide &slide, uint16_t) const noexcept
++    {
++        return slide.level >> 1; // the mix's scale: 0x4000 = 1.0
++    }
++
++    void IopSpu2::traceKeyOn(uint32_t coreIndex, uint32_t index, const Core &c, const Voice &v)
++    {
++        if (!m_trace || m_traceLines >= 3000u)
++            return;
++        ++m_traceLines;
++        const uint32_t bit = 1u << index;
++        bool empty = true;
++        for (uint32_t i = 0; i < 8u; ++i)
++            empty = empty && m_ram[(v.ssa + i) & (RamHalfwords - 1u)] == 0u;
++        char text[400];
++        std::snprintf(text, sizeof(text),
++                      "[mksm-spu2] KON c%u v%u ssa=0x%x%s vol=0x%04x/0x%04x%s pitch=0x%x adsr=0x%04x/0x%04x dry=%c%c wet=%c%c "
++                      "non=%u pmon=%u mmix=0x%04x mvol=0x%04x/0x%04x",
++                      coreIndex, index, v.ssa << 1u, empty ? " (the block there is all zero: bank not loaded?)" : "",
++                      v.volL, v.volR, ((v.volL | v.volR) & 0x8000u) != 0u ? " (sweep)" : "", v.pitch, v.adsr1, v.adsr2,
++                      (c.vmixL & bit) != 0u ? 'L' : '-', (c.vmixR & bit) != 0u ? 'R' : '-',
++                      (c.vmixEL & bit) != 0u ? 'L' : '-', (c.vmixER & bit) != 0u ? 'R' : '-', (c.non & bit) != 0u ? 1u : 0u,
++                      (c.pmon & bit) != 0u ? 1u : 0u, c.mmix, c.mvolL, c.mvolR);
++        m_trace(text);
++    }
++
++    void IopSpu2::traceUnheard(uint32_t coreIndex, uint32_t index, const Voice &v, const char *why)
++    {
++        if (!m_trace || m_traceLines >= 3000u)
++            return;
++        ++m_traceLines;
++        char text[300];
++        std::snprintf(text, sizeof(text),
++                      "[mksm-spu2] UNHEARD c%u v%u (%s) after %u frames: sample %s, routed dry %s, wet only %s, "
++                      "volume now 0x%04x/0x%04x, envelope 0x%x",
++                      coreIndex, index, why, v.lifeFrames, v.sawSample ? "non-zero" : "always zero",
++                      v.wasRoutedDry ? "yes" : "no", v.wasWetOnly ? "yes" : "no",
++                      static_cast<unsigned>(v.slideL.level & 0xFFFF), static_cast<unsigned>(v.slideR.level & 0xFFFF),
++                      static_cast<unsigned>(v.envelope));
++        m_trace(text);
++    }
++
+     int32_t IopSpu2::stepVoice(Core &c, uint32_t index)
+     {
+         Voice &v = c.voices[index];
+@@ -664,13 +775,52 @@ namespace ps2x::iop::detail
+             int32_t left = 0, right = 0;
+             for (uint32_t index = 0; index < VoicesPerCore; ++index)
+             {
++                Voice &v = c.voices[index];
++                if (m_sweeps)
++                {
++                    if ((v.volL & 0x8000u) != 0u)
++                        stepSlide(v.slideL, v.volL);
++                    if ((v.volR & 0x8000u) != 0u)
++                        stepSlide(v.slideR, v.volR);
++                }
++                const bool wasActive = v.active;
+                 const int32_t sample = stepVoice(c, index);
++                if (m_trace && wasActive)
++                {
++                    ++v.lifeFrames;
++                    v.sawSample = v.sawSample || sample != 0;
++                    if (!v.active && !v.heard)
++                        traceUnheard(core, index, v, "ended");
++                }
+                 if (sample == 0)
+                     continue;
+-                if ((c.vmixL & (1u << index)) != 0u)
+-                    left += (sample * volumeOf(c.voices[index].volL)) >> 14;
+-                if ((c.vmixR & (1u << index)) != 0u)
+-                    right += (sample * volumeOf(c.voices[index].volR)) >> 14;
++                const uint32_t bit = 1u << index;
++                bool dryL = (c.vmixL & bit) != 0u, dryR = (c.vmixR & bit) != 0u;
++                const bool wetL = (c.vmixEL & bit) != 0u, wetR = (c.vmixER & bit) != 0u;
++                if (m_trace)
++                {
++                    v.wasRoutedDry = v.wasRoutedDry || dryL || dryR;
++                    v.wasWetOnly = v.wasWetOnly || (!dryL && !dryR && (wetL || wetR));
++                }
++                if (m_wetAsDry) // diagnostic: no reverb is made, so a voice sent to the effect bus only is silent
++                {
++                    dryL = dryL || wetL;
++                    dryR = dryR || wetR;
++                }
++                bool contributed = false;
++                if (dryL)
++                {
++                    const int32_t part = (sample * volumeNow(v.slideL, v.volL)) >> 14;
++                    left += part;
++                    contributed = contributed || part != 0;
++                }
++                if (dryR)
++                {
++                    const int32_t part = (sample * volumeNow(v.slideR, v.volR)) >> 14;
++                    right += part;
++                    contributed = contributed || part != 0;
++                }
++                v.heard = v.heard || contributed;
+             }
+             inputSample(core, left, right);
+             coreOut[core][0] = left;
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
+index 33e392a..b86cb9d 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.h
++++ b/ps2xIOP/src/emulator/core/iop_spu2.h
+@@ -10,12 +10,17 @@
+ //   (one-shot) is complete when its last block has been fetched, as on the hardware.
+ // - One stereo frame per 768 IOP cycles (36.864 MHz / 48 kHz). The frames go into a plain buffer the owner takes;
+ //   nothing in this class is shared between threads.
+-// Not modelled yet: volume sweeps (the target is applied at once), reverb (its parameters are stored), noise, pitch
+-// modulation, the gaussian interpolation and IRQA.
++// Voice volumes in sweep mode slide toward their target as psx-spx describes (MKSM, patches/0085; PS2X_SPU2_SWEEP=0
++// applies the target at once as before). Not modelled yet: reverb (its parameters are stored; PS2X_SPU2_WET_AS_DRY=1
++// plays a voice sent to the effect bus only through the dry mix, a diagnostic), noise, pitch modulation and IRQA.
++// MKSM_TRACE_SPU2_VOICES=1 (read by IopLibsd) logs each key-on and each voice that ends without having been heard.
+ 
+ #include <array>
+ #include <cstddef>
+ #include <cstdint>
++#include <functional>
++#include <string>
++#include <utility>
+ #include <vector>
+ 
+ namespace ps2x::iop::detail
+@@ -52,6 +57,14 @@ namespace ps2x::iop::detail
+             enum class Phase : uint8_t { Off, Attack, Decay, Sustain, Release } phase = Phase::Off;
+             int32_t envelope = 0;
+             uint32_t envelopeCounter = 0;
++            // MKSM: the volume as it is now (-0x7FFF..0x7FFF, 0x7FFF = 1.0): the fixed value, or where a sweep has got to
++            struct Slide { int32_t level = 0; uint32_t counter = 0; };
++            Slide slideL, slideR;
++            // diagnostics (MKSM_TRACE_SPU2_VOICES)
++            uint32_t lifeFrames = 0;
++            bool sawSample = false; // the ADPCM and envelope gave a non-zero sample at some frame
++            bool heard = false;     // the sample reached the dry mix with a non-zero volume
++            bool wasRoutedDry = false, wasWetOnly = false;
+         };
+ 
+         explicit IopSpu2(const IopMemory &memory);
+@@ -102,6 +115,12 @@ namespace ps2x::iop::detail
+         void clearOutput() noexcept { m_output.clear(); }
+         void trimOutput(size_t maxFrames); // drops the oldest frames beyond maxFrames
+ 
++        // ---- MKSM: switches (the defaults are the ones of the game; the environment sets them in the constructor)
++        void setSweepsEnabled(bool enabled) noexcept { m_sweeps = enabled; }
++        void setWetAsDry(bool enabled) noexcept { m_wetAsDry = enabled; }
++        // a trace line sink (null: no trace): a key-on and an unheard voice's end are logged through it
++        void setTrace(std::function<void(const std::string &)> sink) { m_trace = std::move(sink); }
++
+         // ---- diagnostics
+         [[nodiscard]] uint64_t framesProduced() const noexcept { return m_framesProduced; }
+         [[nodiscard]] uint64_t blocksFetched() const noexcept { return m_blocksFetched; }
+@@ -150,6 +169,10 @@ namespace ps2x::iop::detail
+         void fetchInputBlock(Input &input);
+         void inputSample(uint32_t core, int32_t &left, int32_t &right);
+         void step();
++        void traceKeyOn(uint32_t coreIndex, uint32_t index, const Core &core, const Voice &v);
++        void traceUnheard(uint32_t coreIndex, uint32_t index, const Voice &v, const char *why);
++        static void stepSlide(Voice::Slide &slide, uint16_t reg) noexcept;
++        int32_t volumeNow(const Voice::Slide &slide, uint16_t reg) const noexcept;
+ 
+         const IopMemory &m_memory;
+         std::vector<uint16_t> m_ram;
+@@ -160,5 +183,9 @@ namespace ps2x::iop::detail
+         uint64_t m_framesProduced = 0;
+         uint64_t m_blocksFetched = 0;
+         uint64_t m_repeatedBlocks = 0;
++        bool m_sweeps = true;
++        bool m_wetAsDry = false;
++        std::function<void(const std::string &)> m_trace;
++        uint32_t m_traceLines = 0;
+     };
+ }
+diff --git a/ps2xIOP/src/emulator/imports/iop_libsd.cpp b/ps2xIOP/src/emulator/imports/iop_libsd.cpp
+index 56567f0..390d433 100644
+--- a/ps2xIOP/src/emulator/imports/iop_libsd.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_libsd.cpp
+@@ -68,6 +68,12 @@ namespace ps2x::iop::detail
+             return ordinal < std::size(kNames) ? kNames[ordinal] : "?";
+         }
+ 
++        bool voiceTraceEnabled()
++        {
++            const char *flag = std::getenv("MKSM_TRACE_SPU2_VOICES");
++            return flag && *flag && *flag != '0';
++        }
++
+         bool traceEnabled()
+         {
+             const char *flag = std::getenv("MKSM_TRACE_LIBSD");
+@@ -78,6 +84,9 @@ namespace ps2x::iop::detail
+     IopLibsd::IopLibsd(IopHost &host, IopMemory &memory, IopSpu2 &spu2)
+         : m_host(host), m_memory(memory), m_spu2(spu2), m_trace(traceEnabled())
+     {
++        m_traceVoices = voiceTraceEnabled();
++        if (m_traceVoices)
++            m_spu2.setTrace([&host](const std::string &line) { host.log(LogLevel::Info, line); });
+         reset();
+     }
+ 
+@@ -129,10 +138,38 @@ namespace ps2x::iop::detail
+             noteFallback(ordinal);
+         if (m_trace)
+             trace(ordinal, arguments, cpu, handled, cycle);
++        if (m_traceVoices)
++            traceSpu2Writes(cycle);
+         refreshDue();
+         return handled;
+     }
+ 
++    // MKSM_TRACE_SPU2_VOICES: writes to the SPU2's registers made by IOP code (LIBSD.IRX's exports that have no native
++    // form, or a driver that does not use libsd). They never reach the native sound core: whatever they set is lost.
++    void IopLibsd::traceSpu2Writes(uint64_t cycle)
++    {
++        const uint64_t writes = m_memory.spu2RegisterWrites();
++        if (writes == m_spu2WritesReported || cycle < m_spu2WriteReportCycle)
++            return;
++        const bool first = m_spu2WritesReported == 0u;
++        m_spu2WritesReported = writes;
++        m_spu2WriteReportCycle = cycle + kTraceSummaryCycles;
++        std::string line = "[mksm-spu2] " + std::to_string(writes) +
++                           " writes to the SPU2 registers by IOP code (lost: the native sound core has no register file)";
++        if (first)
++        {
++            char entry[48];
++            for (const auto &[address, value] : m_memory.spu2RegisterWriteLog())
++            {
++                std::snprintf(entry, sizeof(entry), " 0x%08x=0x%x", address, value);
++                line += entry;
++                if (line.size() > 600u)
++                    break;
++            }
++        }
++        m_host.log(LogLevel::Info, line);
++    }
++
+     bool IopLibsd::dispatch(uint16_t ordinal, IopCpuState &cpu, uint64_t cycle)
+     {
+         const uint32_t a0 = cpu.gpr[4], a1 = cpu.gpr[5], a2 = cpu.gpr[6], a3 = cpu.gpr[7];
+diff --git a/ps2xIOP/src/emulator/imports/iop_libsd.h b/ps2xIOP/src/emulator/imports/iop_libsd.h
+index 0dfae61..3af141d 100644
+--- a/ps2xIOP/src/emulator/imports/iop_libsd.h
++++ b/ps2xIOP/src/emulator/imports/iop_libsd.h
+@@ -90,6 +90,7 @@ namespace ps2x::iop::detail
+         [[nodiscard]] bool interruptPending() const noexcept;
+         void refreshDue() noexcept;
+         void noteFallback(uint16_t ordinal);
++        void traceSpu2Writes(uint64_t cycle);
+         void trace(uint16_t ordinal, const uint32_t (&arguments)[5], const IopCpuState &cpu, bool handled, uint64_t cycle);
+         void traceInterrupt(uint32_t channel, uint32_t function, uint32_t argument, uint64_t cycle);
+ 
+@@ -122,6 +123,9 @@ namespace ps2x::iop::detail
+ 
+         // MKSM_TRACE_LIBSD=1: the first calls and transfer interrupts, then per-ordinal counts every 5 s of IOP time
+         bool m_trace = false;
++        bool m_traceVoices = false;            // MKSM_TRACE_SPU2_VOICES: the sound core's voice trace (core/iop_spu2.h)
++        uint64_t m_spu2WritesReported = 0u;    // register writes counted when last reported
++        uint64_t m_spu2WriteReportCycle = 0u;
+         uint32_t m_traceLines = 0u;
+         uint32_t m_traceInterruptLines = 0u;
+         std::array<uint64_t, 64> m_traceCounts{};
+diff --git a/ps2xIOP/tests/iop_spu2_tests.cpp b/ps2xIOP/tests/iop_spu2_tests.cpp
+index d5571d6..669447a 100644
+--- a/ps2xIOP/tests/iop_spu2_tests.cpp
++++ b/ps2xIOP/tests/iop_spu2_tests.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <algorithm>
+ #include <cstdint>
++#include <string>
+ #include <vector>
+ 
+ namespace
+@@ -381,6 +382,132 @@ namespace
+         spu.setAddr(nax, 0xA000u);
+         require(spu.getAddr(nax) == 0xA002u, "a NAX set by the driver reads back inside that block");
+     }
++
++    // MKSM (patches/0085): a constant voice (every sample 0x3000, shift 0), routed dry to both sides, for the sweep and wet tests
++    void constantVoice(IopSpu2 &spu, uint32_t voice, uint32_t ssa)
++    {
++        writeBlock(spu, ssa, 0u, 0u, 0x03u, std::vector<uint8_t>(28u, 3u));
++        setupVoice(spu, 0u, voice, ssa, 0x1000u);
++        setMasters(spu, 0x3FFFu, 0x3FFFu);
++    }
++
++    void volumeSweeps()
++    {
++        // a decreasing sweep (bit 13) at shift 6, step 0: -8 << 5 = -256 a frame, from the fixed level it starts at
++        {
++            IopMemory memory;
++            IopSpu2 spu(memory);
++            constantVoice(spu, 0u, 0xC000u);
++            spu.setSwitch(voiceEntry(kVmixL, 0u, 0u), 1u);
++            spu.setSwitch(voiceEntry(kVmixR, 0u, 0u), 1u);
++            spu.setSwitch(voiceEntry(kKon, 0u, 0u), 1u);
++            spu.advanceTo(40u * kFrame);
++            const int16_t full = lastFrame(spu, 0u);
++            require(full > 0, "the fixed volume should be heard");
++            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0xA000u | (6u << 2u)); // sweep, decrease, shift 6
++            require(spu.getParam(voiceEntry(0x06u, 0u, 0u)) == 0x7FFEu, "VOLXL should keep the level a sweep starts from");
++            spu.advanceTo(40u * kFrame + 40u * kFrame);
++            const int16_t half = lastFrame(spu, 0u);
++            require(half > 0 && half < full, "a decreasing sweep should lower the volume step by step, not at once");
++            require(lastFrame(spu, 1u) == full || lastFrame(spu, 1u) > half, "the other side has no sweep");
++            spu.advanceTo(40u * kFrame + 200u * kFrame);
++            require(lastFrame(spu, 0u) == 0, "the sweep should reach silence");
++            require(spu.getParam(voiceEntry(0x06u, 0u, 0u)) == 0u, "VOLXL should read the level the sweep has reached");
++        }
++        // an increasing sweep from silence: step 7 << 11 a frame reaches the top in a few frames
++        {
++            IopMemory memory;
++            IopSpu2 spu(memory);
++            constantVoice(spu, 0u, 0xC000u);
++            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0u);
++            spu.setSwitch(voiceEntry(kVmixL, 0u, 0u), 1u);
++            spu.setSwitch(voiceEntry(kKon, 0u, 0u), 1u);
++            spu.advanceTo(30u * kFrame);
++            require(lastFrame(spu, 0u) == 0, "a zero volume is silent");
++            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0x8000u); // sweep, increase, shift 0 step 0
++            spu.advanceTo(31u * kFrame);
++            const int16_t first = lastFrame(spu, 0u);
++            require(first > 0, "an increasing sweep should be heard from its first frame");
++            spu.advanceTo(40u * kFrame);
++            require(spu.getParam(voiceEntry(0x06u, 0u, 0u)) == 0x7FFFu, "the sweep should end at the maximum level");
++            require(lastFrame(spu, 0u) > first, "the volume should have grown");
++        }
++        // negative phase (bit 12): the swept magnitude is heard with the opposite sign
++        {
++            IopMemory memory;
++            IopSpu2 spu(memory);
++            constantVoice(spu, 0u, 0xC000u);
++            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0u);
++            spu.setSwitch(voiceEntry(kVmixL, 0u, 0u), 1u);
++            spu.setSwitch(voiceEntry(kKon, 0u, 0u), 1u);
++            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0x9000u); // sweep, increase, negative phase
++            spu.advanceTo(30u * kFrame);
++            require(lastFrame(spu, 0u) < 0, "a negative-phase sweep should invert the voice");
++        }
++        // the old behaviour is one switch away: the target applies at once (increase = full, decrease = silent)
++        {
++            IopMemory memory;
++            IopSpu2 spu(memory);
++            spu.setSweepsEnabled(false);
++            constantVoice(spu, 0u, 0xC000u);
++            spu.setParam(voiceEntry(kVolL, 0u, 0u), 0xA000u | (6u << 2u));
++            spu.setSwitch(voiceEntry(kVmixL, 0u, 0u), 1u);
++            spu.setSwitch(voiceEntry(kKon, 0u, 0u), 1u);
++            spu.advanceTo(30u * kFrame);
++            require(lastFrame(spu, 0u) == 0, "with sweeps off a decreasing sweep is silent at once");
++        }
++    }
++
++    void wetOnlyVoice()
++    {
++        IopMemory memory;
++        IopSpu2 spu(memory);
++        constantVoice(spu, 0u, 0xC000u);
++        spu.setSwitch(voiceEntry(0x19u, 0u, 0u), 1u); // VMIXEL
++        spu.setSwitch(voiceEntry(0x1Bu, 0u, 0u), 1u); // VMIXER
++        spu.setSwitch(voiceEntry(kKon, 0u, 0u), 1u);
++        spu.advanceTo(40u * kFrame);
++        require(lastFrame(spu, 0u) == 0 && lastFrame(spu, 1u) == 0,
++                "a voice sent to the effect bus only is silent: no reverb is made");
++        spu.setWetAsDry(true);
++        spu.advanceTo(41u * kFrame);
++        require(lastFrame(spu, 0u) > 0 && lastFrame(spu, 1u) > 0, "the diagnostic should play it through the dry mix");
++    }
++
++    void voiceTrace()
++    {
++        IopMemory memory;
++        IopSpu2 spu(memory);
++        std::vector<std::string> lines;
++        spu.setTrace([&lines](const std::string &line) { lines.push_back(line); });
++        // a voice that never reaches a mix bit, and ends: logged at the key-on and as unheard when it stops
++        writeBlock(spu, 0xC000u, 0u, 0u, 0x01u, std::vector<uint8_t>(28u, 3u)); // end, no repeat
++        setupVoice(spu, 0u, 3u, 0xC000u, 0x1000u);
++        setMasters(spu, 0x3FFFu, 0x3FFFu);
++        spu.setSwitch(0x19u << 8u, 1u << 3u); // wet only on the left
++        spu.setSwitch(voiceEntry(kKon, 0u, 0u), 1u << 3u);
++        spu.advanceTo(80u * kFrame);
++        require(!spu.voice(0u, 3u).active, "the voice should have ended");
++        bool keyOn = false, unheard = false;
++        for (const std::string &line : lines)
++        {
++            keyOn = keyOn || (line.find("KON c0 v3 ssa=0x") != std::string::npos && line.find("wet=L-") != std::string::npos);
++            unheard = unheard || (line.find("UNHEARD c0 v3") != std::string::npos &&
++                                  line.find("wet only yes") != std::string::npos && line.find("non-zero") != std::string::npos);
++        }
++        require(keyOn, "a key-on should be logged with the voice's registers and mix bits");
++        require(unheard, "a voice that ended with its sound never mixed should be logged as unheard, wet only");
++
++        // a heard voice is not reported
++        lines.clear();
++        writeBlock(spu, 0xD000u, 0u, 0u, 0x01u, std::vector<uint8_t>(28u, 3u));
++        setupVoice(spu, 0u, 4u, 0xD000u, 0x1000u);
++        spu.setSwitch(voiceEntry(kVmixL, 0u, 0u), 1u << 4u);
++        spu.setSwitch(voiceEntry(kKon, 0u, 0u), 1u << 4u);
++        spu.advanceTo(160u * kFrame);
++        for (const std::string &line : lines)
++            require(line.find("UNHEARD c0 v4") == std::string::npos, "a voice that reached the output is not unheard");
++    }
+ }
+ 
+ int main()
+@@ -396,6 +523,9 @@ int main()
+         {"the ADMA input copies a block one block ahead and keeps it", inputReadsAhead},
+         {"a half completes when its last block is fetched", halfCompletesAtLastFetch},
+         {"NAX reads back inside the block being played", naxInsidePlayedBlock},
++        {"voice volume sweeps slide toward their target", volumeSweeps},
++        {"a voice sent to the effect bus only is silent without reverb", wetOnlyVoice},
++        {"the voice trace logs key-ons and voices that ended unheard", voiceTrace},
+     };
+     return iop_test::run(tests);
+ }
