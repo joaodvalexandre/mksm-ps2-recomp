@@ -180,5 +180,21 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual(self.run_main("check", p, "--strict")[0], 1)
 
 
+class PortStringsTest(unittest.TestCase):
+    def test_fallback_list_equals_the_source_table(self):
+        source = tp.source_port_strings()
+        self.assertIsNotNone(source, "kPortStrings not found in src/mksm_overrides.cpp")
+        self.assertEqual(list(source), list(tp.PORT_STRINGS))
+        self.assertEqual(source, tp.PORT_STRINGS)
+
+    def test_new_keys_are_known(self):
+        found = issues("[port]\nlabel_versus = Modo\npc_volume = Volume\npc_save = Guardar\n")
+        self.assertEqual(messages(found, "warning"), [])
+
+    def test_unknown_key_still_warns(self):
+        found = issues("[port]\nnot_a_key = x\n")
+        self.assertEqual(len(messages(found, "warning")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

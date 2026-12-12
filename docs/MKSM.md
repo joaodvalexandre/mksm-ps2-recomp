@@ -2544,3 +2544,12 @@ Plan on Windows: the Sub-Zero fight with `MKSM_TRACE_LIBSD=1` and `MKSM_AUDIO_WA
 PCSX2 (`D:\Projects\Recomps\pcsx2-portable`) for comparison; a voice-level diagnostic (each KON: voice, start
 address, raw volume registers with the sweep bits, pitch, ADSR, the dry and wet mix bits, NON/PMON) tells 1 to 4
 apart. The runtime side is cloud task 28 (`docs/CLOUD_TASKS.md`).
+
+## 2026-12-12 - Cloud: the text pack checker knows the port's strings (task 20)
+
+`tools/text_pack.py` knew two `[port]` keys; `kPortStrings` has 32. It now reads the keys from `kPortStrings` in
+`src/mksm_overrides.cpp` when the source is beside it and falls back to `PORT_STRINGS` (key and English text) kept in
+the tool. Verified: `python -m unittest discover -s tools/tests` (51 tests, all pass), including a test that the
+fallback list equals the source's table in content and order, that the new keys raise no warning and that an unknown
+key still does. `docs/TRANSLATING.md` lists the keys with their English text and says the menu labels are words a pack
+translates. Nothing to check in the game; the C++ is unchanged.
