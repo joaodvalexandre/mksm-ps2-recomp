@@ -2562,3 +2562,10 @@ the tool. Verified: `python -m unittest discover -s tools/tests` (51 tests, all 
 fallback list equals the source's table in content and order, that the new keys raise no warning and that an unknown
 key still does. `docs/TRANSLATING.md` lists the keys with their English text and says the menu labels are words a pack
 translates. Nothing to check in the game; the C++ is unchanged.
+## 2026-12-12 (cloud): settings file tests
+
+Branch `cloud/2026-12-12-settings-tests`. `tools/tests/settings_ini_test.cpp` tests `src/settings_ini.h` (parser,
+writer, table) with plain g++: 105 checks pass on Linux. No source change. `docs/research/2026-12-12-settings-review.md`
+lists the behavior pinned down and four findings (two writers overwrite each other, a UTF-16 file is read silently
+as empty, the environment is applied once at start, no fsync before the rename). `z_settings.cpp`'s `save()` was
+read, not run (Windows APIs). Nothing here needs the game.
