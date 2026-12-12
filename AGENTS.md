@@ -132,6 +132,7 @@ scripts and the research log ([`docs/MKSM.md`](docs/MKSM.md)). No game files and
    output's state every 5 s (`[mksm-audio]`, with a `spu2:` line of blocks fetched and repeated, holds and the frame
    rate), `MKSM_AUDIO_WAV=<file>` records what the sound unit mixed,
    `MKSM_TRACE_LIBSD=1` logs the sound drivers' libsd calls.
+   `MKSM_TRACE_SPU2_VOICES=1` logs each key-on with its registers, each voice that ends unheard and any SPU2 register write made by IOP code (`[mksm-spu2]`, `patches/0085`); `PS2X_SPU2_WET_AS_DRY=1` mixes effect-bus-only voices dry; `PS2X_SPU2_SWEEP=0` applies voice volume sweeps at once.
    The picture is drawn on the GPU (a Vulkan GPU is needed; `PS2X_GS_BACKEND=cpu` draws it on the CPU, much slower),
    one field per vertical blank, and the fields are woven into full height on the CPU as with the CPU backend.
    The backend runs on its own thread (`patches/0047`, as PCSX2's MTGS; `PS2X_GS_THREAD=0` keeps it on the game

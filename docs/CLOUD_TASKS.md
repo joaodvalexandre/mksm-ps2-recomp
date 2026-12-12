@@ -326,7 +326,7 @@ Tasks 18, 20, 21 and 22 above are still open.
    beside the save). If the parsing can live in a header without Windows (as `src/text_pack.h`), write it with a
    standalone test in `tools/tests/` that matches `save_tool.py` on synthetic files; no change to the launcher's
    window code (it needs Windows).
-28. [ ] **Enemy sound effects missing: the sound unit's side (research, then a diagnostic).** The owner reports that
+28. [x] **(cloud run 2026-12-12, branch `cloud/2026-12-12-enemy-sfx`, `patches/0085`, `docs/research/2026-12-12-enemy-sfx.md`; needs a Windows run) Enemy sound effects missing: the sound unit's side (research, then a diagnostic).** The owner reports that
    some enemy and boss sound effects never play (Sub-Zero's ice ball), while the player's sounds, the music and the
    menus do (`docs/MKSM.md`, "2026-12-12 - Open: enemy sound effects missing"). Compare the sound unit
    (`ps2xIOP/src/emulator/core/iop_spu2.*` after the patches, 0040 and 0074) and the libsd answers (`imports/iop_libsd.*`,

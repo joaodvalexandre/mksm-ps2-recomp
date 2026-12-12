@@ -2597,3 +2597,18 @@ Windows and no code changed.
   files only: `launcher_tests.cpp` built with g++ from `launcher/src/*.cpp` without the Windows files (154 checks, 0
   failed), `python3 -I -m unittest discover -s tools/tests` (53 tests, 1 skipped). Not tried on a real save or in
   the game; the launcher window code is unchanged.
+## 2026-12-12 - Cloud: enemy sound effects, the sound unit's side (task 28)
+
+Branch `cloud/2026-12-12-enemy-sfx`, `patches/0085`, research in `docs/research/2026-12-12-enemy-sfx.md`. Read from the
+code and tested on Linux with synthetic voices; nothing was heard or run in the game.
+
+- Found in the code: the libsd ordinals without a native form (`sceSdProcBatch`, `sceSdProcBatchEx`, ...) run LIBSD.IRX's
+  own code, which writes SPU2 registers that no native sound core reads: whatever a driver sets through them is lost.
+  Volume sweeps were applied at once (a decreasing sweep = silent from the first frame). Effect-bus-only voices are
+  silent (no reverb). NON and PMON are stored, never applied.
+- Changed: voice volume sweeps now slide (psx-spx rules; `PS2X_SPU2_SWEEP=0` keeps the old behaviour); `VOLXL/VOLXR` read
+  the level. New diagnostics, off by default: `MKSM_TRACE_SPU2_VOICES=1` (`[mksm-spu2]`: each KON with its registers and
+  mix bits, each voice that ends unheard, the count of SPU2 register writes made by IOP code) and
+  `PS2X_SPU2_WET_AS_DRY=1` (effect-bus-only voices mixed dry).
+- Verified: `ps2_iop_spu2_tests` 13/13 (3 new), IOP emulator and import suites, `ps2x_tests` 545/545 on Linux.
+- Not verified (needs Windows): that any of this is the cause of the missing sounds. What to run: see the research note.
