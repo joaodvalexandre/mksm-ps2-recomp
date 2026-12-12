@@ -282,7 +282,7 @@ work: **HD textures** (`docs/QOL.md` section 1, plan in `docs/research/2026-12-1
 texture names), the `PS2X_HD_PROBE` diagnostic and xxHash v0.8.3 through FetchContent; **it was never compiled**.
 Tasks 18, 20, 21 and 22 above are still open.
 
-23. [ ] **Build and test patch 0084 on Linux (base branch `hd-textures`).** Start from `origin/hd-textures`. Run
+23. [x] **(done 2026-12-12, cloud, branch `cloud/2026-12-12-patch-0084-linux`: `docs/research/2026-12-12-texture-names-review.md`; compiled unchanged, 547 tests pass, one test added; names vs the pack still need Windows) Build and test patch 0084 on Linux (base branch `hd-textures`).** Start from `origin/hd-textures`. Run
    `scripts/linux-tests.sh` (it applies every patch in order, 0084 included; the runtime's CMake now fetches xxHash
    from GitHub: if the cloud cannot reach it, clone it beside the others and pass `-DFETCHCONTENT_SOURCE_DIR_XXHASH`,
    as the script does for raylib), build, fix what does not compile (in the patch, the smallest change) and run every

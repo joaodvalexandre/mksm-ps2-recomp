@@ -2544,3 +2544,16 @@ Plan on Windows: the Sub-Zero fight with `MKSM_TRACE_LIBSD=1` and `MKSM_AUDIO_WA
 PCSX2 (`D:\Projects\Recomps\pcsx2-portable`) for comparison; a voice-level diagnostic (each KON: voice, start
 address, raw volume registers with the sweep bits, pitch, ADSR, the dry and wet mix bits, NON/PMON) tells 1 to 4
 apart. The runtime side is cloud task 28 (`docs/CLOUD_TASKS.md`).
+
+## 2026-12-12 - Cloud: patch 0084 (texture names) built and reviewed on Linux
+
+Task 23, from `hd-textures`. `scripts/linux-tests.sh` applies all patches and builds with xxHash v0.8.3 fetched by
+CMake (the cloud reaches GitHub; no script change needed). Patch 0084 compiled without a change; `ps2x_tests`
+547 passed, 0 failed with the added test "texture hashes: CT32 and T4 blocks, small textures, palettes with CSA"
+(CT32/T4 block hashes, small textures unswizzled with the padding skipped, T8 palette with CSA, CT24 palette, T4
+palette, name bits); the IOP suites pass. The patch was regenerated against the tree with 0001-0083 applied.
+Review of `gs_texture_hash.h` against PCSX2's source: block order, TBW of T8/T4, the small-texture path, the T8
+palette swap and CSA, the name format all agree (read in the source); differences (regions, mipmaps, other formats,
+the palette read at hash time instead of at the CLUT load, CSM2/CT16 palettes) are listed in
+`docs/research/2026-12-12-texture-names-review.md`. Not verified: that the names match the owner's pack (needs the
+game, `PS2X_HD_PROBE`).
