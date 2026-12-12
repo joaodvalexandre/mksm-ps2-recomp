@@ -2612,3 +2612,25 @@ code and tested on Linux with synthetic voices; nothing was heard or run in the 
   `PS2X_SPU2_WET_AS_DRY=1` (effect-bus-only voices mixed dry).
 - Verified: `ps2_iop_spu2_tests` 13/13 (3 new), IOP emulator and import suites, `ps2x_tests` 545/545 on Linux.
 - Not verified (needs Windows): that any of this is the cause of the missing sounds. What to run: see the research note.
+## 2026-12-12 - Cloud: patch 0084 (texture names) built and reviewed on Linux
+
+Task 23, from `hd-textures`. `scripts/linux-tests.sh` applies all patches and builds with xxHash v0.8.3 fetched by
+CMake (the cloud reaches GitHub; no script change needed). Patch 0084 compiled without a change; `ps2x_tests`
+547 passed, 0 failed with the added test "texture hashes: CT32 and T4 blocks, small textures, palettes with CSA"
+(CT32/T4 block hashes, small textures unswizzled with the padding skipped, T8 palette with CSA, CT24 palette, T4
+palette, name bits); the IOP suites pass. The patch was regenerated against the tree with 0001-0083 applied.
+Review of `gs_texture_hash.h` against PCSX2's source: block order, TBW of T8/T4, the small-texture path, the T8
+palette swap and CSA, the name format all agree (read in the source); differences (regions, mipmaps, other formats,
+the palette read at hash time instead of at the CLUT load, CSM2/CT16 palettes) are listed in
+`docs/research/2026-12-12-texture-names-review.md`. Not verified: that the names match the owner's pack (needs the
+game, `PS2X_HD_PROBE`).
+
+## 2026-12-12 (cloud, task 24): the rest of PCSX2's texture names
+
+Branch `cloud/2026-12-12-texture-names-2` (on top of task 23's branch). `gs_texture_hash.h` (patch 0084) now also
+handles CT24, CT16 and CT16S textures (expanded RGBA with TEXA, TEXA bits in the name), clamp regions (`Region::fromClamp`,
+`-rWxH` names, the block or texel branch of `HashTextureLevel`), mipmap chains (`mipLevelTex0`, `textureHashMips`, `-mipN`
+names) and palettes for CT16/CT16S (CSM1 and CSM2) and CT32/CT24 CSM2 (`paletteFull`). Verified: all tests pass on Linux
+(`ps2x_tests` 548 of 548, the IOP suites), the new test builds its expected values from the swizzle helpers and from
+PCSX2's formulas written out (the CLUT shuffle of `WriteCLUT_T16_I8_CSM1` is emulated in the test). Inferred, not run:
+that the names equal PCSX2's on real data. Which PCSX2 setting matters (hardware mipmapping) is in the research note.
